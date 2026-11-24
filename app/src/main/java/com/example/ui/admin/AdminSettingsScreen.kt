@@ -1,0 +1,545 @@
+package com.example.ui.admin
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.ContactPhone
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.model.AdminUser
+import com.example.data.model.BusinessContactConfig
+import com.example.data.repository.FinanceRepository
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.StatusAmberDue
+import com.example.ui.theme.StatusCrimsonAlert
+import com.example.ui.theme.StatusVerifiedGreen
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminSettingsScreen(
+    currentAdminUid: String,
+    currentAdminEmail: String,
+    adminsState: UiState<List<AdminUser>>,
+    businessContact: BusinessContactConfig,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onSaveOwnProfile: (uid: String, displayName: String, email: String) -> Unit,
+    onSaveBusinessContact: (BusinessContactConfig) -> Unit,
+    onSaveStaffAdmin: (targetUid: String, email: String, displayName: String, role: String) -> Unit,
+    onRevokeStaffAdmin: (AdminUser) -> Unit,
+    onOpenContactPreview: () -> Unit,
+    onOpenReports: () -> Unit,
+    onOpenAuditLogs: () -> Unit,
+    onOpenDcaConfig: () -> Unit
+) {
+    val admins = (adminsState as? UiState.Success)?.data ?: emptyList()
+    val currentAdmin = admins.firstOrNull {
+        (currentAdminUid.isNotBlank() && it.uid == currentAdminUid) ||
+            (currentAdminEmail.isNotBlank() && it.email.equals(currentAdminEmail, ignoreCase = true))
+    }
+    val isBootstrappedOwner = currentAdminEmail.equals(FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+    val effectiveRole = when {
+        isBootstrappedOwner -> "OWNER"
+        currentAdmin != null -> currentAdmin.role
+        else -> "STAFF"
+    }
+    val isOwnerRole = effectiveRole == "OWNER" || isBootstrappedOwner
+
+    var profileName by remember(currentAdmin?.displayName) {
+        mutableStateOf(currentAdmin?.displayName?.ifBlank { "Business Owner" } ?: "Business Owner")
+    }
+    var profileError by remember { mutableStateOf<String?>(null) }
+
+    var ownerName by remember(businessContact) { mutableStateOf(businessContact.ownerName) }
+    var ownerPhone by remember(businessContact) { mutableStateOf(businessContact.ownerPhone) }
+    var jazzTitle by remember(businessContact) { mutableStateOf(businessContact.jazzCashTitle) }
+    var jazzNumber by remember(businessContact) { mutableStateOf(businessContact.jazzCashNumber) }
+    var easyTitle by remember(businessContact) { mutableStateOf(businessContact.easyPaisaTitle) }
+    var easyNumber by remember(businessContact) { mutableStateOf(businessContact.easyPaisaNumber) }
+    var supportNote by remember(businessContact) { mutableStateOf(businessContact.supportNote) }
+    var contactError by remember { mutableStateOf<String?>(null) }
+
+    var showAddStaffDialog by remember { mutableStateOf(false) }
+    var revokeTarget by remember { mutableStateOf<AdminUser?>(null) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Admin Profile & Settings", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("admin_settings_back_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .testTag("admin_settings_screen"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Admin Profile Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Admin Profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            StatusPill(effectiveRole, if (isOwnerRole) StatusVerifiedGreen else StatusAmberDue)
+                        }
+                        Text("Signed-in Email: ${currentAdminEmail.ifBlank { "Verified Google Admin" }}", style = MaterialTheme.typography.bodyMedium)
+                        if (currentAdminUid.isNotBlank()) {
+                            Text("Account UID: $currentAdminUid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        OutlinedTextField(
+                            value = profileName,
+                            onValueChange = { profileName = it },
+                            label = { Text("Admin Display Name *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_profile_name_input")
+                        )
+                        profileError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(
+                            onClick = {
+                                if (profileName.trim().length < 2) {
+                                    profileError = "Enter at least 2 characters for display name."
+                                } else {
+                                    profileError = null
+                                    val uidToUse = currentAdmin?.uid?.ifBlank { currentAdminUid } ?: currentAdminUid
+                                    onSaveOwnProfile(uidToUse, profileName, currentAdminEmail)
+                                }
+                            },
+                            enabled = !isBusy && (currentAdminUid.isNotBlank() || currentAdmin != null),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_admin_profile_btn")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save Profile")
+                        }
+                    }
+                }
+            }
+
+            // 2. Contact Us & Official Payment Accounts Management
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.ContactPhone, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Contact Us & Payment Accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(onClick = onOpenContactPreview) {
+                                Text("Preview")
+                            }
+                        }
+                        Text(
+                            "Changes saved here sync in real time to both Admin and Customer Contact Us & Installment Payment screens.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = ownerName,
+                            onValueChange = { ownerName = it },
+                            label = { Text("Owner Name *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_owner_name_input")
+                        )
+                        OutlinedTextField(
+                            value = ownerPhone,
+                            onValueChange = { ownerPhone = it },
+                            label = { Text("Owner Mobile Number *") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_owner_phone_input")
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = jazzTitle,
+                                onValueChange = { jazzTitle = it },
+                                label = { Text("JazzCash Title *") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("settings_jazz_title_input")
+                            )
+                            OutlinedTextField(
+                                value = jazzNumber,
+                                onValueChange = { jazzNumber = it },
+                                label = { Text("JazzCash Number *") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("settings_jazz_number_input")
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = easyTitle,
+                                onValueChange = { easyTitle = it },
+                                label = { Text("Easypaisa Title *") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("settings_easy_title_input")
+                            )
+                            OutlinedTextField(
+                                value = easyNumber,
+                                onValueChange = { easyNumber = it },
+                                label = { Text("Easypaisa Number *") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("settings_easy_number_input")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = supportNote,
+                            onValueChange = { supportNote = it },
+                            label = { Text("Payment Instructions / Note") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_support_note_input")
+                        )
+                        contactError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(
+                            onClick = {
+                                val err = when {
+                                    ownerName.trim().length < 2 -> "Enter valid Owner Name."
+                                    ownerPhone.trim().length < 7 -> "Enter valid Owner Phone."
+                                    jazzTitle.trim().length < 2 || jazzNumber.trim().length < 7 -> "Enter valid JazzCash Title and Number."
+                                    easyTitle.trim().length < 2 || easyNumber.trim().length < 7 -> "Enter valid Easypaisa Title and Number."
+                                    else -> null
+                                }
+                                if (err != null) {
+                                    contactError = err
+                                } else {
+                                    contactError = null
+                                    onSaveBusinessContact(
+                                        businessContact.copy(
+                                            ownerName = ownerName.trim(),
+                                            ownerPhone = ownerPhone.trim(),
+                                            jazzCashTitle = jazzTitle.trim(),
+                                            jazzCashNumber = jazzNumber.trim(),
+                                            easyPaisaTitle = easyTitle.trim(),
+                                            easyPaisaNumber = easyNumber.trim(),
+                                            supportNote = supportNote.trim()
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_contact_settings_btn")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save Contact Us & Payment Accounts")
+                        }
+                    }
+                }
+            }
+
+            // 3. Role-Based Permissions & Secure Admin Access
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Role-Based Admin Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            if (isOwnerRole) {
+                                FilledTonalButton(
+                                    onClick = { showAddStaffDialog = true },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.height(48.dp).testTag("add_staff_admin_btn")
+                                ) {
+                                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add Staff")
+                                }
+                            }
+                        }
+
+                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
+                            Text(
+                                text = "Security Policy: Customers can NEVER access Admin screens. OWNER administrators can assign or revoke STAFF access and change roles; STAFF administrators can manage operations and edit their own display name only.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+
+                        if (admins.isEmpty()) {
+                            Text(
+                                "Primary Owner: ${FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL} (OWNER)",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            admins.forEach { admin ->
+                                HorizontalDivider()
+                                val isPrimaryOwner = admin.email.equals(FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(admin.displayName.ifBlank { "Administrator" }, fontWeight = FontWeight.Bold)
+                                        Text(admin.email, style = MaterialTheme.typography.bodySmall)
+                                        Text("UID: ${admin.uid}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        StatusPill(
+                                            label = if (isPrimaryOwner) "PRIMARY OWNER" else admin.role,
+                                            color = if (admin.role == "OWNER") StatusVerifiedGreen else StatusAmberDue
+                                        )
+                                        if (isOwnerRole && !isPrimaryOwner && admin.uid != currentAdminUid) {
+                                            TextButton(
+                                                onClick = {
+                                                    val nextRole = if (admin.role == "OWNER") "STAFF" else "OWNER"
+                                                    onSaveStaffAdmin(admin.uid, admin.email, admin.displayName, nextRole)
+                                                },
+                                                enabled = !isBusy
+                                            ) {
+                                                Text(if (admin.role == "OWNER") "Set Staff" else "Set Owner")
+                                            }
+                                            IconButton(
+                                                onClick = { revokeTarget = admin },
+                                                enabled = !isBusy,
+                                                modifier = Modifier.testTag("revoke_admin_${admin.uid}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.DeleteOutline,
+                                                    contentDescription = "Revoke ${admin.email}",
+                                                    tint = StatusCrimsonAlert
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Quick Navigation Shortcuts (Zero duplicate screens)
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Administration & Audit Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onOpenAuditLogs,
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Audit Logs")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenReports,
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Reports")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenDcaConfig,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Icon(Icons.Default.PhonelinkLock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Device Control & DCA API Configuration")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddStaffDialog) {
+        var staffUid by remember { mutableStateOf("") }
+        var staffEmail by remember { mutableStateOf("") }
+        var staffName by remember { mutableStateOf("") }
+        var staffRole by remember { mutableStateOf("STAFF") }
+        var err by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showAddStaffDialog = false },
+            modifier = Modifier.testTag("add_staff_dialog"),
+            title = { Text("Authorize Staff / Co-Admin") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Ask the staff member to sign in once with Google to view their Firebase Account UID on the Unlinked screen, then enter it below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = staffUid,
+                        onValueChange = { staffUid = it },
+                        label = { Text("Firebase Auth UID *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("staff_uid_input")
+                    )
+                    OutlinedTextField(
+                        value = staffEmail,
+                        onValueChange = { staffEmail = it },
+                        label = { Text("Verified Google Email *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("staff_email_input")
+                    )
+                    OutlinedTextField(
+                        value = staffName,
+                        onValueChange = { staffName = it },
+                        label = { Text("Display Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("STAFF", "OWNER").forEach { r ->
+                            FilterChip(
+                                selected = staffRole == r,
+                                onClick = { staffRole = r },
+                                label = { Text(r) }
+                            )
+                        }
+                    }
+                    err?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            staffUid.trim().length < 4 -> err = "Enter valid Firebase Auth UID."
+                            !staffEmail.contains("@") -> err = "Enter valid Google Email."
+                            staffName.trim().length < 2 -> err = "Enter display name."
+                            else -> {
+                                showAddStaffDialog = false
+                                onSaveStaffAdmin(staffUid, staffEmail, staffName, staffRole)
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_add_staff_btn")
+                ) { Text("Grant Access") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddStaffDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    revokeTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { revokeTarget = null },
+            title = { Text("Revoke Admin Access?") },
+            text = {
+                Text("Remove ${target.displayName} (${target.email}) from Admin access? Historical audit logs remain preserved.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        revokeTarget = null
+                        onRevokeStaffAdmin(target)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusCrimsonAlert)
+                ) { Text("Revoke") }
+            },
+            dismissButton = {
+                TextButton(onClick = { revokeTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+}

@@ -1,0 +1,960 @@
+package com.example.ui.admin
+
+import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCard
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.model.AppNotification
+import com.example.data.model.AuditLog
+import com.example.data.model.CustomerRecord
+import com.example.data.model.FinancingStatus
+import com.example.data.model.InstallmentCalculator
+import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentRecord
+import com.example.data.model.PaymentVerificationStatus
+import com.example.export.ReportExporter
+import com.example.export.StorageHealthStats
+import com.example.location.LocationTrackingManager
+import com.example.ui.components.GpsCoordinateRadarCard
+import com.example.ui.components.StatusPill
+import com.example.ui.components.formatDateTime
+import com.example.ui.components.launchActivitySafely
+import com.example.ui.components.statusColorFor
+import com.example.ui.theme.BrandLoadingView
+import com.example.ui.theme.StatusCrimsonAlert
+import com.example.ui.theme.StatusVerifiedGreen
+import java.io.File
+import java.util.Calendar
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PaymentsScreen(
+    customersState: UiState<List<CustomerRecord>>,
+    paymentsState: UiState<List<PaymentRecord>>,
+    auditLogsState: UiState<List<AuditLog>>,
+    isBusy: Boolean,
+    onRecordPayment: (CustomerRecord, Long, PaymentMethod, String, String, Boolean) -> Unit,
+    onVerifyPayment: (PaymentRecord, CustomerRecord) -> Unit,
+    onCorrectPayment: (PaymentRecord, CustomerRecord, Long, String) -> Unit,
+    requestedTab: String? = null,
+    onConsumeRequestedTab: () -> Unit = {},
+    onActionMessage: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    var activeTab by remember { mutableStateOf(requestedTab ?: "ALL") } // ALL, PENDING, AUDIT
+    LaunchedEffect(requestedTab) {
+        if (requestedTab != null) {
+            activeTab = requestedTab
+            onConsumeRequestedTab()
+        }
+    }
+    var showAddPicker by remember { mutableStateOf(false) }
+    var paymentTargetCustomer by remember { mutableStateOf<CustomerRecord?>(null) }
+    var correctTarget by remember { mutableStateOf<Pair<PaymentRecord, CustomerRecord>?>(null) }
+
+    val customers = (customersState as? UiState.Success)?.data ?: emptyList()
+    val customersById = remember(customers) { customers.associateBy { it.id } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Installment Ledger & Audit",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Button(
+                onClick = { showAddPicker = true },
+                enabled = !isBusy && customers.any { it.remainingBalancePkr > 0L },
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("payments_add_btn"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Add")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        val pendingCount = (paymentsState as? UiState.Success)?.data?.count {
+            it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name
+        } ?: 0
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("ALL" to "All Receipts", "PENDING" to "Pending Verify ($pendingCount)", "AUDIT" to "Audit Logs").forEach { (key, label) ->
+                FilterChip(
+                    selected = activeTab == key,
+                    onClick = { activeTab = key },
+                    label = { Text(label) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("payments_tab_$key")
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        if (activeTab == "AUDIT") {
+            when (auditLogsState) {
+                is UiState.Loading -> BrandLoadingView("Loading audit logs...")
+                is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(auditLogsState.message, color = MaterialTheme.colorScheme.error)
+                }
+                is UiState.Success -> {
+                    val logs = auditLogsState.data
+                    if (logs.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No audit history recorded yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(logs, key = { it.id }) { log ->
+                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(log.action, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                            StatusPill(log.entityType, MaterialTheme.colorScheme.primary)
+                                        }
+                                        Text(log.summary, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            text = "Recorded: ${formatDateTime((log.createdAt?.seconds ?: 0L) * 1000L)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            when (paymentsState) {
+                is UiState.Loading -> BrandLoadingView("Loading payment ledger...")
+                is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(paymentsState.message, color = MaterialTheme.colorScheme.error)
+                }
+                is UiState.Success -> {
+                    val list = paymentsState.data.filter {
+                        if (activeTab == "PENDING") it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name else true
+                    }
+                    if (list.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (activeTab == "PENDING") "No pending payments awaiting verification." else "No installment payments recorded yet.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(list, key = { it.id }) { payment ->
+                                val cust = customersById[payment.customerId]
+                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("${payment.customerName} (${payment.customerCode})", fontWeight = FontWeight.Bold)
+                                                Text("Receipt ${payment.receiptNumber} • Installment #${payment.installmentNumber}", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            StatusPill(payment.verificationStatus, statusColorFor(payment.verificationStatus))
+                                        }
+                                        Text(
+                                            text = "${InstallmentCalculator.formatPkr(payment.amountPkr)} via ${PaymentMethod.fromRaw(payment.paymentMethod).label}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (payment.referenceNumber.isNotBlank()) {
+                                            Text("Ref: ${payment.referenceNumber}", style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        if (payment.notes.isNotBlank()) {
+                                            Text("Notes: ${payment.notes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Text(formatDateTime(payment.paidAtEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (cust != null && payment.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name) {
+                                                FilledTonalButton(
+                                                    onClick = { onVerifyPayment(payment, cust) },
+                                                    enabled = !isBusy,
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Text("Verify")
+                                                }
+                                            }
+                                            if (cust != null) {
+                                                OutlinedButton(
+                                                    onClick = { correctTarget = payment to cust },
+                                                    enabled = !isBusy,
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Text("Correct")
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        ReportExporter.exportPaymentReceiptPdf(context, cust, payment).onSuccess { file ->
+                                                            val intent = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                                            launchActivitySafely(context, Intent.createChooser(intent, "Share Receipt PDF"), onActionMessage)
+                                                        }.onFailure { err ->
+                                                            onActionMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
+                                                        }
+                                                    },
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Receipt")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddPicker) {
+        val activeWithDue = customers.filter { !it.archived && it.remainingBalancePkr > 0L }
+        var picked by remember { mutableStateOf(activeWithDue.firstOrNull()) }
+        var expanded by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showAddPicker = false },
+            title = { Text("Select Customer Account") },
+            text = {
+                if (activeWithDue.isEmpty()) {
+                    Text("All active customer accounts currently have zero remaining balance.")
+                } else {
+                    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+                        OutlinedTextField(
+                            value = picked?.let { "${it.customerCode} • ${it.fullName} (Rem: ${InstallmentCalculator.formatPkr(it.remainingBalancePkr)})" } ?: "",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Customer") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            activeWithDue.forEach { c ->
+                                DropdownMenuItem(
+                                    text = { Text("${c.customerCode} • ${c.fullName}") },
+                                    onClick = {
+                                        picked = c
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAddPicker = false
+                        paymentTargetCustomer = picked
+                    },
+                    enabled = picked != null
+                ) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddPicker = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    paymentTargetCustomer?.let { target ->
+        RecordPaymentDialog(
+            defaultAmount = target.monthlyInstallmentPkr.coerceAtMost(target.remainingBalancePkr),
+            maxAmountPkr = target.remainingBalancePkr,
+            onDismiss = { paymentTargetCustomer = null },
+            onConfirm = { amount, method, ref, notes, verify ->
+                paymentTargetCustomer = null
+                onRecordPayment(target, amount, method, ref, notes, verify)
+            }
+        )
+    }
+
+    correctTarget?.let { (payment, cust) ->
+        var amountText by remember { mutableStateOf(payment.amountPkr.toString()) }
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { correctTarget = null },
+            title = { Text("Correct Receipt ${payment.receiptNumber}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Original: ${InstallmentCalculator.formatPkr(payment.amountPkr)}. All edits write an immutable Audit Log entry.")
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("Corrected Amount (PKR)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Correction Audit Reason *") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val amt = amountText.toLongOrNull() ?: payment.amountPkr
+                    if (amt > 0L && reason.isNotBlank()) {
+                        correctTarget = null
+                        onCorrectPayment(payment, cust, amt, reason)
+                    }
+                }) { Text("Save Correction") }
+            },
+            dismissButton = {
+                TextButton(onClick = { correctTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+fun GpsTrackingScreen(
+    customersState: UiState<List<CustomerRecord>>,
+    onSelectCustomer: (CustomerRecord) -> Unit,
+    onActionMessage: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val now = System.currentTimeMillis()
+    val fifteenMinsMs = 15L * 60L * 1000L
+
+    when (customersState) {
+        is UiState.Loading -> BrandLoadingView("Loading fleet telemetry...")
+        is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(customersState.message, color = MaterialTheme.colorScheme.error)
+        }
+        is UiState.Success -> {
+            val customers = customersState.data.filter { !it.archived }
+            val sharingCount = customers.count { it.gpsSharingActive && it.lastLatitude != null }
+            val onlineCount = customers.count { it.lastOnlineEpochMs > 0L && (now - it.lastOnlineEpochMs) <= fifteenMinsMs }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Fleet GPS & Online Telemetry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Consent-based device location tracking via Android Fused Location. Customers must grant Android location permission and accept tracking consent in their portal.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StatusPill("$sharingCount GPS Shared", StatusVerifiedGreen)
+                                StatusPill("$onlineCount Online (<15m)", MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+
+                if (customers.isEmpty()) {
+                    item {
+                        Text("No active customers registered yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    items(customers, key = { it.id }) { cust ->
+                        val isOnline = cust.lastOnlineEpochMs > 0L && (now - cust.lastOnlineEpochMs) <= fifteenMinsMs
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${cust.fullName} (${cust.customerCode})", fontWeight = FontWeight.Bold)
+                                        Text("${cust.mobileBrand} ${cust.mobileModel} • IMEI ${cust.imei1}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    StatusPill(
+                                        label = if (isOnline) "ONLINE" else "OFFLINE",
+                                        color = if (isOnline) StatusVerifiedGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                GpsCoordinateRadarCard(
+                                    latitude = cust.lastLatitude,
+                                    longitude = cust.lastLongitude,
+                                    accuracyMeters = cust.lastLocationAccuracyM,
+                                    isSharingActive = cust.gpsSharingActive,
+                                    lastUpdatedMs = cust.lastLocationEpochMs
+                                )
+
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onSelectCustomer(cust) },
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Text("Open Profile")
+                                    }
+                                    if (cust.lastLatitude != null && cust.lastLongitude != null) {
+                                        Button(
+                                            onClick = {
+                                                val intent = LocationTrackingManager(context).buildOpenInMapsIntent(
+                                                    cust.lastLatitude,
+                                                    cust.lastLongitude,
+                                                    "${cust.fullName} (${cust.customerCode})"
+                                                )
+                                                launchActivitySafely(context, intent, onActionMessage)
+                                            },
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                        ) {
+                                            Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("View Map")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ReportsAndStorageScreen(
+    customersState: UiState<List<CustomerRecord>>,
+    paymentsState: UiState<List<PaymentRecord>>,
+    storageStats: StorageHealthStats?,
+    onRefreshStorage: (List<CustomerRecord>, List<PaymentRecord>) -> Unit,
+    onCleanCache: (List<CustomerRecord>, List<PaymentRecord>) -> Unit,
+    onExportPdf: (List<CustomerRecord>, List<PaymentRecord>) -> File?,
+    onExportExcel: (List<CustomerRecord>, List<PaymentRecord>) -> File?,
+    onActionMessage: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val customers = (customersState as? UiState.Success)?.data ?: emptyList()
+    val payments = (paymentsState as? UiState.Success)?.data ?: emptyList()
+
+    LaunchedEffect(customers.size, payments.size) {
+        onRefreshStorage(customers, payments)
+    }
+
+    val now = System.currentTimeMillis()
+    val startOfDay = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val startOfMonth = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    val dailySalesPkr = customers.filter { it.saleDateEpochMs >= startOfDay }.sumOf { it.totalPricePkr }
+    val monthlySalesPkr = customers.filter { it.saleDateEpochMs >= startOfMonth }.sumOf { it.totalPricePkr }
+    val totalRevenuePkr = customers.sumOf { it.totalPricePkr }
+    val totalReceivedPkr = customers.sumOf { it.totalPaidPkr }
+    val totalOutstandingPkr = customers.sumOf { it.remainingBalancePkr }
+    val overdueCount = customers.count { it.financingStatus == FinancingStatus.OVERDUE.name }
+    val completedCount = customers.count { it.financingStatus == FinancingStatus.COMPLETED.name }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Financial & Fleet Performance Report", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    ReportRow("Today's Mobile Sales", InstallmentCalculator.formatPkr(dailySalesPkr))
+                    ReportRow("This Month's Sales", InstallmentCalculator.formatPkr(monthlySalesPkr))
+                    ReportRow("Total Portfolio Revenue", InstallmentCalculator.formatPkr(totalRevenuePkr))
+                    ReportRow("Total Collected (Down + Installments)", InstallmentCalculator.formatPkr(totalReceivedPkr))
+                    ReportRow("Total Outstanding Balance", InstallmentCalculator.formatPkr(totalOutstandingPkr))
+                    ReportRow("Overdue Accounts / Completed", "$overdueCount Overdue / $completedCount Completed")
+                    ReportRow("Payment Transactions Recorded", payments.size.toString())
+
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                onExportPdf(customers, payments)?.let { file ->
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Business Report PDF"), onActionMessage)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_pdf_btn")
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export PDF")
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                onExportExcel(customers, payments)?.let { file ->
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/vnd.ms-excel")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Excel Spreadsheet"), onActionMessage)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_excel_btn")
+                        ) {
+                            Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export Excel")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Free-Tier Storage & Safe Cache Manager", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    val stats = storageStats
+                    if (stats != null) {
+                        val mbUsed = stats.estimatedCloudBytes / (1024.0 * 1024.0)
+                        Text(
+                            text = String.format(java.util.Locale.US, "Estimated Cloud Usage: %.2f MB / 1024 MB (Firestore Spark Free Tier)", mbUsed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        LinearProgressIndicator(
+                            progress = { stats.usageFraction.coerceAtLeast(0.02f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp),
+                            color = if (stats.isApproachingLimit) StatusCrimsonAlert else StatusVerifiedGreen
+                        )
+                        if (stats.isApproachingLimit) {
+                            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(10.dp)) {
+                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = StatusCrimsonAlert)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Cloud quota >= 80%. Clean temporary cache or upgrade to Firebase Blaze before adding more high-res scans.",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            "Protected Records (NEVER Auto-Deleted): ${stats.customerRecordCount} customers, ${stats.paymentRecordCount} payment receipts, ${stats.protectedDocCount} KYC/CNIC scans & signed electronic agreements.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Reclaimable Local Temp Cache (exported PDFs/XLS & temp buffers): ${stats.tempCacheBytes / 1024} KB",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onCleanCache(customers, payments) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("clean_temp_cache_btn")
+                    ) {
+                        Icon(Icons.Default.CleaningServices, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clean Temporary Cache Only")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Production Cost & Infrastructure Transparency", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        "FREE / Built-In Now:\n" +
+                            "• Firebase Spark Tier (1 GiB Firestore + 50k reads/20k writes daily + Google Sign-In)\n" +
+                            "• Android Enterprise Local DPC (QR provisioning, lockNow, uninstall blocking on provisioned devices)\n" +
+                            "• Android Fused Location + Native geo: Map Launcher (\$0 vs paid Maps SDK billing)\n" +
+                            "• On-device PDF & Excel (.xls) exports\n\n" +
+                            "PAID / Commercial Scale Upgrades (Optional):\n" +
+                            "• Commercial OEM Anti-Reset Lock: Samsung Knox Guard (~$1–3/device), NuovoPay (~$1–2/device/mo), Trustonic (~$2–5/device)\n" +
+                            "• Firebase Blaze Plan: Required if deploying server-side Cloud Functions for scheduled auto-overdue cron + background FCM push",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NotificationsScreen(
+    notificationsState: UiState<List<AppNotification>>,
+    onMarkRead: (String) -> Unit,
+    isBusy: Boolean = false,
+    onResolveDispute: (AppNotification, String, String) -> Unit = { _, _, _ -> },
+    customers: List<CustomerRecord> = emptyList(),
+    onMarkAllRead: () -> Unit = {},
+    onSendCustomNotice: (CustomerRecord, String, String) -> Unit = { _, _, _ -> }
+) {
+    var reviewTarget by remember { mutableStateOf<AppNotification?>(null) }
+    var showSendNoticeDialog by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        val currentList = (notificationsState as? UiState.Success)?.data.orEmpty()
+        val hasUnread = currentList.any { !it.readStatus }
+        val activeCustomers = customers.filter { !it.archived }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onMarkAllRead,
+                enabled = !isBusy && hasUnread,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("admin_mark_all_read_btn")
+            ) {
+                Text("Mark All Read")
+            }
+            FilledTonalButton(
+                onClick = { showSendNoticeDialog = true },
+                enabled = !isBusy && activeCustomers.isNotEmpty(),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("admin_send_notice_btn")
+            ) {
+                Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Send Notice")
+            }
+        }
+
+        when (notificationsState) {
+            is UiState.Loading -> BrandLoadingView("Loading notifications...")
+            is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(notificationsState.message, color = MaterialTheme.colorScheme.error)
+            }
+            is UiState.Success -> {
+                val list = notificationsState.data
+                if (list.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No system notifications yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(list, key = { it.id }) { item ->
+                            val isDispute = item.category == "DISPUTE_REVIEW"
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (item.readStatus) {
+                                        MaterialTheme.colorScheme.surface
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    }
+                                )
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(item.title, fontWeight = FontWeight.Bold)
+                                        }
+                                        StatusPill(
+                                            item.category,
+                                            if (isDispute) StatusCrimsonAlert else statusColorFor(item.recipientRole)
+                                        )
+                                    }
+                                    Text(item.message, style = MaterialTheme.typography.bodyMedium)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "${item.recipientRole} • ${formatDateTime((item.createdAt?.seconds ?: 0L) * 1000L)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (isDispute) {
+                                                FilledTonalButton(
+                                                    onClick = { reviewTarget = item },
+                                                    enabled = !isBusy,
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("admin_review_dispute_btn")
+                                                ) {
+                                                    Text("Manual Review")
+                                                }
+                                            }
+                                            if (!item.readStatus) {
+                                                TextButton(onClick = { onMarkRead(item.id) }) {
+                                                    Text("Mark Read")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSendNoticeDialog) {
+        val activeCustomers = customers.filter { !it.archived }
+        var pickedCustomer by remember(activeCustomers) { mutableStateOf(activeCustomers.firstOrNull()) }
+        var dropdownExpanded by remember { mutableStateOf(false) }
+        var title by remember { mutableStateOf("") }
+        var body by remember { mutableStateOf("") }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showSendNoticeDialog = false },
+            modifier = Modifier.testTag("admin_send_notice_dialog"),
+            title = { Text("Send Customer Notification") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExposedDropdownMenuBox(
+                        expanded = dropdownExpanded,
+                        onExpandedChange = { dropdownExpanded = !dropdownExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = pickedCustomer?.let { "${it.customerCode} • ${it.fullName}" } ?: "",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Recipient Customer *") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = dropdownExpanded,
+                            onDismissRequest = { dropdownExpanded = false }
+                        ) {
+                            activeCustomers.forEach { cust ->
+                                DropdownMenuItem(
+                                    text = { Text("${cust.customerCode} • ${cust.fullName}") },
+                                    onClick = {
+                                        pickedCustomer = cust
+                                        dropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Notice Title *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("custom_notice_title_input")
+                    )
+                    OutlinedTextField(
+                        value = body,
+                        onValueChange = { body = it },
+                        label = { Text("Message for Customer *") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("custom_notice_message_input")
+                    )
+                    errorMsg?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = pickedCustomer
+                        when {
+                            target == null -> errorMsg = "Select a customer."
+                            title.trim().length < 2 -> errorMsg = "Enter a notice title."
+                            body.trim().length < 4 -> errorMsg = "Enter a clear message."
+                            else -> {
+                                showSendNoticeDialog = false
+                                onSendCustomNotice(target, title.trim(), body.trim())
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_send_notice_btn")
+                ) { Text("Send Notice") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSendNoticeDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    reviewTarget?.let { target ->
+        val decisionOptions = listOf(
+            "Adjustment Applied",
+            "Device Unlocked After Review",
+            "Ledger Verified & Confirmed",
+            "Need Payment Screenshot"
+        )
+        var selectedDecision by remember(target.id) { mutableStateOf(decisionOptions.first()) }
+        var note by remember(target.id) { mutableStateOf("") }
+        var errorMsg by remember(target.id) { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { reviewTarget = null },
+            modifier = Modifier.testTag("admin_dispute_review_dialog"),
+            title = { Text("Manual Dispute Review") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(target.title, fontWeight = FontWeight.Bold)
+                    Text(target.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Resolution Decision:", style = MaterialTheme.typography.labelLarge)
+                    decisionOptions.forEach { option ->
+                        FilterChip(
+                            selected = selectedDecision == option,
+                            onClick = { selectedDecision = option },
+                            label = { Text(option) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("Admin Review Response for Customer *") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_review_note_input")
+                    )
+                    errorMsg?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (note.trim().length < 4) {
+                            errorMsg = "Enter a clear explanation for the audit log and customer."
+                        } else {
+                            reviewTarget = null
+                            onResolveDispute(target, selectedDecision, note)
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_submit_review_btn")
+                ) { Text("Send Resolution") }
+            },
+            dismissButton = {
+                TextButton(onClick = { reviewTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ReportRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+    }
+}

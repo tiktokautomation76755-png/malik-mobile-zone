@@ -1,0 +1,935 @@
+package com.example
+
+import android.Manifest
+import android.app.Application
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.AdminUser
+import com.example.data.model.AppNotification
+import com.example.data.model.BusinessContactConfig
+import com.example.data.model.CustomerRecord
+import com.example.data.model.DeviceConditionType
+import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentRecord
+import com.example.data.repository.FinanceRepository
+import com.example.dca.DeviceControlManager
+import com.example.dca.DpcActionResult
+import com.example.dca.QrProvisioningGenerator
+import com.example.export.ReportExporter
+import com.example.location.LocationTrackingManager
+import androidx.compose.runtime.mutableStateOf
+import com.example.ui.admin.AdminDashboardMetrics
+import com.example.ui.admin.AdminDashboardScreen
+import com.example.ui.admin.AdminSettingsScreen
+import com.example.ui.admin.CustomerDetailScreen
+import com.example.ui.admin.CustomerRegistrationScreen
+import com.example.ui.admin.NotificationsScreen
+import com.example.ui.admin.PaymentsScreen
+import com.example.ui.admin.UiState
+import com.example.ui.components.BusinessContactInfo
+import com.example.ui.components.ContactAndPaymentScreen
+import com.example.ui.components.launchActivitySafely
+import com.example.ui.customer.CustomerPortalContent
+import com.example.ui.theme.SmartMobileFinanceTheme
+import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `app resources and Firebase applet configuration are present and non-empty`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Smart Mobile Finance", context.getString(R.string.app_name))
+        val dbId = context.getString(R.string.firestore_database_id)
+        assertTrue(dbId.startsWith("ai-studio-android-smartmob-"))
+        val webClientId = context.getString(R.string.default_web_client_id)
+        assertTrue(webClientId.endsWith(".apps.googleusercontent.com"))
+    }
+
+    @Test
+    fun `QrProvisioningGenerator produces valid Android Enterprise JSON and ZXing QR bitmap`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val payloadJson = QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
+            context = context,
+            customerId = "cust_101",
+            customerCode = "SMF-2026-1001",
+            imei1 = "352073063322343",
+            apkDownloadUrl = "https://smartmobilefinance.pk/dpc.apk",
+            wifiSsid = "ShopWiFi",
+            wifiPassword = "secret123"
+        )
+        val parsed = JSONObject(payloadJson)
+        assertTrue(parsed.getString("android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME").contains("SmartFinanceDeviceAdminReceiver"))
+        assertEquals("https://smartmobilefinance.pk/dpc.apk", parsed.getString("android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"))
+        assertEquals("Asia/Karachi", parsed.getString("android.app.extra.PROVISIONING_TIME_ZONE"))
+        assertEquals("ShopWiFi", parsed.getString("android.app.extra.PROVISIONING_WIFI_SSID"))
+        val extras = parsed.getJSONObject("android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE")
+        assertEquals("SMF-2026-1001", extras.getString("customerCode"))
+        assertEquals("352073063322343", extras.getString("imei1"))
+
+        val qrBitmap = QrProvisioningGenerator.generateQrBitmap(payloadJson, 320)
+        assertNotNull(qrBitmap)
+        assertEquals(320, qrBitmap!!.width)
+        assertEquals(320, qrBitmap.height)
+    }
+
+    @Test
+    fun `DeviceControlManager inspects status, builds Device Admin intent, and enforces RequiresProvisioning safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dcm = DeviceControlManager(context)
+        val status = dcm.inspectLocalDpcStatus()
+
+        assertEquals(context.packageName, status.packageName)
+        assertFalse(status.isDeviceOwner)
+        assertFalse(status.isDeviceAdminActive)
+
+        val adminIntent = dcm.buildActivateDeviceAdminIntent()
+        assertEquals("android.app.action.ADD_DEVICE_ADMIN", adminIntent.action)
+        assertNotNull(adminIntent.getParcelableExtra("android.app.extra.DEVICE_ADMIN", android.content.ComponentName::class.java))
+
+        val lockRes = dcm.applyLockNow("Overdue test")
+        assertTrue(lockRes is DpcActionResult.RequiresProvisioning)
+
+        val uninstallRes = dcm.setUninstallProtection(true)
+        assertTrue(uninstallRes is DpcActionResult.RequiresProvisioning)
+    }
+
+    @Test
+    fun `LocationTrackingManager enforces permissions and constructs valid geo Maps intent`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val manager = LocationTrackingManager(app)
+
+        assertFalse(manager.hasForegroundLocationPermission())
+        val deniedResult = manager.fetchCurrentLocation()
+        assertTrue(deniedResult.isFailure)
+        assertTrue(deniedResult.exceptionOrNull() is SecurityException)
+
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        assertTrue(manager.hasForegroundLocationPermission())
+
+        val mapsIntent = manager.buildOpenInMapsIntent(31.5204, 74.3587, "Ali Raza")
+        assertEquals(Intent.ACTION_VIEW, mapsIntent.action)
+        val uriString = mapsIntent.data.toString()
+        assertTrue(uriString.startsWith("geo:31.5204,74.3587"))
+    }
+
+    @Test
+    fun `ReportExporter generates Excel XML, FileProvider share URI, cleans temp cache, and wraps native PdfDocument errors safely on JVM`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val customer = CustomerRecord(
+            id = "cust_1",
+            customerCode = "SMF-2026-0001",
+            fullName = "Ali Raza",
+            cnicNumber = "35202-1234567-1",
+            mobileBrand = "Samsung",
+            mobileModel = "Galaxy A35",
+            imei1 = "352073063322342",
+            totalPricePkr = 115_000L,
+            downPaymentPkr = 35_000L,
+            totalPaidPkr = 45_000L,
+            remainingBalancePkr = 70_000L,
+            monthlyInstallmentPkr = 10_000L,
+            totalInstallments = 8L,
+            paidInstallments = 1L,
+            financingStatus = "ACTIVE",
+            deviceLockStatus = "UNLOCKED"
+        )
+        val payment = PaymentRecord(
+            id = "pay_1",
+            customerId = "cust_1",
+            customerCode = "SMF-2026-0001",
+            customerName = "Ali Raza",
+            amountPkr = 10_000L,
+            paymentMethod = PaymentMethod.BANK_TRANSFER.name,
+            referenceNumber = "IBFT-1234",
+            receiptNumber = "RCPT-2026-001",
+            installmentNumber = 1L,
+            verificationStatus = "VERIFIED",
+            paidAtEpochMs = System.currentTimeMillis()
+        )
+
+        // Android's PdfDocument relies on native Skia libandroid_runtime unavailable in Robolectric JVM; verify Result catches safely.
+        val reportPdfResult = ReportExporter.exportBusinessReportPdf(context, listOf(customer), listOf(payment))
+        assertTrue(reportPdfResult.isSuccess || reportPdfResult.exceptionOrNull() is IllegalStateException)
+
+        val receiptPdfResult = ReportExporter.exportPaymentReceiptPdf(context, customer, payment)
+        assertTrue(receiptPdfResult.isSuccess || receiptPdfResult.exceptionOrNull() is IllegalStateException)
+
+        val excelFile = ReportExporter.exportBusinessReportExcelXml(context, listOf(customer), listOf(payment)).getOrThrow()
+        assertTrue(excelFile.exists() && excelFile.length() > 100L)
+        val xmlContent = excelFile.readText()
+        assertTrue(xmlContent.contains("<Workbook"))
+        assertTrue(xmlContent.contains("SMF-2026-0001"))
+        assertTrue(xmlContent.contains("RCPT-2026-001"))
+
+        val shareIntent = ReportExporter.buildShareFileIntent(context, excelFile, "application/vnd.ms-excel")
+        assertEquals(Intent.ACTION_SEND, shareIntent.action)
+        val streamUri = shareIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        assertNotNull(streamUri)
+        assertTrue(streamUri.toString().contains("${context.packageName}.fileprovider"))
+
+        val cacheBefore = ReportExporter.calculateTempCacheBytes(context)
+        assertTrue(cacheBefore > 0L)
+        val freed = ReportExporter.clearTemporaryCache(context)
+        assertTrue(freed > 0L)
+        assertEquals(0L, ReportExporter.calculateTempCacheBytes(context))
+    }
+
+    @Test
+    fun `compressUriToBase64 scales down large KYC images cleanly under 450KB Firestore document limit`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempImg = File(context.cacheDir, "sample_cnic.png")
+        val bmp = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
+        ByteArrayOutputStream().use {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+            tempImg.writeBytes(it.toByteArray())
+        }
+        val base64 = FinanceRepository.compressUriToBase64(context, Uri.fromFile(tempImg))
+        assertNotNull(base64)
+        assertTrue(base64!!.length in 10..450_000)
+
+        val decodedBytes = Base64.decode(base64, Base64.NO_WRAP)
+        val decodedBmp = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
+        assertNotNull(decodedBmp)
+        assertTrue(decodedBmp.width <= 540 && decodedBmp.height <= 540)
+        tempImg.delete()
+    }
+
+    @Test
+    fun `CustomerRegistrationScreen enforces required KYC and 15-digit IMEI validation before submit`() {
+        var submitted = false
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                CustomerRegistrationScreen(
+                    isBusy = false,
+                    onBack = {},
+                    onSubmit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ ->
+                        submitted = true
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("reg_full_name").performTextInput("Ali Raza")
+        composeRule.onNodeWithTag("reg_father_name").performTextInput("Muhammad Ashraf")
+        composeRule.onNodeWithTag("reg_primary_phone").performTextInput("03001234567")
+        composeRule.onNodeWithTag("reg_cnic").performTextInput("35202-1234567-1")
+        composeRule.onNodeWithTag("reg_email").performTextInput("ali.raza@gmail.com")
+        composeRule.onNodeWithTag("reg_address").performTextInput("Gulberg III Lahore")
+        composeRule.onNodeWithTag("reg_model").performScrollTo().performTextInput("Galaxy A35")
+        composeRule.onNodeWithTag("reg_imei1").performScrollTo().performTextInput("12345") // Too short
+        composeRule.onNodeWithTag("reg_serial").performScrollTo().performTextInput("SER9988")
+
+        composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse(submitted)
+        composeRule.onNodeWithText("Enter a valid 15-digit numeric IMEI 1.").assertIsDisplayed()
+
+        // Complete valid 15-digit GSMA Luhn IMEI and submit
+        composeRule.onNodeWithTag("reg_imei1").performScrollTo().performTextInput("6789012343")
+        composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(submitted)
+    }
+
+    @Test
+    fun `ContactAndPaymentScreen displays verified owner and wallet details, launches dialer intent, and copies account numbers with confirmation`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val confirmations = mutableListOf<String>()
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                ContactAndPaymentScreen(
+                    onBack = {},
+                    onShowConfirmation = { confirmations += it }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("contact_owner_call_btn"))
+        composeRule.onNodeWithText(BusinessContactInfo.OWNER_NAME).assertIsDisplayed()
+        composeRule.onNodeWithText(BusinessContactInfo.OWNER_PHONE).assertIsDisplayed()
+
+        // Tap Call Now -> verifies ACTION_DIAL tel:03340727275
+        composeRule.onNodeWithTag("contact_owner_call_btn").performClick()
+        composeRule.waitForIdle()
+        val dialIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(dialIntent)
+        assertEquals(Intent.ACTION_DIAL, dialIntent.action)
+        assertEquals("tel:${BusinessContactInfo.OWNER_PHONE}", dialIntent.dataString)
+
+        val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+        // Copy JazzCash account number
+        composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_jazzcash_btn"))
+        composeRule.onNodeWithText(BusinessContactInfo.JAZZCASH_TITLE).assertIsDisplayed()
+        composeRule.onNodeWithText(BusinessContactInfo.JAZZCASH_NUMBER).assertIsDisplayed()
+        composeRule.onNodeWithTag("copy_jazzcash_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            BusinessContactInfo.JAZZCASH_NUMBER,
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        )
+        assertTrue(confirmations.last().contains(BusinessContactInfo.JAZZCASH_NUMBER))
+        composeRule.onNodeWithTag("copy_confirmation_banner").assertIsDisplayed()
+
+        // Copy Easypaisa account number
+        composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_easypaisa_btn"))
+        composeRule.onNodeWithText(BusinessContactInfo.EASYPAISA_TITLE).assertIsDisplayed()
+        composeRule.onNodeWithText(BusinessContactInfo.EASYPAISA_NUMBER).assertIsDisplayed()
+        composeRule.onNodeWithTag("copy_easypaisa_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            BusinessContactInfo.EASYPAISA_NUMBER,
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        )
+        assertTrue(confirmations.last().contains(BusinessContactInfo.EASYPAISA_NUMBER))
+        composeRule.onNodeWithTag("copy_confirmation_banner").assertIsDisplayed()
+    }
+
+    @Test
+    fun `CustomerPortalContent maintains navigation backstack, reaches Contact Us from dashboard and top menu, and shows exit dialog on Home`() {
+        val sampleCustomer = CustomerRecord(
+            id = "cust_nav_1",
+            customerCode = "SMF-2026-2026",
+            fullName = "Bilal Ahmed",
+            mobileBrand = "Samsung",
+            mobileModel = "Galaxy A55",
+            imei1 = "352073063322342",
+            totalPricePkr = 120_000L,
+            downPaymentPkr = 20_000L,
+            totalPaidPkr = 40_000L,
+            remainingBalancePkr = 80_000L,
+            monthlyInstallmentPkr = 10_000L,
+            totalInstallments = 10L,
+            paidInstallments = 2L,
+            financingStatus = "ACTIVE",
+            deviceLockStatus = "UNLOCKED",
+            agreementSigned = true
+        )
+
+        var exitConfirmed = false
+        lateinit var backDispatcher: OnBackPressedDispatcher
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            SmartMobileFinanceTheme {
+                CustomerPortalContent(
+                    customerState = UiState.Success(sampleCustomer),
+                    paymentsState = UiState.Success(emptyList()),
+                    notificationsState = UiState.Success(emptyList()),
+                    customerDocs = emptyList(),
+                    localDpcStatus = null,
+                    statusBanner = null,
+                    onClearBanner = {},
+                    onAcceptAgreement = {},
+                    onRefreshDpc = {},
+                    onToggleConsent = { _, _ -> },
+                    onSyncGps = {},
+                    onMarkAlertRead = {},
+                    onSignOut = {},
+                    onExitApp = { exitConfirmed = true }
+                )
+            }
+        }
+
+        // Start on Home dashboard
+        composeRule.onNodeWithText("Bilal Ahmed").assertIsDisplayed()
+
+        // Access Contact Us from Dashboard card, then press Back to return to Home
+        composeRule.onNodeWithTag("customer_overview_list")
+            .performScrollToNode(hasTestTag("customer_dashboard_contact_btn"))
+        composeRule.onNodeWithTag("customer_dashboard_contact_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("contact_us_screen").assertIsDisplayed()
+
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("contact_us_screen").assertDoesNotExist()
+        composeRule.onNodeWithTag("customer_overview_list").assertIsDisplayed().performScrollToIndex(0)
+        composeRule.onNodeWithText("Bilal Ahmed").assertIsDisplayed()
+
+        // Navigate Home -> Payments -> Topbar Contact Us -> Back -> Payments -> Back -> Home
+        composeRule.onNodeWithTag("customer_tab_payments").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("My Payment History (0)").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("customer_topbar_contact_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("contact_us_screen").assertIsDisplayed()
+
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("My Payment History (0)").assertIsDisplayed()
+
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("customer_overview_list").assertIsDisplayed().performScrollToIndex(0)
+        composeRule.onNodeWithText("Bilal Ahmed").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("exit_confirmation_dialog").assertCountEquals(0)
+
+        // Pressing Back on main Home dashboard triggers Exit Confirmation Dialog
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("exit_confirmation_dialog").assertIsDisplayed()
+        assertFalse(exitConfirmed)
+
+        // Dismiss keeps user in the app
+        composeRule.onNodeWithTag("cancel_exit_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("exit_confirmation_dialog").assertCountEquals(0)
+        composeRule.onNodeWithTag("customer_overview_list").assertIsDisplayed()
+
+        // Confirm exits cleanly
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_exit_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(exitConfirmed)
+    }
+
+    @Test
+    fun `AdminDashboardScreen displays Contact Us card and triggers navigation callback`() {
+        var contactClicked = false
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                AdminDashboardScreen(
+                    customersState = UiState.Success(emptyList()),
+                    paymentsState = UiState.Success(emptyList()),
+                    unreadNotificationsCount = 0,
+                    storageStats = null,
+                    metricsCalculator = { _, _ -> AdminDashboardMetrics() },
+                    onOpenRegisterCustomer = {},
+                    onOpenEnrollmentCenter = {},
+                    onOpenReports = {},
+                    onOpenNotifications = {},
+                    onOpenContactUs = { contactClicked = true },
+                    onSelectCustomer = {},
+                    onSendReminder = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("dashboard_contact_us_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(contactClicked)
+    }
+
+    @Test
+    fun `CustomerPortalContent allows submitting payment or account dispute for manual review`() {
+        val sampleCustomer = CustomerRecord(
+            id = "cust_disp_1",
+            customerCode = "SMF-2026-3030",
+            fullName = "Hamza Tariq",
+            mobileBrand = "Xiaomi",
+            mobileModel = "Redmi Note 13",
+            imei1 = "352073063322342",
+            totalPricePkr = 80_000L,
+            downPaymentPkr = 20_000L,
+            totalPaidPkr = 20_000L,
+            remainingBalancePkr = 60_000L,
+            monthlyInstallmentPkr = 10_000L,
+            totalInstallments = 6L,
+            paidInstallments = 0L,
+            financingStatus = "ACTIVE",
+            deviceLockStatus = "UNLOCKED",
+            agreementSigned = true
+        )
+
+        var submittedSubject = ""
+        var submittedReason = ""
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                CustomerPortalContent(
+                    customerState = UiState.Success(sampleCustomer),
+                    paymentsState = UiState.Success(emptyList()),
+                    notificationsState = UiState.Success(emptyList()),
+                    customerDocs = emptyList(),
+                    localDpcStatus = null,
+                    statusBanner = null,
+                    onClearBanner = {},
+                    onAcceptAgreement = {},
+                    onRefreshDpc = {},
+                    onToggleConsent = { _, _ -> },
+                    onSyncGps = {},
+                    onMarkAlertRead = {},
+                    onSubmitDispute = { _, _, subject, reason ->
+                        submittedSubject = subject
+                        submittedReason = reason
+                    },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("customer_tab_payments").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("customer_dispute_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("customer_dispute_dialog").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("dispute_reason_input").performTextInput("Paid PKR 10,000 via Easypaisa TID 9918273")
+        composeRule.onNodeWithTag("submit_dispute_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Balance / Account Review", submittedSubject)
+        assertTrue(submittedReason.contains("9918273"))
+    }
+
+    @Test
+    fun `Admin NotificationsScreen supports manual dispute review and customer resolution`() {
+        val dispute = AppNotification(
+            id = "notif_disp_1",
+            recipientRole = "ADMIN",
+            customerId = "cust_1",
+            customerUid = "uid_1",
+            customerEmail = "hamza@example.pk",
+            category = "DISPUTE_REVIEW",
+            title = "SMF-2026-3030: Receipt Dispute",
+            message = "Easypaisa transfer sent today.",
+            readStatus = false
+        )
+
+        var resolvedDecision = ""
+        var resolvedNote = ""
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                NotificationsScreen(
+                    notificationsState = UiState.Success(listOf(dispute)),
+                    onMarkRead = {},
+                    isBusy = false,
+                    onResolveDispute = { _, decision, note ->
+                        resolvedDecision = decision
+                        resolvedNote = note
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_review_dispute_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_dispute_review_dialog").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("admin_review_note_input").performTextInput("Verified bank SMS and updated installment balance.")
+        composeRule.onNodeWithTag("admin_submit_review_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Adjustment Applied", resolvedDecision)
+        assertTrue(resolvedNote.contains("Verified bank SMS"))
+    }
+
+    @Test
+    fun `AdminSettingsScreen edits admin profile, live Contact Us settings, and grants RBAC staff access`() {
+        var savedProfileName = ""
+        var savedContact: BusinessContactConfig? = null
+        var addedStaffUid = ""
+        var addedStaffRole = ""
+
+        val owner = AdminUser(
+            id = "owner_1",
+            uid = "owner_1",
+            email = FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL,
+            displayName = "Shoaib Owner",
+            role = "OWNER"
+        )
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                AdminSettingsScreen(
+                    currentAdminUid = "owner_1",
+                    currentAdminEmail = FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL,
+                    adminsState = UiState.Success(listOf(owner)),
+                    businessContact = BusinessContactConfig(),
+                    isBusy = false,
+                    onBack = {},
+                    onSaveOwnProfile = { _, name, _ -> savedProfileName = name },
+                    onSaveBusinessContact = { savedContact = it },
+                    onSaveStaffAdmin = { uid, _, _, role ->
+                        addedStaffUid = uid
+                        addedStaffRole = role
+                    },
+                    onRevokeStaffAdmin = {},
+                    onOpenContactPreview = {},
+                    onOpenReports = {},
+                    onOpenAuditLogs = {},
+                    onOpenDcaConfig = {}
+                )
+            }
+        }
+
+        // Update Admin Profile Name
+        composeRule.onNodeWithTag("admin_profile_name_input").performTextReplacement("Malik Shaheen")
+        composeRule.onNodeWithTag("save_admin_profile_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Malik Shaheen", savedProfileName)
+
+        // Update Contact Us Owner Phone & JazzCash Number
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("settings_owner_phone_input"))
+        composeRule.onNodeWithTag("settings_owner_phone_input").performScrollTo().performTextReplacement("03009998887")
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("save_contact_settings_btn"))
+        composeRule.onNodeWithTag("save_contact_settings_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("03009998887", savedContact?.ownerPhone)
+
+        // Add RBAC Staff Member
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("add_staff_admin_btn"))
+        composeRule.onNodeWithTag("add_staff_admin_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("add_staff_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("staff_uid_input").performTextInput("staff_uid_999")
+        composeRule.onNodeWithTag("staff_email_input").performTextInput("cashier@shop.pk")
+        composeRule.onNodeWithTag("staff_name_input").performTextInput("Cashier Ali")
+        composeRule.onNodeWithTag("confirm_add_staff_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals("staff_uid_999", addedStaffUid)
+        assertEquals("STAFF", addedStaffRole)
+    }
+
+    @Test
+    fun `CustomerDetailScreen supports editing Device & IMEI, Rescheduling Plan, Managing Login, and Deactivating`() {
+        val sampleCustomer = CustomerRecord(
+            id = "cust_detail_1",
+            customerCode = "SMF-2026-8888",
+            fullName = "Usman Tariq",
+            primaryPhone = "03005556667",
+            cnicNumber = "35202-7654321-1",
+            address = "Model Town Lahore",
+            customerEmail = "usman@example.pk",
+            customerUid = "uid_usman_123456",
+            mobileBrand = "Samsung",
+            mobileModel = "Galaxy A35",
+            imei1 = "352073063322342",
+            serialNumber = "SER-001",
+            deviceConditionType = DeviceConditionType.NEW.name,
+            totalPricePkr = 120_000L,
+            downPaymentPkr = 20_000L,
+            totalPaidPkr = 40_000L,
+            remainingBalancePkr = 80_000L,
+            monthlyInstallmentPkr = 10_000L,
+            totalInstallments = 10L,
+            paidInstallments = 2L,
+            dueDayOfMonth = 5L,
+            gracePeriodDays = 3L,
+            portalAccessEnabled = true,
+            archived = false
+        )
+
+        var updatedModel = ""
+        var updatedTotalInst = 0L
+        var managedResetUid = false
+        var managedPortalEnabled = true
+        var deactivatedFlag = false
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                CustomerDetailScreen(
+                    customer = sampleCustomer,
+                    payments = emptyList(),
+                    documents = emptyList(),
+                    isBusy = false,
+                    onBack = {},
+                    onLoadDocs = {},
+                    onRecordPayment = { _, _, _, _, _ -> },
+                    onVerifyPayment = {},
+                    onCorrectPayment = { _, _, _ -> },
+                    onUpdateCustomer = { _, _, _, _, _, archived -> deactivatedFlag = archived },
+                    onEnrollDevice = {},
+                    onLockDevice = {},
+                    onUnlockDevice = {},
+                    onReleaseDevice = {},
+                    onSendReminder = {},
+                    onUpdateDevice = { _, model, _, _, _, _, _, _ -> updatedModel = model },
+                    onUpdatePlan = { totalInst, _, _, _, _ -> updatedTotalInst = totalInst },
+                    onManageLogin = { _, resetUid, portalEnabled ->
+                        managedResetUid = resetUid
+                        managedPortalEnabled = portalEnabled
+                    }
+                )
+            }
+        }
+
+        // 1. Edit Device & IMEI
+        composeRule.onNodeWithTag("detail_edit_device_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("edit_device_imei_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_device_model_input").performTextReplacement("Galaxy A55 5G")
+        composeRule.onNodeWithTag("save_device_imei_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Galaxy A55 5G", updatedModel)
+
+        // 2. Reschedule Installment Plan
+        composeRule.onNodeWithTag("detail_edit_plan_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("edit_installment_plan_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("plan_total_installments_input").performTextReplacement("12")
+        composeRule.onNodeWithTag("save_installment_plan_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12L, updatedTotalInst)
+
+        // 3. Manage Customer Login (Suspend Portal + Reset Bound UID)
+        composeRule.onNodeWithTag("detail_manage_login_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manage_login_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("manage_login_portal_switch").performClick()
+        composeRule.onNodeWithTag("manage_login_reset_uid_checkbox").performClick()
+        composeRule.onNodeWithTag("save_manage_login_btn").performClick()
+        composeRule.waitForIdle()
+        assertFalse(managedPortalEnabled)
+        assertTrue(managedResetUid)
+
+        // 4. Deactivate Account confirmation dialog
+        composeRule.onNodeWithTag("detail_toggle_active_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_deactivate_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_confirm_toggle_active_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(deactivatedFlag)
+    }
+
+    @Test
+    fun `Admin NotificationsScreen supports Mark All Read and Send Custom Notice`() {
+        val sampleCustomer = CustomerRecord(
+            id = "c_not_1",
+            customerCode = "SMF-2026-4411",
+            fullName = "Zainab Bibi",
+            customerEmail = "zainab@example.pk"
+        )
+        val unreadNotif = AppNotification(
+            id = "n_1",
+            recipientRole = "ADMIN",
+            category = "REMINDER",
+            title = "Installment Reminder",
+            message = "Due soon",
+            readStatus = false
+        )
+
+        var markedAll = false
+        var sentTitle = ""
+        var sentMsg = ""
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                NotificationsScreen(
+                    notificationsState = UiState.Success(listOf(unreadNotif)),
+                    onMarkRead = {},
+                    isBusy = false,
+                    customers = listOf(sampleCustomer),
+                    onMarkAllRead = { markedAll = true },
+                    onSendCustomNotice = { _, title, msg ->
+                        sentTitle = title
+                        sentMsg = msg
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_mark_all_read_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(markedAll)
+
+        composeRule.onNodeWithTag("admin_send_notice_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_send_notice_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_notice_title_input").performTextInput("Eid Holiday Notice")
+        composeRule.onNodeWithTag("custom_notice_message_input").performTextInput("Shop remains closed Friday; pay via JazzCash.")
+        composeRule.onNodeWithTag("confirm_send_notice_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Eid Holiday Notice", sentTitle)
+        assertTrue(sentMsg.contains("JazzCash"))
+    }
+
+    @Test
+    fun `ContactAndPaymentScreen renders updated live BusinessContactConfig`() {
+        val customConfig = BusinessContactConfig(
+            ownerName = "Shoaib Jameel Custom",
+            ownerPhone = "03001112233",
+            jazzCashTitle = "Jameel Traders",
+            jazzCashNumber = "03019998877",
+            easyPaisaTitle = "Shoaib Store",
+            easyPaisaNumber = "03451112233"
+        )
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                ContactAndPaymentScreen(
+                    onBack = {},
+                    onShowConfirmation = {},
+                    contactConfig = customConfig
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("contact_owner_call_btn"))
+        composeRule.onNodeWithText("Shoaib Jameel Custom").assertIsDisplayed()
+        composeRule.onNodeWithText("03001112233").assertIsDisplayed()
+        composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_jazzcash_btn"))
+        composeRule.onNodeWithText("Jameel Traders").assertIsDisplayed()
+        composeRule.onNodeWithText("03019998877").assertIsDisplayed()
+    }
+
+    @Test
+    fun `CustomerPortalContent immediately locks out active session when portalAccessEnabled becomes false or archived`() {
+        val activeCustomer = CustomerRecord(
+            id = "cust_live_1",
+            customerCode = "SMF-2026-9901",
+            fullName = "Sanaullah Khan",
+            customerEmail = "sana@example.pk",
+            customerUid = "uid_sana_1",
+            portalAccessEnabled = true,
+            archived = false
+        )
+        val liveState = mutableStateOf<UiState<CustomerRecord?>>(UiState.Success(activeCustomer))
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                CustomerPortalContent(
+                    customerState = liveState.value,
+                    paymentsState = UiState.Success(emptyList()),
+                    notificationsState = UiState.Success(emptyList()),
+                    customerDocs = emptyList(),
+                    localDpcStatus = null,
+                    statusBanner = null,
+                    onClearBanner = {},
+                    onAcceptAgreement = {},
+                    onRefreshDpc = {},
+                    onToggleConsent = { _, _ -> },
+                    onSyncGps = {},
+                    onMarkAlertRead = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sanaullah Khan").assertIsDisplayed()
+
+        // Admin suspends portal access while customer session is active
+        liveState.value = UiState.Success(activeCustomer.copy(portalAccessEnabled = false))
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Portal Access Deactivated / Suspended").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("customer_tab_payments").assertCountEquals(0)
+    }
+
+    @Test
+    fun `AdminSettingsScreen hides Owner staff management controls while admins list is loading for non-owner`() {
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                AdminSettingsScreen(
+                    currentAdminUid = "staff_123",
+                    currentAdminEmail = "staff@shop.pk",
+                    adminsState = UiState.Loading,
+                    businessContact = BusinessContactConfig(),
+                    isBusy = false,
+                    onBack = {},
+                    onSaveOwnProfile = { _, _, _ -> },
+                    onSaveBusinessContact = {},
+                    onSaveStaffAdmin = { _, _, _, _ -> },
+                    onRevokeStaffAdmin = {},
+                    onOpenContactPreview = {},
+                    onOpenReports = {},
+                    onOpenAuditLogs = {},
+                    onOpenDcaConfig = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("STAFF").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("add_staff_admin_btn").assertCountEquals(0)
+    }
+
+    @Test
+    fun `PaymentsScreen opens directly on Audit Logs tab when requestedTab is AUDIT`() {
+        val sampleLog = com.example.data.model.AuditLog(
+            id = "log_1",
+            entityType = "PAYMENT",
+            entityId = "pay_1",
+            action = "PAYMENT_RECORDED",
+            summary = "Verified PKR 10,000 receipt",
+            actorUid = "admin_1"
+        )
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                PaymentsScreen(
+                    customersState = UiState.Success(emptyList()),
+                    paymentsState = UiState.Success(emptyList()),
+                    auditLogsState = UiState.Success(listOf(sampleLog)),
+                    isBusy = false,
+                    onRecordPayment = { _, _, _, _, _, _ -> },
+                    onVerifyPayment = { _, _ -> },
+                    onCorrectPayment = { _, _, _, _ -> },
+                    requestedTab = "AUDIT"
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("PAYMENT_RECORDED").assertIsDisplayed()
+        composeRule.onNodeWithText("Verified PKR 10,000 receipt").assertIsDisplayed()
+    }
+
+    @Test
+    fun `launchActivitySafely catches missing activity handler without crashing`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val throwingContext = object : android.content.ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent?) {
+                throw android.content.ActivityNotFoundException("No Activity found to handle Intent")
+            }
+        }
+        var errorMessage = ""
+        val unresolvableIntent = Intent("com.example.nonexistent.ACTION_DO_NOTHING")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        val launched = launchActivitySafely(throwingContext, unresolvableIntent) { msg ->
+            errorMessage = msg
+        }
+        assertFalse(launched)
+        assertTrue(errorMessage.contains("No compatible app"))
+    }
+}

@@ -1,0 +1,487 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'malikshaheen76755@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwnerAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'OWNER'
+      );
+    }
+
+    function isCustomerOwner(data) {
+      return isSignedIn() && (
+        data.customerUid == request.auth.uid ||
+        (isEmailVerified() && data.customerEmail is string && data.customerEmail != '' && data.customerEmail == request.auth.token.email)
+      );
+    }
+
+    function isValidAdminUser(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.role in ['OWNER', 'STAFF'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomerIdentity(data) {
+      return data.customerCode is string && data.customerCode.size() >= 3 &&
+             data.fullName is string && data.fullName.size() >= 2 &&
+             data.fatherName is string && data.fatherName.size() >= 2 &&
+             data.primaryPhone is string && data.primaryPhone.size() >= 7 &&
+             data.cnicNumber is string && data.cnicNumber.size() >= 13 &&
+             data.address is string && data.address.size() >= 4 &&
+             data.customerEmail is string && data.customerUid is string;
+    }
+
+    function isValidCustomerDevice(data) {
+      return data.mobileBrand is string && data.mobileBrand.size() >= 2 &&
+             data.mobileModel is string && data.mobileModel.size() >= 1 &&
+             data.imei1 is string && data.imei1.size() >= 14 &&
+             data.serialNumber is string && data.serialNumber.size() >= 3 &&
+             data.deviceConditionType in ['NEW', 'USED'];
+    }
+
+    function isValidCustomerFinancials(data) {
+      return data.totalPricePkr is int && data.totalPricePkr >= 0 &&
+             data.downPaymentPkr is int && data.downPaymentPkr >= 0 &&
+             data.remainingBalancePkr is int && data.remainingBalancePkr >= 0 &&
+             data.totalPaidPkr is int && data.totalPaidPkr >= 0 &&
+             data.monthlyInstallmentPkr is int && data.monthlyInstallmentPkr >= 0 &&
+             data.totalInstallments is int && data.totalInstallments >= 1 && data.totalInstallments <= 60 &&
+             data.paidInstallments is int && data.paidInstallments >= 0 &&
+             data.dueDayOfMonth is int && data.dueDayOfMonth >= 1 && data.dueDayOfMonth <= 28 &&
+             data.gracePeriodDays is int && data.gracePeriodDays >= 0 && data.gracePeriodDays <= 30 &&
+             data.overdueAmountPkr is int && data.overdueAmountPkr >= 0 &&
+             data.saleDateEpochMs is int && data.nextPaymentDateEpochMs is int && data.finalPaymentDateEpochMs is int &&
+             data.financingStatus in ['ACTIVE', 'OVERDUE', 'COMPLETED', 'ARCHIVED'];
+    }
+
+    function isValidCustomerControlAndGps(data) {
+      return data.compatibilityTier in ['FULLY_SUPPORTED', 'PARTIALLY_SUPPORTED', 'NOT_SUPPORTED'] &&
+             data.enrollmentMethod in ['ANDROID_ENTERPRISE_QR', 'ZERO_TOUCH', 'KNOX_GUARD', 'OEM_DPC', 'UNSUPPORTED'] &&
+             data.enrollmentStatus in ['PENDING', 'QR_GENERATED', 'ENROLLED', 'RELEASED'] &&
+             data.deviceLockStatus in ['UNLOCKED', 'LOCKED', 'PENDING_LOCK', 'PENDING_UNLOCK', 'RELEASED'] &&
+             data.dcaProvider in ['ANDROID_DPC_LOCAL', 'NUOVOPAY', 'TRUSTONIC', 'KNOX_GUARD'] &&
+             data.lastOnlineEpochMs is int && data.uninstallProtected is bool &&
+             data.agreementSigned is bool && data.agreementVersion is string && data.agreementSignedEpochMs is int &&
+             data.gpsConsentGranted is bool && data.gpsSharingActive is bool && data.archived is bool &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomerOptional(data) {
+      return (!('secondaryPhone' in data) || data.secondaryPhone is string) &&
+             (!('emergencyContact' in data) || data.emergencyContact is string) &&
+             (!('imei2' in data) || data.imei2 is string) &&
+             (!('conditionNotes' in data) || data.conditionNotes is string) &&
+             (!('externalDeviceId' in data) || data.externalDeviceId is string) &&
+             (!('lastLatitude' in data) || data.lastLatitude is number) &&
+             (!('lastLongitude' in data) || data.lastLongitude is number) &&
+             (!('lastLocationAccuracyM' in data) || data.lastLocationAccuracyM is number) &&
+             (!('lastLocationEpochMs' in data) || data.lastLocationEpochMs is int) &&
+             (!('hasPhoto' in data) || data.hasPhoto is bool) &&
+             (!('hasCnicFront' in data) || data.hasCnicFront is bool) &&
+             (!('hasCnicBack' in data) || data.hasCnicBack is bool) &&
+             (!('portalAccessEnabled' in data) || data.portalAccessEnabled is bool);
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasOnly([
+               'customerCode', 'fullName', 'fatherName', 'primaryPhone', 'secondaryPhone',
+               'cnicNumber', 'address', 'emergencyContact', 'customerEmail', 'customerUid',
+               'mobileBrand', 'mobileModel', 'imei1', 'imei2', 'serialNumber',
+               'deviceConditionType', 'conditionNotes', 'totalPricePkr', 'downPaymentPkr',
+               'remainingBalancePkr', 'totalPaidPkr', 'monthlyInstallmentPkr', 'totalInstallments',
+               'paidInstallments', 'dueDayOfMonth', 'gracePeriodDays', 'overdueAmountPkr',
+               'saleDateEpochMs', 'nextPaymentDateEpochMs', 'finalPaymentDateEpochMs',
+               'financingStatus', 'compatibilityTier', 'enrollmentMethod', 'enrollmentStatus',
+               'deviceLockStatus', 'dcaProvider', 'externalDeviceId', 'lastOnlineEpochMs',
+               'uninstallProtected', 'agreementSigned', 'agreementVersion', 'agreementSignedEpochMs',
+               'gpsConsentGranted', 'gpsSharingActive', 'lastLatitude', 'lastLongitude',
+               'lastLocationAccuracyM', 'lastLocationEpochMs', 'hasPhoto', 'hasCnicFront',
+               'hasCnicBack', 'portalAccessEnabled', 'archived', 'createdByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidCustomerIdentity(data) &&
+             isValidCustomerDevice(data) &&
+             isValidCustomerFinancials(data) &&
+             isValidCustomerControlAndGps(data) &&
+             isValidCustomerOptional(data);
+    }
+
+    function isValidCustomerDocument(data) {
+      return data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerEmail is string && data.customerEmail.size() <= 120 &&
+             data.docType in ['CUSTOMER_PHOTO', 'CNIC_FRONT', 'CNIC_BACK'] &&
+             data.base64Data is string && data.base64Data.size() >= 10 && data.base64Data.size() <= 450000 &&
+             data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 450000 &&
+             data.protectedRecord == true &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPayment(data) {
+      return data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerCode is string && data.customerCode.size() >= 3 && data.customerCode.size() <= 32 &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+             data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerEmail is string && data.customerEmail.size() <= 120 &&
+             data.amountPkr is int && data.amountPkr > 0 &&
+             data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'DIGITAL_WALLET'] &&
+             data.referenceNumber is string && data.referenceNumber.size() <= 64 &&
+             data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
+             data.installmentNumber is int && data.installmentNumber >= 0 &&
+             data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'CORRECTED'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 &&
+             data.verifiedByUid is string && data.verifiedByUid.size() <= 128 &&
+             data.paidAtEpochMs is int && data.paidAtEpochMs > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 500 &&
+             data.actorUid is string && data.actorUid == request.auth.uid &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidDcaLog(data) {
+      return data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerCode is string && data.customerCode.size() >= 3 && data.customerCode.size() <= 32 &&
+             data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerEmail is string && data.customerEmail.size() <= 120 &&
+             data.imei1 is string && data.imei1.size() >= 14 && data.imei1.size() <= 20 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.provider is string && data.provider.size() >= 2 && data.provider.size() <= 40 &&
+             data.status is string && data.status.size() >= 2 && data.status.size() <= 40 &&
+             data.details is string && data.details.size() <= 500 &&
+             data.performedByUid is string && data.performedByUid == request.auth.uid &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.recipientRole in ['ADMIN', 'CUSTOMER'] &&
+             data.customerId is string && data.customerId.size() <= 128 &&
+             data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerEmail is string && data.customerEmail.size() <= 120 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
+             data.readStatus is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDcaConfig(data) {
+      return data.selectedProvider in ['ANDROID_DPC_LOCAL', 'NUOVOPAY', 'TRUSTONIC', 'KNOX_GUARD'] &&
+             data.baseUrl is string && data.baseUrl.size() <= 200 &&
+             data.webhookUrl is string && data.webhookUrl.size() <= 200 &&
+             data.defaultGracePeriodDays is int && data.defaultGracePeriodDays >= 0 && data.defaultGracePeriodDays <= 30 &&
+             data.autoLockAfterGraceDays is int && data.autoLockAfterGraceDays >= 0 && data.autoLockAfterGraceDays <= 60 &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBusinessContactConfig(data) {
+      return data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 100 &&
+             data.ownerPhone is string && data.ownerPhone.size() >= 7 && data.ownerPhone.size() <= 25 &&
+             data.jazzCashTitle is string && data.jazzCashTitle.size() >= 2 && data.jazzCashTitle.size() <= 100 &&
+             data.jazzCashNumber is string && data.jazzCashNumber.size() >= 7 && data.jazzCashNumber.size() <= 25 &&
+             data.easyPaisaTitle is string && data.easyPaisaTitle.size() >= 2 && data.easyPaisaTitle.size() <= 100 &&
+             data.easyPaisaNumber is string && data.easyPaisaNumber.size() >= 7 && data.easyPaisaNumber.size() <= 25 &&
+             data.supportNote is string && data.supportNote.size() <= 400 &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isSignedIn() && request.auth.uid == adminUid));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) &&
+                       isValidAdminUser(incoming()) &&
+                       incoming().uid == adminUid &&
+                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+                       (isOwnerAdmin() || (isBootstrappedAdmin() && request.auth.uid == adminUid));
+      allow update: if isValidId(adminUid) &&
+                       isValidAdminUser(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'updatedAt']) &&
+                       (existing().email != 'malikshaheen76755@gmail.com' || (incoming().role == 'OWNER' && incoming().email == existing().email)) &&
+                       (isOwnerAdmin() || (request.auth.uid == adminUid && isAdmin() && incoming().role == existing().role && incoming().email == existing().email));
+      allow delete: if isValidId(adminUid) &&
+                       isOwnerAdmin() &&
+                       adminUid != request.auth.uid &&
+                       existing().email != 'malikshaheen76755@gmail.com';
+    }
+
+    function isCustomerSelfUpdate() {
+      return isCustomerOwner(resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'customerUid', 'agreementSigned', 'agreementVersion', 'agreementSignedEpochMs',
+          'gpsConsentGranted', 'gpsSharingActive', 'lastLatitude', 'lastLongitude',
+          'lastLocationAccuracyM', 'lastLocationEpochMs', 'lastOnlineEpochMs',
+          'updatedAt'
+        ]) &&
+        (request.resource.data.customerUid == resource.data.customerUid ||
+         (resource.data.customerUid == '' && request.resource.data.customerUid == request.auth.uid)) &&
+        ((request.resource.data.agreementSigned == resource.data.agreementSigned &&
+          request.resource.data.agreementVersion == resource.data.agreementVersion &&
+          request.resource.data.agreementSignedEpochMs == resource.data.agreementSignedEpochMs) ||
+         (!resource.data.agreementSigned && request.resource.data.agreementSigned == true &&
+          resource.data.customerUid == request.auth.uid));
+    }
+
+    function isValidCustomerSelfFields(data) {
+      return data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.agreementSigned is bool &&
+             data.agreementVersion is string && data.agreementVersion.size() >= 1 && data.agreementVersion.size() <= 30 &&
+             data.agreementSignedEpochMs is int && data.agreementSignedEpochMs >= 0 &&
+             data.gpsConsentGranted is bool &&
+             data.gpsSharingActive is bool &&
+             data.lastOnlineEpochMs is int && data.lastOnlineEpochMs >= 0 &&
+             (!('lastLatitude' in data) || (data.lastLatitude is number && data.lastLatitude >= -90 && data.lastLatitude <= 90)) &&
+             (!('lastLongitude' in data) || (data.lastLongitude is number && data.lastLongitude >= -180 && data.lastLongitude <= 180)) &&
+             (!('lastLocationAccuracyM' in data) || (data.lastLocationAccuracyM is number && data.lastLocationAccuracyM >= 0)) &&
+             (!('lastLocationEpochMs' in data) || (data.lastLocationEpochMs is int && data.lastLocationEpochMs >= 0)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && (isAdmin() || isCustomerOwner(existing()));
+      allow list: if isAdmin() || isCustomerOwner(existing());
+      allow create: if isValidId(customerId) &&
+                       isAdmin() &&
+                       isValidCustomer(incoming()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'customerCode', 'fullName', 'fatherName', 'primaryPhone', 'cnicNumber', 'address',
+                         'customerEmail', 'customerUid', 'mobileBrand', 'mobileModel', 'imei1', 'serialNumber',
+                         'deviceConditionType', 'totalPricePkr', 'downPaymentPkr', 'remainingBalancePkr',
+                         'totalPaidPkr', 'monthlyInstallmentPkr', 'totalInstallments', 'paidInstallments',
+                         'dueDayOfMonth', 'gracePeriodDays', 'overdueAmountPkr', 'saleDateEpochMs',
+                         'nextPaymentDateEpochMs', 'finalPaymentDateEpochMs', 'financingStatus',
+                         'compatibilityTier', 'enrollmentMethod', 'enrollmentStatus', 'deviceLockStatus',
+                         'dcaProvider', 'lastOnlineEpochMs', 'uninstallProtected', 'agreementSigned',
+                         'agreementVersion', 'agreementSignedEpochMs', 'gpsConsentGranted',
+                         'gpsSharingActive', 'archived', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isValidId(customerId) &&
+                       isAdmin() &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       isValidCustomer(incoming());
+      allow update: if isValidId(customerId) &&
+                       isCustomerSelfUpdate() &&
+                       isValidCustomerSelfFields(incoming());
+      allow delete: if false;
+
+      match /documents/{docId} {
+        allow get: if isValidId(customerId) && isValidId(docId) && (isAdmin() || isCustomerOwner(existing()));
+        allow list: if isAdmin() || isCustomerOwner(existing());
+        allow create: if isValidId(customerId) && isValidId(docId) &&
+                         isAdmin() &&
+                         isValidCustomerDocument(incoming()) &&
+                         incoming().keys().hasAll(['customerUid', 'customerEmail', 'docType', 'base64Data', 'sizeBytes', 'protectedRecord', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['customerUid', 'customerEmail', 'docType', 'base64Data', 'sizeBytes', 'protectedRecord', 'createdAt', 'updatedAt']);
+        allow update: if isValidId(customerId) && isValidId(docId) &&
+                         isAdmin() &&
+                         isValidCustomerDocument(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['customerUid', 'customerEmail', 'base64Data', 'sizeBytes', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || isCustomerOwner(existing()));
+      allow list: if isAdmin() || isCustomerOwner(existing());
+      allow create: if isValidId(paymentId) &&
+                       isAdmin() &&
+                       isValidPayment(incoming()) &&
+                       incoming().recordedByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'customerId', 'customerCode', 'customerName', 'customerUid', 'customerEmail',
+                         'amountPkr', 'paymentMethod', 'referenceNumber', 'receiptNumber',
+                         'installmentNumber', 'verificationStatus', 'notes', 'recordedByUid',
+                         'verifiedByUid', 'paidAtEpochMs', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'customerId', 'customerCode', 'customerName', 'customerUid', 'customerEmail',
+                         'amountPkr', 'paymentMethod', 'referenceNumber', 'receiptNumber',
+                         'installmentNumber', 'verificationStatus', 'notes', 'recordedByUid',
+                         'verifiedByUid', 'paidAtEpochMs', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isValidId(paymentId) &&
+                       isAdmin() &&
+                       isValidPayment(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().recordedByUid == existing().recordedByUid &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'amountPkr', 'paymentMethod', 'referenceNumber', 'installmentNumber',
+                         'verificationStatus', 'notes', 'verifiedByUid', 'paidAtEpochMs', 'updatedAt'
+                       ]);
+      allow delete: if false;
+    }
+
+    match /audit_logs/{auditId} {
+      allow get: if isValidId(auditId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(auditId) &&
+                       isAdmin() &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().keys().hasAll(['entityType', 'entityId', 'action', 'summary', 'actorUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['entityType', 'entityId', 'action', 'summary', 'actorUid', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    match /dca_logs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || isCustomerOwner(existing()));
+      allow list: if isAdmin() || isCustomerOwner(existing());
+      allow create: if isValidId(logId) &&
+                       isSignedIn() &&
+                       isValidDcaLog(incoming()) &&
+                       (isAdmin() || incoming().customerUid == request.auth.uid) &&
+                       incoming().keys().hasAll([
+                         'customerId', 'customerCode', 'customerUid', 'customerEmail',
+                         'imei1', 'action', 'provider', 'status', 'details', 'performedByUid', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'customerId', 'customerCode', 'customerUid', 'customerEmail',
+                         'imei1', 'action', 'provider', 'status', 'details', 'performedByUid', 'createdAt'
+                       ]);
+      allow update, delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (
+        isAdmin() || (existing().recipientRole == 'CUSTOMER' && isCustomerOwner(existing()))
+      );
+      allow list: if isAdmin() || (existing().recipientRole == 'CUSTOMER' && isCustomerOwner(existing()));
+      allow create: if isValidId(notificationId) &&
+                       isSignedIn() &&
+                       isValidNotification(incoming()) &&
+                       (isAdmin() || (incoming().recipientRole == 'ADMIN' && incoming().customerUid == request.auth.uid && incoming().category == 'DISPUTE_REVIEW' && incoming().readStatus == false)) &&
+                       incoming().keys().hasAll([
+                         'recipientRole', 'customerId', 'customerUid', 'customerEmail',
+                         'category', 'title', 'message', 'readStatus', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'recipientRole', 'customerId', 'customerUid', 'customerEmail',
+                         'category', 'title', 'message', 'readStatus', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isValidId(notificationId) &&
+                       isSignedIn() &&
+                       isValidNotification(incoming()) &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() || (
+                           existing().recipientRole == 'CUSTOMER' &&
+                           isCustomerOwner(existing()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['readStatus', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    match /dca_config/{configId} {
+      allow get: if isValidId(configId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(configId) &&
+                       isAdmin() &&
+                       isValidDcaConfig(incoming()) &&
+                       incoming().keys().hasAll([
+                         'selectedProvider', 'baseUrl', 'webhookUrl',
+                         'defaultGracePeriodDays', 'autoLockAfterGraceDays',
+                         'updatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'selectedProvider', 'baseUrl', 'webhookUrl',
+                         'defaultGracePeriodDays', 'autoLockAfterGraceDays',
+                         'updatedByUid', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isValidId(configId) &&
+                       isAdmin() &&
+                       isValidDcaConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'selectedProvider', 'baseUrl', 'webhookUrl',
+                         'defaultGracePeriodDays', 'autoLockAfterGraceDays',
+                         'updatedByUid', 'updatedAt'
+                       ]);
+      allow delete: if false;
+    }
+
+    match /business_settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(settingId) &&
+                       isAdmin() &&
+                       isValidBusinessContactConfig(incoming()) &&
+                       incoming().keys().hasAll([
+                         'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
+                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote',
+                         'updatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
+                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote',
+                         'updatedByUid', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isValidId(settingId) &&
+                       isAdmin() &&
+                       isValidBusinessContactConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
+                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote',
+                         'updatedByUid', 'updatedAt'
+                       ]);
+      allow delete: if false;
+    }
+  }
+}

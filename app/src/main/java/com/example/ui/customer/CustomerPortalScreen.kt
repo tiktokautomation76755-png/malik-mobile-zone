@@ -1,0 +1,1307 @@
+package com.example.ui.customer
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ContactPhone
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.data.model.AppNotification
+import com.example.data.model.CustomerDocType
+import com.example.data.model.CustomerDocument
+import com.example.data.model.CustomerRecord
+import com.example.data.model.DeviceLockStatus
+import com.example.data.model.FinancingStatus
+import com.example.data.model.InstallmentCalculator
+import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentRecord
+import com.example.dca.DeviceControlManager
+import com.example.dca.LocalDpcStatus
+import com.example.export.ReportExporter
+import com.example.location.LocationTrackingManager
+import com.example.ui.admin.UiState
+import com.example.ui.components.AgreementTermsContent
+import com.example.ui.components.Base64ImagePreview
+import com.example.ui.components.BusinessContactInfo
+import com.example.ui.components.ContactAndPaymentScreen
+import com.example.ui.components.ExitConfirmationDialog
+import com.example.ui.components.GpsCoordinateRadarCard
+import com.example.ui.components.StatusPill
+import com.example.ui.components.formatDateShort
+import com.example.ui.components.formatDateTime
+import com.example.ui.components.launchActivitySafely
+import com.example.ui.components.statusColorFor
+import com.example.ui.theme.AppMotion
+import com.example.ui.theme.BrandLoadingView
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.StatusCrimsonAlert
+import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.subtlePressScale
+import kotlinx.coroutines.launch
+
+private const val ROUTE_CUSTOMER_HOME = "customer_home"
+private const val ROUTE_CUSTOMER_PAYMENTS = "customer_payments"
+private const val ROUTE_CUSTOMER_AGREEMENT = "customer_agreement"
+private const val ROUTE_CUSTOMER_DEVICE_GPS = "customer_device_gps"
+private const val ROUTE_CUSTOMER_ALERTS = "customer_alerts"
+private const val ROUTE_CUSTOMER_CONTACT_US = "customer_contact_us"
+
+private enum class CustomerTab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val testTag: String
+) {
+    OVERVIEW(ROUTE_CUSTOMER_HOME, "Home", Icons.Default.Home, "customer_tab_overview"),
+    PAYMENTS(ROUTE_CUSTOMER_PAYMENTS, "Payments", Icons.Default.Payments, "customer_tab_payments"),
+    AGREEMENT(ROUTE_CUSTOMER_AGREEMENT, "Agreement", Icons.Default.Description, "customer_tab_agreement"),
+    DEVICE_GPS(ROUTE_CUSTOMER_DEVICE_GPS, "Device & GPS", Icons.Default.Security, "customer_tab_device_gps"),
+    ALERTS(ROUTE_CUSTOMER_ALERTS, "Alerts", Icons.Default.Notifications, "customer_tab_alerts")
+}
+
+@Composable
+fun CustomerPortalScreen(
+    viewModel: CustomerViewModel,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val customerState by viewModel.customerState.collectAsStateWithLifecycle()
+    val paymentsState by viewModel.paymentsState.collectAsStateWithLifecycle()
+    val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
+    val customerDocs by viewModel.customerDocs.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val localDpcStatus by viewModel.localDpcStatus.collectAsStateWithLifecycle()
+    val businessContact by viewModel.businessContactState.collectAsStateWithLifecycle()
+
+    val customer = (customerState as? UiState.Success)?.data
+    LaunchedEffect(customer?.id, customer?.deviceLockStatus, customer?.uninstallProtected) {
+        viewModel.refreshLocalDpcStatus(context, customer)
+        customer?.id?.let { viewModel.loadCustomerDocuments(it) }
+    }
+
+    CustomerPortalContent(
+        customerState = customerState,
+        paymentsState = paymentsState,
+        notificationsState = notificationsState,
+        customerDocs = customerDocs,
+        localDpcStatus = localDpcStatus,
+        statusBanner = statusBanner,
+        onClearBanner = viewModel::clearBanner,
+        onAcceptAgreement = { cust -> viewModel.signFinancingAgreement(cust) },
+        onRefreshDpc = { cust -> viewModel.refreshLocalDpcStatus(context, cust) },
+        onToggleConsent = { cust, granted -> viewModel.updateGpsConsent(cust, granted) },
+        onSyncGps = { cust -> viewModel.syncCurrentGpsLocation(context, cust) },
+        onMarkAlertRead = viewModel::markNotificationRead,
+        onSubmitDispute = viewModel::submitDisputeReview,
+        onSignOut = onSignOut,
+        businessContact = businessContact
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CustomerPortalContent(
+    customerState: UiState<CustomerRecord?>,
+    paymentsState: UiState<List<PaymentRecord>>,
+    notificationsState: UiState<List<AppNotification>>,
+    customerDocs: List<CustomerDocument>,
+    localDpcStatus: LocalDpcStatus?,
+    statusBanner: String?,
+    onClearBanner: () -> Unit,
+    onAcceptAgreement: (CustomerRecord) -> Unit,
+    onRefreshDpc: (CustomerRecord) -> Unit,
+    onToggleConsent: (CustomerRecord, Boolean) -> Unit,
+    onSyncGps: (CustomerRecord) -> Unit,
+    onMarkAlertRead: (String) -> Unit,
+    onSubmitDispute: (CustomerRecord, PaymentRecord?, String, String) -> Unit = { _, _, _, _ -> },
+    onSignOut: () -> Unit,
+    onExitApp: (() -> Unit)? = null,
+    businessContact: com.example.data.model.BusinessContactConfig = com.example.data.model.BusinessContactConfig()
+) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: ROUTE_CUSTOMER_HOME
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var showExitDialog by remember { mutableStateOf(false) }
+
+    val customer = (customerState as? UiState.Success)?.data
+    val activeCustomer = customer?.takeIf { !it.archived && it.portalAccessEnabled }
+    val isOnMainDashboard = currentRoute == ROUTE_CUSTOMER_HOME || activeCustomer == null
+
+    BackHandler(enabled = isOnMainDashboard) {
+        showExitDialog = true
+    }
+
+    if (showExitDialog) {
+        ExitConfirmationDialog(
+            onConfirmExit = {
+                showExitDialog = false
+                if (onExitApp != null) {
+                    onExitApp()
+                } else {
+                    (context as? Activity)?.finish()
+                }
+            },
+            onDismiss = { showExitDialog = false }
+        )
+    }
+
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            onClearBanner()
+        }
+    }
+
+    val notifications = (notificationsState as? UiState.Success)?.data ?: emptyList()
+    val unreadAlerts = notifications.count { !it.readStatus }
+    val showPortalChrome = activeCustomer != null && currentRoute != ROUTE_CUSTOMER_CONTACT_US
+
+    val navigateToTab: (CustomerTab) -> Unit = { tab ->
+        if (tab == CustomerTab.OVERVIEW) {
+            navController.navigate(ROUTE_CUSTOMER_HOME) {
+                popUpTo(ROUTE_CUSTOMER_HOME) { inclusive = false }
+                launchSingleTop = true
+            }
+        } else {
+            navController.navigate(tab.route) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets.navigationBars,
+            topBar = {
+                if (currentRoute != ROUTE_CUSTOMER_CONTACT_US) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = customer?.customerCode ?: "Customer Portal",
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                        actions = {
+                            IconButton(
+                                onClick = {
+                                    navController.navigate(ROUTE_CUSTOMER_CONTACT_US) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                modifier = Modifier.testTag("customer_topbar_contact_btn")
+                            ) {
+                                Icon(Icons.Default.ContactPhone, contentDescription = "Contact Us & Payments")
+                            }
+                            IconButton(
+                                onClick = onSignOut,
+                                modifier = Modifier.testTag("customer_sign_out_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out")
+                            }
+                        }
+                    )
+                }
+            },
+            bottomBar = {
+                if (showPortalChrome && !useRail) {
+                    NavigationBar {
+                        CustomerTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = currentRoute == tab.route,
+                                onClick = { navigateToTab(tab) },
+                                icon = {
+                                    if (tab == CustomerTab.ALERTS && unreadAlerts > 0) {
+                                        BadgedBox(badge = { Badge { Text(unreadAlerts.toString()) } }) {
+                                            Icon(tab.icon, contentDescription = tab.label)
+                                        }
+                                    } else {
+                                        Icon(tab.icon, contentDescription = tab.label)
+                                    }
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { padding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                if (showPortalChrome && useRail) {
+                    NavigationRail {
+                        CustomerTab.entries.forEach { tab ->
+                            NavigationRailItem(
+                                selected = currentRoute == tab.route,
+                                onClick = { navigateToTab(tab) },
+                                icon = {
+                                    if (tab == CustomerTab.ALERTS && unreadAlerts > 0) {
+                                        BadgedBox(badge = { Badge { Text(unreadAlerts.toString()) } }) {
+                                            Icon(tab.icon, contentDescription = tab.label)
+                                        }
+                                    } else {
+                                        Icon(tab.icon, contentDescription = tab.label)
+                                    }
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (customerState) {
+                        is UiState.Loading -> BrandLoadingView(message = "Loading your financing portal...")
+                        is UiState.Error -> Box(
+                            Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = customerState.message,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        is UiState.Success -> {
+                            val cust = customer
+                            if (cust == null) {
+                                Box(
+                                    Modifier.fillMaxSize().padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Your contract record is not currently linked. Contact the shop administrator.")
+                                }
+                            } else if (cust.archived || !cust.portalAccessEnabled) {
+                                UnlinkedCustomerScreen(
+                                    signedInEmail = cust.customerEmail.ifBlank { "(Customer Account)" },
+                                    onRetryLookup = { onRefreshDpc(cust) },
+                                    onSignOut = onSignOut,
+                                    accountUid = cust.customerUid,
+                                    isSuspended = true
+                                )
+                            } else {
+                                val payments = (paymentsState as? UiState.Success)?.data ?: emptyList()
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = ROUTE_CUSTOMER_HOME,
+                                    enterTransition = { AppMotion.navEnterTransition },
+                                    exitTransition = { AppMotion.navExitTransition },
+                                    popEnterTransition = { AppMotion.navPopEnterTransition },
+                                    popExitTransition = { AppMotion.navPopExitTransition }
+                                ) {
+                                    composable(ROUTE_CUSTOMER_HOME) {
+                                        CustomerOverviewTab(
+                                            customer = cust,
+                                            docs = customerDocs,
+                                            businessContact = businessContact,
+                                            onOpenAgreement = {
+                                                navController.navigate(ROUTE_CUSTOMER_AGREEMENT) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenDeviceGps = {
+                                                navController.navigate(ROUTE_CUSTOMER_DEVICE_GPS) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenContactUs = {
+                                                navController.navigate(ROUTE_CUSTOMER_CONTACT_US) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        )
+                                    }
+                                    composable(ROUTE_CUSTOMER_PAYMENTS) {
+                                        CustomerPaymentsTab(
+                                            customer = cust,
+                                            payments = payments,
+                                            onSubmitDispute = { payment, subject, reason ->
+                                                onSubmitDispute(cust, payment, subject, reason)
+                                            },
+                                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                        )
+                                    }
+                                    composable(ROUTE_CUSTOMER_AGREEMENT) {
+                                        CustomerAgreementTab(
+                                            customer = cust,
+                                            onAcceptAgreement = { onAcceptAgreement(cust) }
+                                        )
+                                    }
+                                    composable(ROUTE_CUSTOMER_DEVICE_GPS) {
+                                        CustomerDeviceAndGpsTab(
+                                            customer = cust,
+                                            localDpcStatus = localDpcStatus,
+                                            onRefreshDpc = { onRefreshDpc(cust) },
+                                            onToggleConsent = { granted -> onToggleConsent(cust, granted) },
+                                            onSyncGps = { onSyncGps(cust) },
+                                            onRequestManualReview = { subject, reason ->
+                                                onSubmitDispute(cust, null, subject, reason)
+                                            },
+                                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                        )
+                                    }
+                                    composable(ROUTE_CUSTOMER_ALERTS) {
+                                        CustomerAlertsTab(
+                                            notifications = notifications,
+                                            onMarkRead = onMarkAlertRead
+                                        )
+                                    }
+                                    composable(ROUTE_CUSTOMER_CONTACT_US) {
+                                        ContactAndPaymentScreen(
+                                            onBack = { navController.popBackStack() },
+                                            onShowConfirmation = { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            },
+                                            contactConfig = businessContact
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerOverviewTab(
+    customer: CustomerRecord,
+    docs: List<CustomerDocument>,
+    onOpenAgreement: () -> Unit,
+    onOpenDeviceGps: () -> Unit,
+    onOpenContactUs: () -> Unit,
+    businessContact: com.example.data.model.BusinessContactConfig = com.example.data.model.BusinessContactConfig()
+) {
+    val photoDoc = docs.firstOrNull { it.docType == CustomerDocType.CUSTOMER_PHOTO.name }
+    val progress = if (customer.totalPricePkr > 0L) {
+        (customer.totalPaidPkr.toFloat() / customer.totalPricePkr.toFloat()).coerceIn(0f, 1f)
+    } else 1f
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("customer_overview_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (customer.deviceLockStatus == DeviceLockStatus.LOCKED.name ||
+            customer.financingStatus == FinancingStatus.OVERDUE.name
+        ) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = StatusCrimsonAlert)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = if (customer.deviceLockStatus == DeviceLockStatus.LOCKED.name) {
+                                "Device Management Status: LOCKED due to overdue installment. Please pay your installment with the shop to restore full access."
+                            } else {
+                                "Installment Overdue: Please clear your due installment of ${InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr)} promptly to prevent device locking."
+                            },
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!customer.agreementSigned) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Action Required: Sign Agreement", fontWeight = FontWeight.Bold)
+                            Text("Review and sign your electronic mobile financing contract.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        FilledTonalButton(onClick = onOpenAgreement, modifier = Modifier.height(48.dp)) {
+                            Text("Sign")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Identity & Device Hero Card
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_device_shield_1795438940141),
+                            contentDescription = "Protected device financing banner",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xEE0B3B2E), Color(0x990B3B2E))
+                                    )
+                                )
+                                .padding(16.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.CenterStart)) {
+                                if (photoDoc != null) {
+                                    Base64ImagePreview(
+                                        base64Data = photoDoc.base64Data,
+                                        contentDescription = "Customer photo",
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    Surface(
+                                        color = GoldAccent,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Person, contentDescription = "Customer avatar", tint = Color(0xFF231800), modifier = Modifier.size(34.dp))
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column {
+                                    Text(
+                                        text = customer.fullName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Customer ID: ${customer.customerCode}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = GoldAccent
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusPill("Financing: ${customer.financingStatus}", statusColorFor(customer.financingStatus))
+                            StatusPill("Device: ${customer.deviceLockStatus}", statusColorFor(customer.deviceLockStatus))
+                        }
+                        Text(
+                            text = "${customer.mobileBrand} ${customer.mobileModel} (${customer.deviceConditionType})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text("IMEI Number: ${customer.imei1}", style = MaterialTheme.typography.bodyMedium)
+                        Text("Portal Email: ${customer.customerEmail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        // Complete Installment Summary Card
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("My Installment Plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = StatusVerifiedGreen
+                    )
+                    Text(
+                        text = "${(progress * 100).toInt()}% Paid (${customer.paidInstallments} of ${customer.totalInstallments} installments)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = StatusVerifiedGreen
+                    )
+                    HorizontalDivider()
+                    SummaryRow("Total Mobile Price", InstallmentCalculator.formatPkr(customer.totalPricePkr))
+                    SummaryRow("Down Payment", InstallmentCalculator.formatPkr(customer.downPaymentPkr))
+                    SummaryRow("Total Amount Paid", InstallmentCalculator.formatPkr(customer.totalPaidPkr))
+                    SummaryRow("Remaining Balance", InstallmentCalculator.formatPkr(customer.remainingBalancePkr))
+                    SummaryRow("Monthly Installment", InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr))
+                    SummaryRow("Paid Installments", customer.paidInstallments.toString())
+                    SummaryRow("Remaining Installments", customer.remainingInstallments().toString())
+                    SummaryRow("Next Payment Date", formatDateShort(customer.nextPaymentDateEpochMs))
+                    SummaryRow("Device Management Status", "${customer.enrollmentStatus} (${customer.deviceLockStatus})")
+                    SummaryRow("Financing Status", customer.financingStatus)
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(onClick = onOpenContactUs)
+                    .subtlePressScale()
+                    .testTag("customer_dashboard_contact_btn")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.ContactPhone,
+                                    contentDescription = "Contact Us and Payment Info",
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Contact Us & Payment Accounts",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Call ${businessContact.ownerName.ifBlank { BusinessContactInfo.OWNER_NAME }} or pay via JazzCash / Easypaisa",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Open Contact Us",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onOpenDeviceGps,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .subtlePressScale()
+            ) {
+                Icon(Icons.Default.GpsFixed, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Device Management & GPS Settings")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerPaymentsTab(
+    customer: CustomerRecord,
+    payments: List<PaymentRecord>,
+    onSubmitDispute: (PaymentRecord?, String, String) -> Unit,
+    onMessage: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    var disputeTarget by remember { mutableStateOf<Pair<PaymentRecord?, String>?>(null) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("customer_payments_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "My Payment History (${payments.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { disputeTarget = null to "Balance / Account Review" },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("customer_dispute_btn")
+                ) {
+                    Icon(Icons.Default.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Dispute")
+                }
+            }
+        }
+        if (payments.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(18.dp)) {
+                        Text("No monthly installment payments have been posted yet. Down payment recorded: ${InstallmentCalculator.formatPkr(customer.downPaymentPkr)}.")
+                    }
+                }
+            }
+        } else {
+            items(payments, key = { it.id }) { p ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${p.receiptNumber} • Installment #${p.installmentNumber}", fontWeight = FontWeight.Bold)
+                            StatusPill(p.verificationStatus, statusColorFor(p.verificationStatus))
+                        }
+                        Text(
+                            text = "${InstallmentCalculator.formatPkr(p.amountPkr)} via ${PaymentMethod.fromRaw(p.paymentMethod).label}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (p.referenceNumber.isNotBlank()) {
+                            Text("Ref: ${p.referenceNumber}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Text(formatDateTime(p.paidAtEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    ReportExporter.exportPaymentReceiptPdf(context, customer, p).onSuccess { file ->
+                                        val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                        launchActivitySafely(context, Intent.createChooser(share, "Share Official Receipt PDF"), onMessage)
+                                    }.onFailure { err ->
+                                        onMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Receipt")
+                            }
+                            OutlinedButton(
+                                onClick = { disputeTarget = p to "Receipt ${p.receiptNumber} Dispute" },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dispute_payment_${p.receiptNumber}")
+                            ) {
+                                Icon(Icons.Default.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Review")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    disputeTarget?.let { (payment, defaultSubject) ->
+        CustomerDisputeDialog(
+            initialSubject = defaultSubject,
+            onDismiss = { disputeTarget = null },
+            onSubmit = { subject, reason ->
+                disputeTarget = null
+                onSubmitDispute(payment, subject, reason)
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomerAgreementTab(
+    customer: CustomerRecord,
+    onAcceptAgreement: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AgreementTermsContent(customer)
+                    HorizontalDivider()
+                    if (customer.agreementSigned) {
+                        Surface(
+                            color = StatusVerifiedGreen.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = StatusVerifiedGreen)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Electronically Accepted & Signed (${customer.agreementVersion}) on ${formatDateTime(customer.agreementSignedEpochMs)}.",
+                                    color = StatusVerifiedGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onAcceptAgreement,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("sign_agreement_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("I Accept & Electronically Sign Agreement")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerDeviceAndGpsTab(
+    customer: CustomerRecord,
+    localDpcStatus: LocalDpcStatus?,
+    onRefreshDpc: () -> Unit,
+    onToggleConsent: (Boolean) -> Unit,
+    onSyncGps: () -> Unit,
+    onRequestManualReview: (String, String) -> Unit,
+    onMessage: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val locationManager = remember(context) { LocationTrackingManager(context) }
+    var hasForegroundPerm by remember { mutableStateOf(locationManager.hasForegroundLocationPermission()) }
+    var hasBackgroundPerm by remember { mutableStateOf(locationManager.hasBackgroundLocationPermission()) }
+    var showBgDisclosureDialog by remember { mutableStateOf(false) }
+    var showDeviceReviewDialog by remember { mutableStateOf(false) }
+
+    val fgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = (perms[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
+            (perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
+        hasForegroundPerm = granted
+        if (granted) {
+            onSyncGps()
+        }
+    }
+
+    val bgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasBackgroundPerm = granted
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Device Control & Enterprise Status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = onRefreshDpc) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh DPC status")
+                        }
+                    }
+                    SummaryRow("Account Status", customer.deviceLockStatus)
+                    SummaryRow("Enrollment Status", customer.enrollmentStatus)
+                    SummaryRow("DCA Provider", customer.dcaProvider)
+                    SummaryRow("Compatibility Tier", customer.compatibilityTier)
+                    if (localDpcStatus != null) {
+                        SummaryRow("This Handset", "${localDpcStatus.manufacturer} ${localDpcStatus.model} (Android ${localDpcStatus.androidRelease})")
+                        SummaryRow("Device Owner Mode", if (localDpcStatus.isDeviceOwner) "Active (Full DPC)" else "Not Provisioned")
+                        SummaryRow("Device Admin Policy", if (localDpcStatus.isDeviceAdminActive) "Active" else "Inactive")
+                        SummaryRow("Uninstall Protection", if (localDpcStatus.isUninstallBlocked) "Blocked" else "Standard")
+
+                        if (!localDpcStatus.isDeviceOwner && !localDpcStatus.isDeviceAdminActive &&
+                            customer.deviceLockStatus != DeviceLockStatus.RELEASED.name
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    launchActivitySafely(
+                                        context,
+                                        DeviceControlManager(context).buildActivateDeviceAdminIntent(),
+                                        onMessage
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Activate Device Admin Policy")
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = { showDeviceReviewDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("customer_device_review_btn")
+                    ) {
+                        Icon(Icons.Default.ReportProblem, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Request Lock / Account Manual Review")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("GPS Location Sharing & Consent", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Per your installment agreement, Smart Mobile Finance uses explicit consent-based GPS sharing for asset protection. You can pause or sync location below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Allow Installment GPS Sharing", fontWeight = FontWeight.SemiBold)
+                        Switch(
+                            checked = customer.gpsConsentGranted,
+                            onCheckedChange = { onToggleConsent(it) },
+                            modifier = Modifier.testTag("customer_gps_consent_switch")
+                        )
+                    }
+
+                    GpsCoordinateRadarCard(
+                        latitude = customer.lastLatitude,
+                        longitude = customer.lastLongitude,
+                        accuracyMeters = customer.lastLocationAccuracyM,
+                        isSharingActive = customer.gpsSharingActive,
+                        lastUpdatedMs = customer.lastLocationEpochMs
+                    )
+
+                    Button(
+                        onClick = {
+                            if (locationManager.hasForegroundLocationPermission()) {
+                                hasForegroundPerm = true
+                                onSyncGps()
+                            } else {
+                                fgLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        enabled = customer.gpsConsentGranted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("customer_sync_gps_btn")
+                    ) {
+                        Icon(Icons.Default.GpsFixed, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (hasForegroundPerm) "Sync Current GPS Location Now" else "Grant Location Permission & Sync")
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasForegroundPerm && !hasBackgroundPerm) {
+                        OutlinedButton(
+                            onClick = { showBgDisclosureDialog = true },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Optional: Enable Background Recovery Location")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showBgDisclosureDialog) {
+        AlertDialog(
+            onDismissRequest = { showBgDisclosureDialog = false },
+            title = { Text("Background Location Disclosure") },
+            text = {
+                Text(
+                    "Smart Mobile Finance requests optional background location access only when you enable installment GPS recovery consent, so lost or overdue financed devices can report coordinates even when the app is closed. Location data is visible only to you and the shop Admin and stops when consent is turned off or the device is released."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showBgDisclosureDialog = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        bgLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    }
+                }) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBgDisclosureDialog = false }) { Text("Not Now") }
+            }
+        )
+    }
+
+    if (showDeviceReviewDialog) {
+        CustomerDisputeDialog(
+            initialSubject = "Device Lock / Status Review",
+            onDismiss = { showDeviceReviewDialog = false },
+            onSubmit = { subject, reason ->
+                showDeviceReviewDialog = false
+                onRequestManualReview(subject, reason)
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomerDisputeDialog(
+    initialSubject: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String, String) -> Unit
+) {
+    var subject by remember { mutableStateOf(initialSubject) }
+    var reason by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("customer_dispute_dialog"),
+        title = { Text("Request Manual Review / Dispute") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "If you believe a payment receipt, balance, or device lock was applied in error, submit details for manual Admin review.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = subject,
+                    onValueChange = { subject = it },
+                    label = { Text("Subject *") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dispute_subject_input")
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Explain issue or transaction reference *") },
+                    minLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dispute_reason_input")
+                )
+                errorMsg?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (subject.trim().length < 3 || reason.trim().length < 5) {
+                        errorMsg = "Please enter a clear subject and explanation."
+                    } else {
+                        onSubmit(subject, reason)
+                    }
+                },
+                modifier = Modifier.testTag("submit_dispute_btn")
+            ) {
+                Text("Submit Review")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun CustomerAlertsTab(
+    notifications: List<AppNotification>,
+    onMarkRead: (String) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Text("My Alerts & Reminders", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        if (notifications.isEmpty()) {
+            item {
+                Text("No reminders or alerts yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            items(notifications, key = { it.id }) { n ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(n.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            StatusPill(n.category, statusColorFor(n.category))
+                        }
+                        Text(n.message, style = MaterialTheme.typography.bodyMedium)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatDateTime((n.createdAt?.seconds ?: 0L) * 1000L), style = MaterialTheme.typography.labelSmall)
+                            if (!n.readStatus) {
+                                TextButton(onClick = { onMarkRead(n.id) }) { Text("Mark Read") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun UnlinkedCustomerScreen(
+    signedInEmail: String,
+    onRetryLookup: () -> Unit,
+    onSignOut: () -> Unit,
+    accountUid: String = "",
+    isSuspended: Boolean = false
+) {
+    val context = LocalContext.current
+    var uidCopied by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = if (isSuspended) StatusCrimsonAlert else GoldAccent,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = if (isSuspended) "Portal Access Deactivated / Suspended" else "Account Not Linked Yet",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = if (isSuspended) {
+                        "Signed in as:\n$signedInEmail\n\nYour customer portal access has been deactivated or suspended by the shop Administrator. Please contact Smart Mobile Finance to restore access or settle your account."
+                    } else {
+                        "Signed in as:\n$signedInEmail\n\nNo installment contract is currently linked to this Google email. Please ask the Smart Mobile Finance shop Admin to register your email on your customer profile."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (accountUid.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Firebase Auth UID (for Staff/Co-Admin setup):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = accountUid,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(
+                                onClick = {
+                                    BusinessContactInfo.copyAccountNumber(context, "Firebase Auth UID", accountUid)
+                                    uidCopied = true
+                                },
+                                modifier = Modifier.testTag("unlinked_copy_uid_btn")
+                            ) {
+                                Text(if (uidCopied) "UID Copied" else "Copy Account UID")
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = onRetryLookup,
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("Check Again")
+                }
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("unlinked_sign_out_btn")
+                ) {
+                    Text("Sign Out & Switch Account")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+}

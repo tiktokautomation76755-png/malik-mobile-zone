@@ -1,0 +1,6 @@
+{
+  "name": "Smart Mobile Finance",
+  "description": "Mobile phone installment management, customer financing, GPS tracking, and Android Enterprise device control platform for Pakistan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
