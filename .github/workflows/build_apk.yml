@@ -21,9 +21,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -40,8 +37,7 @@ jobs:
           if [ ! -f ./gradlew ]; then
             gradle wrapper --gradle-version 9.3.1
           fi
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          chmod +x gradlew && ./gradlew assembleDebug --no-daemon
 
       - name: Upload MalikMobileZone-APK artifact
         uses: actions/upload-artifact@v4
