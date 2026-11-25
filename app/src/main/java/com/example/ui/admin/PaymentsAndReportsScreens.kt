@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -77,12 +80,13 @@ import com.example.ui.components.formatDateTime
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
 import com.example.ui.theme.BrandLoadingView
+import com.example.ui.theme.DashboardShimmerSkeleton
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
 import java.io.File
 import java.util.Calendar
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PaymentsScreen(
     customersState: UiState<List<CustomerRecord>>,
@@ -145,14 +149,17 @@ fun PaymentsScreen(
         val pendingCount = (paymentsState as? UiState.Success)?.data?.count {
             it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name
         } ?: 0
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("ALL" to "All Receipts", "PENDING" to "Pending Verify ($pendingCount)", "AUDIT" to "Audit Logs").forEach { (key, label) ->
+        val tabItems = listOf("ALL" to "All Receipts", "PENDING" to "Pending Verify ($pendingCount)", "AUDIT" to "Audit Logs")
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(tabItems) { (key, label) ->
                 FilterChip(
                     selected = activeTab == key,
                     onClick = { activeTab = key },
-                    label = { Text(label) },
+                    label = { Text(label, maxLines = 1) },
                     modifier = Modifier
-                        .weight(1f)
                         .height(48.dp)
                         .testTag("payments_tab_$key")
                 )
@@ -162,7 +169,7 @@ fun PaymentsScreen(
 
         if (activeTab == "AUDIT") {
             when (auditLogsState) {
-                is UiState.Loading -> BrandLoadingView("Loading audit logs...")
+                is UiState.Loading -> DashboardShimmerSkeleton()
                 is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(auditLogsState.message, color = MaterialTheme.colorScheme.error)
                 }
@@ -199,7 +206,7 @@ fun PaymentsScreen(
             }
         } else {
             when (paymentsState) {
-                is UiState.Loading -> BrandLoadingView("Loading payment ledger...")
+                is UiState.Loading -> DashboardShimmerSkeleton()
                 is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(paymentsState.message, color = MaterialTheme.colorScheme.error)
                 }
@@ -243,14 +250,17 @@ fun PaymentsScreen(
                                             Text("Notes: ${payment.notes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Text(formatDateTime(payment.paidAtEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
                                             if (cust != null && payment.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name) {
                                                 FilledTonalButton(
                                                     onClick = { onVerifyPayment(payment, cust) },
                                                     enabled = !isBusy,
                                                     modifier = Modifier.height(48.dp)
                                                 ) {
-                                                    Text("Verify")
+                                                    Text("Verify", maxLines = 1)
                                                 }
                                             }
                                             if (cust != null) {
@@ -259,7 +269,7 @@ fun PaymentsScreen(
                                                     enabled = !isBusy,
                                                     modifier = Modifier.height(48.dp)
                                                 ) {
-                                                    Text("Correct")
+                                                    Text("Correct", maxLines = 1)
                                                 }
                                                 OutlinedButton(
                                                     onClick = {
@@ -274,7 +284,7 @@ fun PaymentsScreen(
                                                 ) {
                                                     Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text("Receipt")
+                                                    Text("Receipt", maxLines = 1)
                                                 }
                                             }
                                         }

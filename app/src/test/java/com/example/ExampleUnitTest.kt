@@ -9,6 +9,8 @@ import com.example.data.model.PaymentVerificationStatus
 import com.example.data.remote.DcaExternalGateway
 import com.example.data.remote.DcaRemoteResult
 import com.example.dca.DeviceCompatibilityChecker
+import com.example.dca.LocalPolicySnapshot
+import com.example.dca.MasterPinCrypto
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -333,5 +335,80 @@ class ExampleUnitTest {
         assertEquals(90_000L, reopened["totalPaidPkr"])
         assertEquals(10_000L, reopened["remainingBalancePkr"])
         assertEquals(FinancingStatus.ACTIVE.name, reopened["financingStatus"])
+    }
+
+    @Test
+    fun `MasterPinCrypto hashes with unique random salts and verifies accurately`() {
+        val h1 = MasterPinCrypto.hashPin("7482")
+        val h2 = MasterPinCrypto.hashPin("7482")
+        assertTrue(h1.contains('$'))
+        assertTrue(h1 != h2)
+        assertTrue(MasterPinCrypto.verifyPin("7482", h1))
+        assertTrue(MasterPinCrypto.verifyPin("7482", h2))
+        assertFalse(MasterPinCrypto.verifyPin("0000", h1))
+        assertFalse(MasterPinCrypto.verifyPin("", h1))
+        assertFalse(MasterPinCrypto.verifyPin("7482", "invalid_hash"))
+    }
+
+    @Test
+    fun `LocalPolicySnapshot enforces offline overdue lock and honors bypass and release`() {
+        val dueEpoch = 1_770_000_000_000L
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        val overdueOffline = LocalPolicySnapshot(
+            customerId = "cust_1",
+            remainingBalancePkr = 40_000L,
+            monthlyInstallmentPkr = 10_000L,
+            nextPaymentDateEpochMs = dueEpoch,
+            gracePeriodDays = 3L,
+            deviceLockStatus = com.example.data.model.DeviceLockStatus.UNLOCKED.name
+        )
+        assertFalse(overdueOffline.shouldEnforceLock(dueEpoch + 2 * dayMs))
+        assertTrue(overdueOffline.shouldEnforceLock(dueEpoch + 4 * dayMs))
+
+        val bypassed = overdueOffline.copy(adminBypassUntilEpochMs = dueEpoch + 6 * dayMs)
+        assertFalse(bypassed.shouldEnforceLock(dueEpoch + 4 * dayMs))
+
+        val released = overdueOffline.copy(
+            deviceLockStatus = com.example.data.model.DeviceLockStatus.RELEASED.name,
+            remainingBalancePkr = 0L
+        )
+        assertFalse(released.shouldEnforceLock(dueEpoch + 10 * dayMs))
+    }
+
+    @Test
+    fun `formatDueCountdown formats due days, grace period, overdue days, and settled balance`() {
+        val now = 1_770_000_000_000L
+        val hourMs = 60L * 60L * 1000L
+        val dayMs = 24L * hourMs
+
+        assertEquals(
+            "PAID IN FULL",
+            com.example.ui.components.formatDueCountdown(now + dayMs, 3L, 0L, now)
+        )
+        assertEquals(
+            "SCHEDULE PENDING",
+            com.example.ui.components.formatDueCountdown(0L, 3L, 10_000L, now)
+        )
+        assertEquals(
+            "DUE IN 5D 4H",
+            com.example.ui.components.formatDueCountdown(now + 5 * dayMs + 4 * hourMs, 3L, 20_000L, now)
+        )
+        assertEquals(
+            "GRACE 1D 12H LEFT",
+            com.example.ui.components.formatDueCountdown(now - (dayMs + 12 * hourMs), 3L, 20_000L, now)
+        )
+        assertEquals(
+            "OVERDUE 2D",
+            com.example.ui.components.formatDueCountdown(now - 5 * dayMs, 3L, 20_000L, now)
+        )
+    }
+
+    @Test
+    fun `normalizePakistanWhatsAppNumber converts local 03XX and international formats cleanly`() {
+        assertEquals("923001234567", com.example.ui.components.normalizePakistanWhatsAppNumber("0300-1234567"))
+        assertEquals("923340727275", com.example.ui.components.normalizePakistanWhatsAppNumber("+92 334 0727275"))
+        assertEquals("923157947021", com.example.ui.components.normalizePakistanWhatsAppNumber("3157947021"))
+        assertEquals("923017431791", com.example.ui.components.normalizePakistanWhatsAppNumber("923017431791"))
     }
 }

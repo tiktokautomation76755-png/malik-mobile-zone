@@ -21,19 +21,56 @@ object QrProvisioningGenerator {
         imei1: String,
         apkDownloadUrl: String,
         wifiSsid: String = "",
-        wifiPassword: String = ""
+        wifiPassword: String = "",
+        overrideSignatureChecksum: String = "",
+        masterPinHash: String = "",
+        shopName: String = "",
+        adminPhone: String = ""
     ): String {
         val component = "${context.packageName}/${SmartFinanceDeviceAdminReceiver::class.java.name}"
-        val signatureChecksum = computePackageSigningChecksum(context)
+        val signatureChecksum = overrideSignatureChecksum.trim()
+            .ifBlank { computePackageSigningChecksum(context) }
+
+        return buildProvisioningPayloadJson(
+            componentName = component,
+            signatureChecksum = signatureChecksum,
+            apkDownloadUrl = apkDownloadUrl,
+            customerId = customerId,
+            customerCode = customerCode,
+            imei1 = imei1,
+            wifiSsid = wifiSsid,
+            wifiPassword = wifiPassword,
+            masterPinHash = masterPinHash,
+            shopName = shopName,
+            adminPhone = adminPhone
+        )
+    }
+
+    fun buildProvisioningPayloadJson(
+        componentName: String,
+        signatureChecksum: String,
+        apkDownloadUrl: String,
+        customerId: String,
+        customerCode: String,
+        imei1: String,
+        wifiSsid: String = "",
+        wifiPassword: String = "",
+        masterPinHash: String = "",
+        shopName: String = "",
+        adminPhone: String = ""
+    ): String {
         val adminExtras = JSONObject().apply {
             put("customerId", customerId)
             put("customerCode", customerCode)
             put("imei1", imei1)
             put("enrolledVia", "ANDROID_ENTERPRISE_QR")
+            if (masterPinHash.isNotBlank()) put("masterPinHash", masterPinHash)
+            if (shopName.isNotBlank()) put("shopName", shopName)
+            if (adminPhone.isNotBlank()) put("adminPhone", adminPhone)
         }
 
         val payload = JSONObject().apply {
-            put("android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME", component)
+            put("android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME", componentName)
             put("android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM", signatureChecksum)
             put(
                 "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION",
@@ -79,7 +116,7 @@ object QrProvisioningGenerator {
     }
 
     @Suppress("DEPRECATION")
-    private fun computePackageSigningChecksum(context: Context): String {
+    fun computePackageSigningChecksum(context: Context): String {
         return try {
             val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 context.packageManager.getPackageInfo(

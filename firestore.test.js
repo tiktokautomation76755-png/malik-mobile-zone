@@ -470,6 +470,7 @@ test("Business contact settings allow Admin writes, Customer reads, and reject C
   const ts = new Date(Date.now() - 2000);
   await assertSucceeds(
     adminDb.collection("business_settings").doc("contact").set({
+      shopName: "Malik Mobile Zone",
       ownerName: "Shoaib Jameel",
       ownerPhone: "03340727275",
       jazzCashTitle: "Muhammad Jameel",
@@ -477,9 +478,20 @@ test("Business contact settings allow Admin writes, Customer reads, and reject C
       easyPaisaTitle: "Shoaib Jameel",
       easyPaisaNumber: "03157947021",
       supportNote: "Share TID for receipt verification.",
+      masterPinHash: "abcd1234$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       updatedByUid: ADMIN_UID,
       createdAt: ts,
       updatedAt: ts,
+    })
+  );
+
+  // Admin can update masterPinHash and shopName
+  await assertSucceeds(
+    adminDb.collection("business_settings").doc("contact").update({
+      shopName: "Malik Mobile Zone Lahore",
+      masterPinHash: "beef9999$fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      updatedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 
@@ -488,6 +500,12 @@ test("Business contact settings allow Admin writes, Customer reads, and reject C
   await assertFails(
     custADb.collection("business_settings").doc("contact").update({
       jazzCashNumber: "03000000000",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    custADb.collection("business_settings").doc("contact").update({
+      masterPinHash: "tampered$000",
       updatedAt: new Date(Date.now() - 1000),
     })
   );

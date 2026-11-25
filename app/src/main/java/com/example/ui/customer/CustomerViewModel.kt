@@ -1,6 +1,7 @@
 package com.example.ui.customer
 
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,12 +9,16 @@ import com.example.data.model.AppNotification
 import com.example.data.model.BusinessContactConfig
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceLockStatus
+import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentRecord
 import com.example.data.repository.FinanceRepository
 import com.example.dca.DeviceControlManager
+import com.example.dca.DpcActionResult
+import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.LocalDpcStatus
 import com.example.location.LocationTrackingManager
 import com.example.ui.admin.UiState
+import com.example.ui.lock.DeviceLockActivity
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -84,36 +89,100 @@ class CustomerViewModel(
         }
     }
 
-    fun refreshLocalDpcStatus(context: Context, customer: CustomerRecord?) {
-        val dcm = DeviceControlManager(context)
-        var status = dcm.inspectLocalDpcStatus()
+    fun syncPolicyAndEnforceProtection(
+        context: Context,
+        customer: CustomerRecord?,
+        businessContact: BusinessContactConfig
+    ) {
+        val policyStore = DpcLocalPolicyStore(context.applicationContext)
+        policyStore.syncBusinessContact(businessContact)
         if (customer != null) {
-            when (customer.deviceLockStatus) {
-                DeviceLockStatus.LOCKED.name -> {
-                    if (status.isDeviceOwner || status.isDeviceAdminActive) {
-                        dcm.applyLockNow("Smart Mobile Finance: Overdue installment (${customer.customerCode}). Pay to unlock.")
+            policyStore.syncCustomerRecord(customer)
+        }
+        refreshLocalDpcStatus(context, customer)
+    }
+
+    fun refreshLocalDpcStatus(context: Context, customer: CustomerRecord?) {
+        val appContext = context.applicationContext
+        val dcm = DeviceControlManager(appContext)
+        val policyStore = DpcLocalPolicyStore(appContext)
+        val locationManager = LocationTrackingManager(appContext)
+        var status = dcm.inspectLocalDpcStatus()
+
+        if (customer != null) {
+            val isReleased = customer.deviceLockStatus == DeviceLockStatus.RELEASED.name
+            if (isReleased) {
+                locationManager.stopForegroundLocationService()
+                if (status.isDeviceOwner || status.isDeviceAdminActive) {
+                    val releaseResult = dcm.releaseDeviceOwnership(
+                        remainingBalancePkr = customer.remainingBalancePkr,
+                        adminAuthorized = true
+                    )
+                    status = dcm.inspectLocalDpcStatus()
+                    if (releaseResult is DpcActionResult.Applied) {
+                        _statusBanner.value = releaseResult.message
                     }
                 }
-                DeviceLockStatus.RELEASED.name -> {
+            } else {
+                // Keep strict anti-tamper & uninstall protection active whenever balance > 0 or uninstallProtected == true
+                if ((customer.uninstallProtected || customer.remainingBalancePkr > 0L) &&
+                    status.isDeviceOwner &&
+                    (!status.isUninstallBlocked || !status.isFactoryResetBlocked || !status.isLockTaskPermitted)
+                ) {
+                    dcm.enforceStrictDeviceOwnerPolicies()
+                    status = dcm.inspectLocalDpcStatus()
+                }
+
+                // Manage 24/7 foreground GPS service per consent
+                if (customer.gpsConsentGranted && locationManager.hasForegroundLocationPermission()) {
+                    locationManager.startForegroundLocationService()
+                } else if (!customer.gpsConsentGranted) {
+                    locationManager.stopForegroundLocationService()
+                }
+
+                // Check remote lock OR offline overdue lock
+                val snapshot = policyStore.readSnapshot()
+                if (snapshot.shouldEnforceLock()) {
+                    val overdueAmt = snapshot.computeEffectiveOverdueAmount()
+                    policyStore.setLocalAutoLocked(true, overdueAmt)
                     if (status.isDeviceOwner || status.isDeviceAdminActive) {
-                        val releaseResult = dcm.releaseDeviceOwnership()
-                        status = dcm.inspectLocalDpcStatus()
-                        if (releaseResult is com.example.dca.DpcActionResult.Applied) {
-                            _statusBanner.value = releaseResult.message
+                        dcm.applyLockNow(
+                            "${snapshot.shopName}: Installment overdue (${InstallmentCalculator.formatPkr(overdueAmt)}). Contact ${snapshot.adminPhone}."
+                        )
+                    }
+                    if (status.isLockTaskPermitted) {
+                        val lockIntent = Intent(appContext, DeviceLockActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        try {
+                            appContext.startActivity(lockIntent)
+                        } catch (_: Exception) {
                         }
                     }
                 }
             }
-            if (customer.deviceLockStatus != DeviceLockStatus.RELEASED.name &&
-                customer.uninstallProtected &&
-                status.isDeviceOwner &&
-                !status.isUninstallBlocked
-            ) {
-                dcm.setUninstallProtection(true)
-                status = dcm.inspectLocalDpcStatus()
-            }
         }
         _localDpcStatus.value = status
+    }
+
+    fun releaseWithMasterPin(context: Context, customer: CustomerRecord, masterPin: String): Result<String> {
+        val dcm = DeviceControlManager(context.applicationContext)
+        return when (
+            val res = dcm.releaseDeviceOwnership(
+                remainingBalancePkr = customer.remainingBalancePkr,
+                adminAuthorized = false,
+                masterPin = masterPin
+            )
+        ) {
+            is DpcActionResult.Applied -> {
+                LocationTrackingManager(context.applicationContext).stopForegroundLocationService()
+                _localDpcStatus.value = dcm.inspectLocalDpcStatus()
+                _statusBanner.value = res.message
+                Result.success(res.message)
+            }
+            is DpcActionResult.Failed -> Result.failure(IllegalStateException(res.message))
+            is DpcActionResult.RequiresProvisioning -> Result.failure(IllegalStateException(res.message))
+        }
     }
 
     fun signFinancingAgreement(customer: CustomerRecord) {
@@ -130,7 +199,11 @@ class CustomerViewModel(
 
     fun syncCurrentGpsLocation(context: Context, customer: CustomerRecord) {
         viewModelScope.launch {
-            val locationManager = LocationTrackingManager(context)
+            val locationManager = LocationTrackingManager(context.applicationContext)
+            DpcLocalPolicyStore(context.applicationContext).syncCustomerRecord(
+                customer.copy(gpsConsentGranted = true, gpsSharingActive = true)
+            )
+            locationManager.startForegroundLocationService()
             locationManager.fetchCurrentLocation()
                 .onSuccess { reading ->
                     repository.updateCustomerGpsLocation(
@@ -141,7 +214,7 @@ class CustomerViewModel(
                         longitude = reading.longitude,
                         accuracyMeters = reading.accuracyMeters
                     ).onSuccess {
-                        _statusBanner.value = "GPS location synced with Admin backend."
+                        _statusBanner.value = "24/7 GPS protection active & location synced with Admin."
                     }.onFailure { err ->
                         _statusBanner.value = "Location sync failed: ${err.localizedMessage}"
                     }
@@ -152,8 +225,17 @@ class CustomerViewModel(
         }
     }
 
-    fun updateGpsConsent(customer: CustomerRecord, granted: Boolean) {
+    fun updateGpsConsent(context: Context, customer: CustomerRecord, granted: Boolean) {
         viewModelScope.launch {
+            val locationManager = LocationTrackingManager(context.applicationContext)
+            if (granted && locationManager.hasForegroundLocationPermission()) {
+                DpcLocalPolicyStore(context.applicationContext).syncCustomerRecord(
+                    customer.copy(gpsConsentGranted = true, gpsSharingActive = true)
+                )
+                locationManager.startForegroundLocationService()
+            } else if (!granted) {
+                locationManager.stopForegroundLocationService()
+            }
             repository.updateCustomerGpsLocation(
                 customer = customer,
                 consentGranted = granted,
@@ -162,7 +244,7 @@ class CustomerViewModel(
                 longitude = null,
                 accuracyMeters = null
             ).onSuccess {
-                _statusBanner.value = if (granted) "Location consent enabled." else "Location sharing paused."
+                _statusBanner.value = if (granted) "24/7 Location consent enabled." else "Location sharing paused."
             }
         }
     }

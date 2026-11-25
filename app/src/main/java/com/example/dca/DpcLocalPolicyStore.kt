@@ -1,0 +1,264 @@
+package com.example.dca
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.data.model.BusinessContactConfig
+import com.example.data.model.CustomerRecord
+import com.example.data.model.DeviceLockStatus
+import com.example.data.model.FinancingStatus
+import com.example.data.model.InstallmentCalculator
+import com.example.data.model.UserRole
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+data class LocalPolicySnapshot(
+    val userRole: String = "",
+    val customerId: String = "",
+    val customerCode: String = "",
+    val customerFullName: String = "",
+    val customerPhone: String = "",
+    val imei1: String = "",
+    val totalPricePkr: Long = 0L,
+    val remainingBalancePkr: Long = 0L,
+    val monthlyInstallmentPkr: Long = 0L,
+    val nextPaymentDateEpochMs: Long = 0L,
+    val gracePeriodDays: Long = 3L,
+    val overdueAmountPkr: Long = 0L,
+    val deviceLockStatus: String = DeviceLockStatus.UNLOCKED.name,
+    val financingStatus: String = FinancingStatus.ACTIVE.name,
+    val uninstallProtected: Boolean = false,
+    val gpsConsentGranted: Boolean = false,
+    val gpsSharingActive: Boolean = false,
+    val localAutoLocked: Boolean = false,
+    val adminBypassUntilEpochMs: Long = 0L,
+    val shopName: String = "Malik Mobile Zone",
+    val adminOwnerName: String = "Shoaib Jameel",
+    val adminPhone: String = "03340727275",
+    val masterPinHash: String = ""
+) {
+    fun hasMasterPinConfigured(): Boolean = masterPinHash.isNotBlank() && masterPinHash.contains('$')
+
+    fun isBypassActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        adminBypassUntilEpochMs > nowEpochMs
+
+    fun computeEffectiveOverdueAmount(nowEpochMs: Long = System.currentTimeMillis()): Long {
+        if (overdueAmountPkr > 0L) return overdueAmountPkr.coerceAtMost(remainingBalancePkr.coerceAtLeast(overdueAmountPkr))
+        if (remainingBalancePkr <= 0L) return 0L
+        return monthlyInstallmentPkr.coerceAtMost(remainingBalancePkr)
+    }
+
+    fun shouldEnforceLock(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        if (deviceLockStatus == DeviceLockStatus.RELEASED.name) return false
+        if (isBypassActive(nowEpochMs)) return false
+        if (deviceLockStatus == DeviceLockStatus.LOCKED.name) return true
+        if (localAutoLocked && remainingBalancePkr > 0L) return true
+        if (customerId.isNotBlank() &&
+            remainingBalancePkr > 0L &&
+            nextPaymentDateEpochMs > 0L &&
+            financingStatus != FinancingStatus.ARCHIVED.name
+        ) {
+            val graceMs = gracePeriodDays.coerceIn(0L, 30L) * 24L * 60L * 60L * 1000L
+            if (nowEpochMs > nextPaymentDateEpochMs + graceMs) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+object MasterPinCrypto {
+    private val random = SecureRandom()
+
+    fun hashPin(pin: String, fixedSaltHex: String? = null): String {
+        val clean = pin.trim()
+        require(clean.length in 4..12) { "Admin Master PIN must be 4 to 12 characters." }
+        val saltHex = fixedSaltHex ?: ByteArray(16).also { random.nextBytes(it) }.toHexString()
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$saltHex:$clean".toByteArray(Charsets.UTF_8))
+        return "$saltHex$${digest.toHexString()}"
+    }
+
+    fun verifyPin(pin: String, storedHash: String): Boolean {
+        val clean = pin.trim()
+        if (clean.isEmpty() || storedHash.isBlank()) return false
+        val parts = storedHash.split('$', limit = 2)
+        if (parts.size != 2) return false
+        val expected = hashPin(clean, parts[0])
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            storedHash.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    private fun ByteArray.toHexString(): String =
+        joinToString("") { "%02x".format(it) }
+}
+
+class DpcLocalPolicyStore(context: Context) {
+    private val appContext = context.applicationContext
+    val prefs: SharedPreferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun readSnapshot(): LocalPolicySnapshot {
+        return LocalPolicySnapshot(
+            userRole = prefs.getString(KEY_USER_ROLE, "").orEmpty(),
+            customerId = prefs.getString(KEY_CUSTOMER_ID, "").orEmpty(),
+            customerCode = prefs.getString(KEY_CUSTOMER_CODE, "").orEmpty(),
+            customerFullName = prefs.getString(KEY_CUSTOMER_NAME, "").orEmpty(),
+            customerPhone = prefs.getString(KEY_CUSTOMER_PHONE, "").orEmpty(),
+            imei1 = prefs.getString(KEY_IMEI1, "").orEmpty(),
+            totalPricePkr = prefs.getLong(KEY_TOTAL_PRICE, 0L),
+            remainingBalancePkr = prefs.getLong(KEY_REMAINING_BAL, 0L),
+            monthlyInstallmentPkr = prefs.getLong(KEY_MONTHLY_INST, 0L),
+            nextPaymentDateEpochMs = prefs.getLong(KEY_NEXT_DUE, 0L),
+            gracePeriodDays = prefs.getLong(KEY_GRACE_DAYS, 3L),
+            overdueAmountPkr = prefs.getLong(KEY_OVERDUE_AMT, 0L),
+            deviceLockStatus = prefs.getString(KEY_LOCK_STATUS, DeviceLockStatus.UNLOCKED.name).orEmpty(),
+            financingStatus = prefs.getString(KEY_FINANCING_STATUS, FinancingStatus.ACTIVE.name).orEmpty(),
+            uninstallProtected = prefs.getBoolean(KEY_UNINSTALL_PROTECTED, false),
+            gpsConsentGranted = prefs.getBoolean(KEY_GPS_CONSENT, false),
+            gpsSharingActive = prefs.getBoolean(KEY_GPS_ACTIVE, false),
+            localAutoLocked = prefs.getBoolean(KEY_LOCAL_AUTO_LOCKED, false),
+            adminBypassUntilEpochMs = prefs.getLong(KEY_ADMIN_BYPASS_UNTIL, 0L),
+            shopName = prefs.getString(KEY_SHOP_NAME, "Malik Mobile Zone").orEmpty().ifBlank { "Malik Mobile Zone" },
+            adminOwnerName = prefs.getString(KEY_ADMIN_OWNER_NAME, "Shoaib Jameel").orEmpty().ifBlank { "Shoaib Jameel" },
+            adminPhone = prefs.getString(KEY_ADMIN_PHONE, "03340727275").orEmpty().ifBlank { "03340727275" },
+            masterPinHash = prefs.getString(KEY_MASTER_PIN_HASH, "").orEmpty()
+        )
+    }
+
+    fun setUserRole(role: UserRole) {
+        prefs.edit().putString(KEY_USER_ROLE, role.name).apply()
+    }
+
+    fun syncCustomerRecord(customer: CustomerRecord) {
+        val now = System.currentTimeMillis()
+        val (computedStatus, computedOverdue, isPastGrace) = InstallmentCalculator.computeOverdueStatus(customer, now)
+        val shouldClearLocalAutoLock = customer.remainingBalancePkr <= 0L ||
+            customer.deviceLockStatus == DeviceLockStatus.RELEASED.name ||
+            (!isPastGrace && customer.deviceLockStatus == DeviceLockStatus.UNLOCKED.name)
+        prefs.edit().apply {
+            putString(KEY_USER_ROLE, UserRole.CUSTOMER.name)
+            putString(KEY_CUSTOMER_ID, customer.id)
+            putString(KEY_CUSTOMER_CODE, customer.customerCode)
+            putString(KEY_CUSTOMER_NAME, customer.fullName)
+            putString(KEY_CUSTOMER_PHONE, customer.primaryPhone)
+            putString(KEY_IMEI1, customer.imei1)
+            putLong(KEY_TOTAL_PRICE, customer.totalPricePkr)
+            putLong(KEY_REMAINING_BAL, customer.remainingBalancePkr)
+            putLong(KEY_MONTHLY_INST, customer.monthlyInstallmentPkr)
+            putLong(KEY_NEXT_DUE, customer.nextPaymentDateEpochMs)
+            putLong(KEY_GRACE_DAYS, customer.gracePeriodDays)
+            putLong(KEY_OVERDUE_AMT, maxOf(customer.overdueAmountPkr, computedOverdue))
+            putString(KEY_LOCK_STATUS, customer.deviceLockStatus)
+            putString(KEY_FINANCING_STATUS, computedStatus.name)
+            putBoolean(KEY_UNINSTALL_PROTECTED, customer.uninstallProtected)
+            putBoolean(KEY_GPS_CONSENT, customer.gpsConsentGranted)
+            putBoolean(KEY_GPS_ACTIVE, customer.gpsSharingActive)
+            if (shouldClearLocalAutoLock) {
+                putBoolean(KEY_LOCAL_AUTO_LOCKED, false)
+            }
+            if (customer.deviceLockStatus == DeviceLockStatus.LOCKED.name) {
+                // Admin lock overrides earlier temporary bypass
+                putLong(KEY_ADMIN_BYPASS_UNTIL, 0L)
+            }
+        }.apply()
+    }
+
+    fun syncBusinessContact(config: BusinessContactConfig) {
+        prefs.edit().apply {
+            if (config.shopName.isNotBlank()) putString(KEY_SHOP_NAME, config.shopName.trim())
+            if (config.ownerName.isNotBlank()) putString(KEY_ADMIN_OWNER_NAME, config.ownerName.trim())
+            if (config.ownerPhone.isNotBlank()) putString(KEY_ADMIN_PHONE, config.ownerPhone.trim())
+            if (config.masterPinHash.isNotBlank()) putString(KEY_MASTER_PIN_HASH, config.masterPinHash.trim())
+        }.apply()
+    }
+
+    fun saveProvisioningExtras(
+        customerId: String?,
+        customerCode: String?,
+        imei1: String?,
+        masterPinHash: String?,
+        shopName: String?,
+        adminPhone: String?
+    ) {
+        prefs.edit().apply {
+            putString(KEY_USER_ROLE, UserRole.CUSTOMER.name)
+            if (!customerId.isNullOrBlank()) putString(KEY_CUSTOMER_ID, customerId)
+            if (!customerCode.isNullOrBlank()) putString(KEY_CUSTOMER_CODE, customerCode)
+            if (!imei1.isNullOrBlank()) putString(KEY_IMEI1, imei1)
+            if (!masterPinHash.isNullOrBlank()) putString(KEY_MASTER_PIN_HASH, masterPinHash)
+            if (!shopName.isNullOrBlank()) putString(KEY_SHOP_NAME, shopName)
+            if (!adminPhone.isNullOrBlank()) putString(KEY_ADMIN_PHONE, adminPhone)
+            putBoolean(KEY_UNINSTALL_PROTECTED, true)
+        }.apply()
+    }
+
+    fun setLocalAutoLocked(locked: Boolean, overdueAmountPkr: Long? = null) {
+        prefs.edit().apply {
+            putBoolean(KEY_LOCAL_AUTO_LOCKED, locked)
+            if (overdueAmountPkr != null) putLong(KEY_OVERDUE_AMT, overdueAmountPkr)
+        }.apply()
+    }
+
+    fun setMasterPinHash(hash: String) {
+        prefs.edit().putString(KEY_MASTER_PIN_HASH, hash.trim()).apply()
+    }
+
+    fun verifyStoredMasterPin(pin: String): Boolean {
+        val hash = prefs.getString(KEY_MASTER_PIN_HASH, "").orEmpty()
+        return MasterPinCrypto.verifyPin(pin, hash)
+    }
+
+    fun grantAdminBypass(durationMs: Long = 12L * 60L * 60L * 1000L) {
+        prefs.edit()
+            .putLong(KEY_ADMIN_BYPASS_UNTIL, System.currentTimeMillis() + durationMs)
+            .putBoolean(KEY_LOCAL_AUTO_LOCKED, false)
+            .apply()
+    }
+
+    fun markAlertSentToday(dedupeKey: String): Boolean {
+        val todayStamp = android.text.format.DateFormat.format("yyyyMMdd", System.currentTimeMillis()).toString()
+        val storedDay = prefs.getString(KEY_NOTIF_DAY, "")
+        val existingSet = if (storedDay == todayStamp) {
+            prefs.getStringSet(KEY_NOTIF_KEYS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        } else {
+            mutableSetOf()
+        }
+        if (existingSet.contains(dedupeKey)) return false
+        existingSet.add(dedupeKey)
+        prefs.edit()
+            .putString(KEY_NOTIF_DAY, todayStamp)
+            .putStringSet(KEY_NOTIF_KEYS, existingSet)
+            .apply()
+        return true
+    }
+
+    companion object {
+        private const val PREFS_NAME = "smart_finance_dpc_policy"
+        private const val KEY_USER_ROLE = "user_role"
+        private const val KEY_CUSTOMER_ID = "customer_id"
+        private const val KEY_CUSTOMER_CODE = "customer_code"
+        private const val KEY_CUSTOMER_NAME = "customer_name"
+        private const val KEY_CUSTOMER_PHONE = "customer_phone"
+        private const val KEY_IMEI1 = "imei1"
+        private const val KEY_TOTAL_PRICE = "total_price_pkr"
+        private const val KEY_REMAINING_BAL = "remaining_balance_pkr"
+        private const val KEY_MONTHLY_INST = "monthly_installment_pkr"
+        private const val KEY_NEXT_DUE = "next_payment_date_ms"
+        private const val KEY_GRACE_DAYS = "grace_period_days"
+        private const val KEY_OVERDUE_AMT = "overdue_amount_pkr"
+        private const val KEY_LOCK_STATUS = "device_lock_status"
+        private const val KEY_FINANCING_STATUS = "financing_status"
+        private const val KEY_UNINSTALL_PROTECTED = "uninstall_protected"
+        private const val KEY_GPS_CONSENT = "gps_consent_granted"
+        private const val KEY_GPS_ACTIVE = "gps_sharing_active"
+        private const val KEY_LOCAL_AUTO_LOCKED = "local_auto_locked"
+        private const val KEY_ADMIN_BYPASS_UNTIL = "admin_bypass_until_ms"
+        private const val KEY_SHOP_NAME = "shop_name"
+        private const val KEY_ADMIN_OWNER_NAME = "admin_owner_name"
+        private const val KEY_ADMIN_PHONE = "admin_phone"
+        private const val KEY_MASTER_PIN_HASH = "master_pin_hash"
+        private const val KEY_NOTIF_DAY = "notif_day"
+        private const val KEY_NOTIF_KEYS = "notif_keys"
+    }
+}

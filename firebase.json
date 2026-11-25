@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-smartmob-943c3a50-4c7f-4d7c-be51-3734abfa41ff",
+      "database": "ai-studio-android-malikmob-c04c6e73-0299-4ae7-9d3f-cfc70eb78040",
       "rules": "firestore.rules"
     }
   ],

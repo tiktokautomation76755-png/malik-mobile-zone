@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.data.model.BusinessContactConfig
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DcaConfig
 import com.example.data.model.DcaLog
@@ -66,8 +70,9 @@ import com.example.dca.QrProvisioningGenerator
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateTime
 import com.example.ui.components.statusColorFor
+import com.example.ui.theme.rememberAppHaptic
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DeviceEnrollmentCenterScreen(
     customersState: UiState<List<CustomerRecord>>,
@@ -79,10 +84,13 @@ fun DeviceEnrollmentCenterScreen(
     onLockDevice: (CustomerRecord, String) -> Unit,
     onUnlockDevice: (CustomerRecord, String) -> Unit,
     onReleaseDevice: (CustomerRecord) -> Unit,
-    onSaveDcaConfig: (DcaProviderType, String, String, Long, Long) -> Unit
+    onSaveDcaConfig: (DcaProviderType, String, String, Long, Long) -> Unit,
+    businessContact: BusinessContactConfig = BusinessContactConfig()
 ) {
     val context = LocalContext.current
+    val haptic = rememberAppHaptic()
     val localDpc = remember { DeviceControlManager(context).inspectLocalDpcStatus() }
+    val detectedChecksum = remember { QrProvisioningGenerator.computePackageSigningChecksum(context) }
     var activeTab by remember { mutableStateOf("QR") } // QR, COMPATIBILITY, PROVIDERS, LOGS
 
     // Compatibility Checker state
@@ -96,6 +104,7 @@ fun DeviceEnrollmentCenterScreen(
     var selectedCustomerId by remember(customers) { mutableStateOf(customers.firstOrNull()?.id ?: "") }
     val selectedCustomer = customers.firstOrNull { it.id == selectedCustomerId } ?: customers.firstOrNull()
     var apkUrl by remember { mutableStateOf("https://smartmobilefinance.pk/app/smart-finance-dpc.apk") }
+    var checksumOverride by remember { mutableStateOf("") }
     var wifiSsid by remember { mutableStateOf("") }
     var wifiPass by remember { mutableStateOf("") }
 
@@ -136,13 +145,14 @@ fun DeviceEnrollmentCenterScreen(
         }
 
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("QR" to "QR Setup", "COMPAT" to "Check Model", "PROVIDERS" to "DCA API", "LOGS" to "Logs").forEach { (key, label) ->
+            val dcaTabs = listOf("QR" to "QR Setup", "COMPAT" to "Check Model", "PROVIDERS" to "DCA API", "LOGS" to "Logs")
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(dcaTabs) { (key, label) ->
                     FilterChip(
                         selected = activeTab == key,
                         onClick = { activeTab = key },
-                        label = { Text(label) },
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        label = { Text(label, maxLines = 1) },
+                        modifier = Modifier.height(48.dp)
                     )
                 }
             }
@@ -197,13 +207,30 @@ fun DeviceEnrollmentCenterScreen(
                                 isError = !apkUrl.trim().startsWith("https://"),
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            OutlinedTextField(
+                                value = checksumOverride,
+                                onValueChange = { checksumOverride = it },
+                                label = { Text("Release APK Signature Checksum Override (Optional)") },
+                                supportingText = {
+                                    Text("Current build checksum: $detectedChecksum")
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("qr_checksum_input")
+                            )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(value = wifiSsid, onValueChange = { wifiSsid = it }, label = { Text("Shop Wi-Fi SSID (Optional)") }, modifier = Modifier.weight(1f))
                                 OutlinedTextField(value = wifiPass, onValueChange = { wifiPass = it }, label = { Text("Wi-Fi Password") }, modifier = Modifier.weight(1f))
                             }
 
                             if (selectedCustomer != null) {
-                                val qrJson = remember(selectedCustomer.id, apkUrl, wifiSsid, wifiPass) {
+                                val qrJson = remember(
+                                    selectedCustomer.id,
+                                    apkUrl,
+                                    checksumOverride,
+                                    wifiSsid,
+                                    wifiPass,
+                                    businessContact
+                                ) {
                                     QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
                                         context = context,
                                         customerId = selectedCustomer.id,
@@ -211,7 +238,11 @@ fun DeviceEnrollmentCenterScreen(
                                         imei1 = selectedCustomer.imei1,
                                         apkDownloadUrl = apkUrl,
                                         wifiSsid = wifiSsid,
-                                        wifiPassword = wifiPass
+                                        wifiPassword = wifiPass,
+                                        overrideSignatureChecksum = checksumOverride,
+                                        masterPinHash = businessContact.masterPinHash,
+                                        shopName = businessContact.shopName,
+                                        adminPhone = businessContact.ownerPhone
                                     )
                                 }
                                 val qrBitmap = remember(qrJson) { QrProvisioningGenerator.generateQrBitmap(qrJson, 560) }
@@ -261,19 +292,41 @@ fun DeviceEnrollmentCenterScreen(
                                 StatusPill(cust.deviceLockStatus, statusColorFor(cust.deviceLockStatus))
                             }
                             Text("IMEI: ${cust.imei1} • ${cust.compatibilityTier}", style = MaterialTheme.typography.labelSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { onLockDevice(cust, "Manual Admin lock") }, modifier = Modifier.weight(1f).height(48.dp)) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptic.heavyAction()
+                                        onLockDevice(cust, "Manual Admin lock")
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
                                     Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Lock")
+                                    Text("Lock", maxLines = 1)
                                 }
-                                OutlinedButton(onClick = { onUnlockDevice(cust, "Manual Admin unlock") }, modifier = Modifier.weight(1f).height(48.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptic.heavyAction()
+                                        onUnlockDevice(cust, "Manual Admin unlock")
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
                                     Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Unlock")
+                                    Text("Unlock", maxLines = 1)
                                 }
-                                OutlinedButton(onClick = { onReleaseDevice(cust) }, modifier = Modifier.weight(1f).height(48.dp)) {
-                                    Text("Release")
+                                OutlinedButton(
+                                    onClick = {
+                                        haptic.heavyAction()
+                                        onReleaseDevice(cust)
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Release", maxLines = 1)
                                 }
                             }
                         }

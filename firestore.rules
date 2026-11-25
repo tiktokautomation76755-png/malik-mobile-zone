@@ -226,13 +226,15 @@ service cloud.firestore {
     }
 
     function isValidBusinessContactConfig(data) {
-      return data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 100 &&
+      return (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 100)) &&
+             data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 100 &&
              data.ownerPhone is string && data.ownerPhone.size() >= 7 && data.ownerPhone.size() <= 25 &&
              data.jazzCashTitle is string && data.jazzCashTitle.size() >= 2 && data.jazzCashTitle.size() <= 100 &&
              data.jazzCashNumber is string && data.jazzCashNumber.size() >= 7 && data.jazzCashNumber.size() <= 25 &&
              data.easyPaisaTitle is string && data.easyPaisaTitle.size() >= 2 && data.easyPaisaTitle.size() <= 100 &&
              data.easyPaisaNumber is string && data.easyPaisaNumber.size() >= 7 && data.easyPaisaNumber.size() <= 25 &&
              data.supportNote is string && data.supportNote.size() <= 400 &&
+             (!('masterPinHash' in data) || (data.masterPinHash is string && data.masterPinHash.size() <= 160)) &&
              data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -468,8 +470,8 @@ service cloud.firestore {
                          'updatedByUid', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
-                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote',
+                         'shopName', 'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
+                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote', 'masterPinHash',
                          'updatedByUid', 'createdAt', 'updatedAt'
                        ]);
       allow update: if isValidId(settingId) &&
@@ -477,8 +479,8 @@ service cloud.firestore {
                        isValidBusinessContactConfig(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
-                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote',
+                         'shopName', 'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
+                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote', 'masterPinHash',
                          'updatedByUid', 'updatedAt'
                        ]);
       allow delete: if false;

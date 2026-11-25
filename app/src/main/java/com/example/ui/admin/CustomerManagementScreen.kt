@@ -46,6 +46,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateShort
 import com.example.ui.components.statusColorFor
 import com.example.ui.theme.BrandLoadingView
+import com.example.ui.theme.DashboardShimmerSkeleton
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
@@ -112,7 +113,7 @@ fun CustomerManagementScreen(
             Spacer(Modifier.height(10.dp))
 
             when (customersState) {
-                is UiState.Loading -> BrandLoadingView("Loading customer directory...")
+                is UiState.Loading -> DashboardShimmerSkeleton()
                 is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(customersState.message, color = MaterialTheme.colorScheme.error)
                 }

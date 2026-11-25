@@ -1,19 +1,22 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
+import android.content.SharedPreferences
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +45,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.UserRole
 import com.example.data.repository.FinanceRepository
+import com.example.dca.DpcLocalPolicyStore
+import com.example.notifications.NotificationHelper
 import com.example.ui.admin.AdminShell
 import com.example.ui.admin.AdminViewModel
 import com.example.ui.auth.AuthScreen
@@ -49,9 +55,11 @@ import com.example.ui.components.ExitConfirmationDialog
 import com.example.ui.customer.CustomerPortalScreen
 import com.example.ui.customer.CustomerViewModel
 import com.example.ui.customer.UnlinkedCustomerScreen
+import com.example.ui.lock.DeviceLockOverlay
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.BrandLoadingView
 import com.example.ui.theme.SmartMobileFinanceTheme
+import com.example.worker.InstallmentCheckWorker
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -60,6 +68,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        NotificationHelper.ensureChannels(this)
+        InstallmentCheckWorker.scheduleDailyCheck(this)
         setContent {
             SmartMobileFinanceTheme {
                 Surface(
@@ -78,6 +88,20 @@ private fun SmartMobileFinanceRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
+
+    var policySnapshot by remember { mutableStateOf(policyStore.readSnapshot()) }
+    DisposableEffect(policyStore) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            policySnapshot = policyStore.readSnapshot()
+        }
+        policyStore.prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { policyStore.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     DisposableEffect(Unit) {
@@ -101,6 +125,14 @@ private fun SmartMobileFinanceRoot() {
         )
     }
 
+    if (policySnapshot.userRole == UserRole.CUSTOMER.name && policySnapshot.shouldEnforceLock()) {
+        DeviceLockOverlay(
+            snapshot = policySnapshot,
+            onUnlocked = { policySnapshot = policyStore.readSnapshot() }
+        )
+        return
+    }
+
     AnimatedContent(
         targetState = user,
         transitionSpec = { AppMotion.rootContentEnter(this) togetherWith AppMotion.rootContentExit(this) },
@@ -122,7 +154,13 @@ private fun SmartMobileFinanceRoot() {
                 LaunchedEffect(activeUser.uid, retryTrigger) {
                     roleState = RoleResolutionState.Loading
                     repository.resolveUserRole()
-                        .onSuccess { (role, _) ->
+                        .onSuccess { (role, customer) ->
+                            policyStore.setUserRole(role)
+                            if (role == UserRole.ADMIN) {
+                                policyStore.setLocalAutoLocked(false, 0L)
+                            } else if (role == UserRole.CUSTOMER && customer != null) {
+                                policyStore.syncCustomerRecord(customer)
+                            }
                             roleState = RoleResolutionState.Resolved(role)
                         }
                         .onFailure { err ->
@@ -163,8 +201,19 @@ private fun SmartMobileFinanceRoot() {
                             }
                         }
                         is RoleResolutionState.Resolved -> {
+                            var requestedNotificationPerm by rememberSaveable(activeUser.uid) { mutableStateOf(false) }
                             when (resolved.role) {
                                 UserRole.ADMIN -> {
+                                    LaunchedEffect(activeUser.uid) {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !NotificationHelper.hasNotificationPermission(context) &&
+                                            !requestedNotificationPerm
+                                        ) {
+                                            requestedNotificationPerm = true
+                                            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                        InstallmentCheckWorker.triggerImmediateCheck(context.applicationContext)
+                                    }
                                     val adminViewModel: AdminViewModel = viewModel(
                                         key = "admin_${activeUser.uid}",
                                         factory = object : ViewModelProvider.Factory {
@@ -182,6 +231,16 @@ private fun SmartMobileFinanceRoot() {
                                     )
                                 }
                                 UserRole.CUSTOMER -> {
+                                    LaunchedEffect(activeUser.uid) {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !NotificationHelper.hasNotificationPermission(context) &&
+                                            !requestedNotificationPerm
+                                        ) {
+                                            requestedNotificationPerm = true
+                                            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                        InstallmentCheckWorker.triggerImmediateCheck(context.applicationContext)
+                                    }
                                     val customerViewModel: CustomerViewModel = viewModel(
                                         key = "customer_${activeUser.uid}",
                                         factory = object : ViewModelProvider.Factory {

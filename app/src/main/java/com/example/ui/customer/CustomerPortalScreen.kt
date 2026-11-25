@@ -3,17 +3,21 @@ package com.example.ui.customer
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
@@ -78,6 +83,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +101,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -113,26 +122,40 @@ import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
 import com.example.dca.DeviceControlManager
+import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.LocalDpcStatus
 import com.example.export.ReportExporter
 import com.example.location.LocationTrackingManager
 import com.example.ui.admin.UiState
+import com.example.ui.lock.DeviceLockOverlay
 import com.example.ui.components.AgreementTermsContent
 import com.example.ui.components.Base64ImagePreview
 import com.example.ui.components.BusinessContactInfo
 import com.example.ui.components.ContactAndPaymentScreen
 import com.example.ui.components.ExitConfirmationDialog
+import com.example.ui.components.FullScreenKycImageDialog
 import com.example.ui.components.GpsCoordinateRadarCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateShort
 import com.example.ui.components.formatDateTime
+import com.example.ui.components.formatDueCountdown
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
+import com.example.ui.theme.AnimatedCircularProgressRing
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.BrandLoadingView
+import com.example.ui.theme.CrispMint
+import com.example.ui.theme.DashboardShimmerSkeleton
 import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianOutline
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.rememberAppHaptic
+import com.example.ui.theme.staggeredSpringEntrance
 import com.example.ui.theme.subtlePressScale
 import kotlinx.coroutines.launch
 
@@ -171,9 +194,27 @@ fun CustomerPortalScreen(
     val businessContact by viewModel.businessContactState.collectAsStateWithLifecycle()
 
     val customer = (customerState as? UiState.Success)?.data
-    LaunchedEffect(customer?.id, customer?.deviceLockStatus, customer?.uninstallProtected) {
-        viewModel.refreshLocalDpcStatus(context, customer)
+    LaunchedEffect(customer, businessContact) {
+        viewModel.syncPolicyAndEnforceProtection(context, customer, businessContact)
         customer?.id?.let { viewModel.loadCustomerDocuments(it) }
+    }
+
+    val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
+    var policySnapshot by remember { mutableStateOf(policyStore.readSnapshot()) }
+    DisposableEffect(policyStore) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            policySnapshot = policyStore.readSnapshot()
+        }
+        policyStore.prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { policyStore.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    if (policySnapshot.shouldEnforceLock() && customer?.deviceLockStatus != DeviceLockStatus.RELEASED.name) {
+        DeviceLockOverlay(
+            snapshot = policySnapshot,
+            onUnlocked = { policySnapshot = policyStore.readSnapshot() }
+        )
+        return
     }
 
     CustomerPortalContent(
@@ -185,9 +226,10 @@ fun CustomerPortalScreen(
         statusBanner = statusBanner,
         onClearBanner = viewModel::clearBanner,
         onAcceptAgreement = { cust -> viewModel.signFinancingAgreement(cust) },
-        onRefreshDpc = { cust -> viewModel.refreshLocalDpcStatus(context, cust) },
-        onToggleConsent = { cust, granted -> viewModel.updateGpsConsent(cust, granted) },
+        onRefreshDpc = { cust -> viewModel.syncPolicyAndEnforceProtection(context, cust, businessContact) },
+        onToggleConsent = { cust, granted -> viewModel.updateGpsConsent(context, cust, granted) },
         onSyncGps = { cust -> viewModel.syncCurrentGpsLocation(context, cust) },
+        onReleaseWithPin = { cust, pin -> viewModel.releaseWithMasterPin(context, cust, pin) },
         onMarkAlertRead = viewModel::markNotificationRead,
         onSubmitDispute = viewModel::submitDisputeReview,
         onSignOut = onSignOut,
@@ -209,6 +251,7 @@ fun CustomerPortalContent(
     onRefreshDpc: (CustomerRecord) -> Unit,
     onToggleConsent: (CustomerRecord, Boolean) -> Unit,
     onSyncGps: (CustomerRecord) -> Unit,
+    onReleaseWithPin: (CustomerRecord, String) -> Result<String> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
     onMarkAlertRead: (String) -> Unit,
     onSubmitDispute: (CustomerRecord, PaymentRecord?, String, String) -> Unit = { _, _, _, _ -> },
     onSignOut: () -> Unit,
@@ -360,7 +403,7 @@ fun CustomerPortalContent(
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     when (customerState) {
-                        is UiState.Loading -> BrandLoadingView(message = "Loading your financing portal...")
+                        is UiState.Loading -> DashboardShimmerSkeleton()
                         is UiState.Error -> Box(
                             Modifier.fillMaxSize().padding(24.dp),
                             contentAlignment = Alignment.Center
@@ -442,6 +485,7 @@ fun CustomerPortalContent(
                                             onRefreshDpc = { onRefreshDpc(cust) },
                                             onToggleConsent = { granted -> onToggleConsent(cust, granted) },
                                             onSyncGps = { onSyncGps(cust) },
+                                            onReleaseWithPin = { pin -> onReleaseWithPin(cust, pin) },
                                             onRequestManualReview = { subject, reason ->
                                                 onSubmitDispute(cust, null, subject, reason)
                                             },
@@ -473,6 +517,7 @@ fun CustomerPortalContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomerOverviewTab(
     customer: CustomerRecord,
@@ -482,10 +527,18 @@ private fun CustomerOverviewTab(
     onOpenContactUs: () -> Unit,
     businessContact: com.example.data.model.BusinessContactConfig = com.example.data.model.BusinessContactConfig()
 ) {
+    val haptic = rememberAppHaptic()
     val photoDoc = docs.firstOrNull { it.docType == CustomerDocType.CUSTOMER_PHOTO.name }
+    var showFullPhoto by remember { mutableStateOf(false) }
     val progress = if (customer.totalPricePkr > 0L) {
         (customer.totalPaidPkr.toFloat() / customer.totalPricePkr.toFloat()).coerceIn(0f, 1f)
     } else 1f
+    val shopName = businessContact.shopName.ifBlank { "Malik Mobile Zone" }
+    val countdownLabel = formatDueCountdown(
+        nextDueEpochMs = customer.nextPaymentDateEpochMs,
+        gracePeriodDays = customer.gracePeriodDays,
+        remainingBalancePkr = customer.remainingBalancePkr
+    )
 
     LazyColumn(
         modifier = Modifier
@@ -494,6 +547,62 @@ private fun CustomerOverviewTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Shield Protection Banner
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, GoldAccent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                    .staggeredSpringEntrance(0)
+                    .testTag("customer_shield_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        color = CrispMint.copy(alpha = 0.16f),
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = "Device shield active",
+                                tint = CrispMint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Protected by $shopName",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (customer.deviceLockStatus == DeviceLockStatus.RELEASED.name) {
+                                "Ownership Released • All Installments Settled"
+                            } else {
+                                "Active Financing Shield • $countdownLabel"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = GoldAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
         if (customer.deviceLockStatus == DeviceLockStatus.LOCKED.name ||
             customer.financingStatus == FinancingStatus.OVERDUE.name
         ) {
@@ -536,7 +645,13 @@ private fun CustomerOverviewTab(
                             Text("Action Required: Sign Agreement", fontWeight = FontWeight.Bold)
                             Text("Review and sign your electronic mobile financing contract.", style = MaterialTheme.typography.bodySmall)
                         }
-                        FilledTonalButton(onClick = onOpenAgreement, modifier = Modifier.height(48.dp)) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptic.tap()
+                                onOpenAgreement()
+                            },
+                            modifier = Modifier.height(48.dp)
+                        ) {
                             Text("Sign")
                         }
                     }
@@ -546,12 +661,17 @@ private fun CustomerOverviewTab(
 
         // Identity & Device Hero Card
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                    .staggeredSpringEntrance(1)
+            ) {
                 Column {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(120.dp)
+                            .height(124.dp)
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.img_device_shield_1795438940141),
@@ -564,7 +684,7 @@ private fun CustomerOverviewTab(
                                 .fillMaxSize()
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(Color(0xEE0B3B2E), Color(0x990B3B2E))
+                                        listOf(ObsidianBg.copy(alpha = 0.94f), Color(0x990B3B2E))
                                     )
                                 )
                                 .padding(16.dp)
@@ -577,6 +697,7 @@ private fun CustomerOverviewTab(
                                         modifier = Modifier
                                             .size(64.dp)
                                             .clip(CircleShape)
+                                            .clickable { showFullPhoto = true }
                                     )
                                 } else {
                                     Surface(
@@ -595,11 +716,16 @@ private fun CustomerOverviewTab(
                                         text = customer.fullName,
                                         style = MaterialTheme.typography.titleLarge,
                                         color = Color.White,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "Customer ID: ${customer.customerCode}",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
                                         color = GoldAccent
                                     )
                                 }
@@ -608,7 +734,10 @@ private fun CustomerOverviewTab(
                     }
 
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             StatusPill("Financing: ${customer.financingStatus}", statusColorFor(customer.financingStatus))
                             StatusPill("Device: ${customer.deviceLockStatus}", statusColorFor(customer.deviceLockStatus))
                         }
@@ -617,30 +746,67 @@ private fun CustomerOverviewTab(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Text("IMEI Number: ${customer.imei1}", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "IMEI Number: ${customer.imei1}",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = MonoFontFamily,
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
                         Text("Portal Email: ${customer.customerEmail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
 
-        // Complete Installment Summary Card
+        // Complete Installment Summary Card with Animated Progress Ring & Bar
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("My Installment Plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                    .staggeredSpringEntrance(2)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("My Installment Plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = countdownLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (countdownLabel.startsWith("OVERDUE")) StatusCrimsonAlert else GoldAccent
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${customer.paidInstallments} of ${customer.totalInstallments} installments paid",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AnimatedCircularProgressRing(
+                            progress = progress,
+                            centerPrimary = "${(progress * 100).toInt()}%",
+                            centerSecondary = "Settled",
+                            size = 84.dp,
+                            strokeWidth = 8.dp,
+                            progressColor = CrispMint
+                        )
+                    }
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(10.dp)
                             .clip(RoundedCornerShape(999.dp)),
-                        color = StatusVerifiedGreen
-                    )
-                    Text(
-                        text = "${(progress * 100).toInt()}% Paid (${customer.paidInstallments} of ${customer.totalInstallments} installments)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = StatusVerifiedGreen
+                        color = CrispMint
                     )
                     HorizontalDivider()
                     SummaryRow("Total Mobile Price", InstallmentCalculator.formatPkr(customer.totalPricePkr))
@@ -664,7 +830,10 @@ private fun CustomerOverviewTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable(onClick = onOpenContactUs)
+                    .clickable {
+                        haptic.tap()
+                        onOpenContactUs()
+                    }
                     .subtlePressScale()
                     .testTag("customer_dashboard_contact_btn")
             ) {
@@ -702,7 +871,9 @@ private fun CustomerOverviewTab(
                             Text(
                                 text = "Call ${businessContact.ownerName.ifBlank { BusinessContactInfo.OWNER_NAME }} or pay via JazzCash / Easypaisa",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -717,7 +888,10 @@ private fun CustomerOverviewTab(
 
         item {
             OutlinedButton(
-                onClick = onOpenDeviceGps,
+                onClick = {
+                    haptic.tap()
+                    onOpenDeviceGps()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -728,6 +902,14 @@ private fun CustomerOverviewTab(
                 Text("Device Management & GPS Settings")
             }
         }
+    }
+
+    if (showFullPhoto && photoDoc != null) {
+        FullScreenKycImageDialog(
+            title = "${customer.fullName} — Customer Photo",
+            base64Data = photoDoc.base64Data,
+            onDismiss = { showFullPhoto = false }
+        )
     }
 }
 
@@ -902,6 +1084,7 @@ private fun CustomerDeviceAndGpsTab(
     onRefreshDpc: () -> Unit,
     onToggleConsent: (Boolean) -> Unit,
     onSyncGps: () -> Unit,
+    onReleaseWithPin: (String) -> Result<String> = { Result.failure(IllegalStateException("Unavailable")) },
     onRequestManualReview: (String, String) -> Unit,
     onMessage: (String) -> Unit = {}
 ) {
@@ -911,6 +1094,7 @@ private fun CustomerDeviceAndGpsTab(
     var hasBackgroundPerm by remember { mutableStateOf(locationManager.hasBackgroundLocationPermission()) }
     var showBgDisclosureDialog by remember { mutableStateOf(false) }
     var showDeviceReviewDialog by remember { mutableStateOf(false) }
+    var showPinReleaseDialog by remember { mutableStateOf(false) }
 
     val fgLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -927,6 +1111,9 @@ private fun CustomerDeviceAndGpsTab(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasBackgroundPerm = granted
+        if (granted) {
+            locationManager.startForegroundLocationService()
+        }
     }
 
     LazyColumn(
@@ -952,6 +1139,11 @@ private fun CustomerDeviceAndGpsTab(
                         SummaryRow("Device Owner Mode", if (localDpcStatus.isDeviceOwner) "Active (Full DPC)" else "Not Provisioned")
                         SummaryRow("Device Admin Policy", if (localDpcStatus.isDeviceAdminActive) "Active" else "Inactive")
                         SummaryRow("Uninstall Protection", if (localDpcStatus.isUninstallBlocked) "Blocked" else "Standard")
+                        SummaryRow("Factory Reset Block", if (localDpcStatus.isFactoryResetBlocked) "Enforced" else "Standard")
+                        SummaryRow("Safe Boot Block", if (localDpcStatus.isSafeBootBlocked) "Enforced" else "Standard")
+                        SummaryRow("Location Config Lock", if (localDpcStatus.isConfigLocationBlocked) "Locked On" else "Standard")
+                        SummaryRow("USB/ADB Debugging", if (localDpcStatus.isDebuggingBlocked) "Blocked" else "Standard")
+                        SummaryRow("Kiosk Lock-Task Mode", if (localDpcStatus.isLockTaskPermitted) "Permitted" else "Standard")
 
                         if (!localDpcStatus.isDeviceOwner && !localDpcStatus.isDeviceAdminActive &&
                             customer.deviceLockStatus != DeviceLockStatus.RELEASED.name
@@ -970,6 +1162,28 @@ private fun CustomerDeviceAndGpsTab(
                                 Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Activate Device Admin Policy")
+                            }
+                        }
+
+                        if (localDpcStatus.isDeviceOwner || localDpcStatus.isDeviceAdminActive) {
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = { showPinReleaseDialog = true },
+                                enabled = customer.remainingBalancePkr == 0L,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("customer_master_pin_release_btn")
+                            ) {
+                                Icon(Icons.Default.Key, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (customer.remainingBalancePkr == 0L) {
+                                        "Admin Master PIN Unenroll / Release"
+                                    } else {
+                                        "Unenroll Locked Until PKR 0 Balance"
+                                    }
+                                )
                             }
                         }
                     }
@@ -1077,6 +1291,58 @@ private fun CustomerDeviceAndGpsTab(
             },
             dismissButton = {
                 TextButton(onClick = { showBgDisclosureDialog = false }) { Text("Not Now") }
+            }
+        )
+    }
+
+    if (showPinReleaseDialog) {
+        var pinInput by remember { mutableStateOf("") }
+        var pinError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showPinReleaseDialog = false },
+            modifier = Modifier.testTag("customer_pin_release_dialog"),
+            title = { Text("Admin Master PIN Release") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter the Shop Admin Master PIN to clear Device Owner restrictions now that remaining balance is PKR 0.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = {
+                            pinInput = it.filter { ch -> ch.isDigit() }.take(12)
+                            pinError = null
+                        },
+                        label = { Text("Master PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("customer_pin_release_input")
+                    )
+                    pinError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onReleaseWithPin(pinInput)
+                            .onSuccess {
+                                showPinReleaseDialog = false
+                                onMessage(it)
+                            }
+                            .onFailure { err ->
+                                pinError = err.localizedMessage ?: "Invalid Master PIN."
+                            }
+                    },
+                    modifier = Modifier.testTag("customer_pin_release_confirm_btn")
+                ) { Text("Unenroll") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinReleaseDialog = false }) { Text("Cancel") }
             }
         )
     }

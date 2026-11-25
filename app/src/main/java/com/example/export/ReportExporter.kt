@@ -33,7 +33,12 @@ data class StorageHealthStats(
 
 object ReportExporter {
 
-    private val dateFormatter = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US)
+    private val dateFormatter = ThreadLocal.withInitial {
+        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US)
+    }
+
+    private fun formatTimestamp(epochMs: Long = System.currentTimeMillis()): String =
+        dateFormatter.get()?.format(Date(epochMs)).orEmpty()
 
     private fun getExportsDir(context: Context): File {
         return File(context.cacheDir, "exports").apply { mkdirs() }
@@ -86,7 +91,7 @@ object ReportExporter {
             var y = 48f
             canvas.drawText("SMART MOBILE FINANCE — BUSINESS REPORT", 36f, y, titlePaint)
             y += 20f
-            canvas.drawText("Generated: ${dateFormatter.format(Date())} | Currency: PKR (Pakistan)", 36f, y, bodyPaint)
+            canvas.drawText("Generated: ${formatTimestamp()} | Currency: PKR (Pakistan)", 36f, y, bodyPaint)
             y += 26f
 
             val totalSales = customers.sumOf { it.totalPricePkr }
@@ -155,7 +160,7 @@ object ReportExporter {
             y += 28f
             listOf(
                 "Receipt No: ${payment.receiptNumber}",
-                "Date: ${dateFormatter.format(Date(payment.paidAtEpochMs))}",
+                "Date: ${formatTimestamp(payment.paidAtEpochMs)}",
                 "Customer: ${customer.fullName} (${customer.customerCode}) | CNIC: ${customer.cnicNumber}",
                 "Device: ${customer.mobileBrand} ${customer.mobileModel} | IMEI: ${customer.imei1}",
                 "Installment #: ${payment.installmentNumber} of ${customer.totalInstallments}",
@@ -233,7 +238,7 @@ object ReportExporter {
                     p.receiptNumber, p.customerCode, p.customerName,
                     p.amountPkr.toString(), p.paymentMethod, p.referenceNumber,
                     p.installmentNumber.toString(), p.verificationStatus,
-                    dateFormatter.format(Date(p.paidAtEpochMs))
+                    formatTimestamp(p.paidAtEpochMs)
                 ).forEach { cell ->
                     sb.append("""<Cell><Data ss:Type="String">${esc(cell)}</Data></Cell>""")
                 }

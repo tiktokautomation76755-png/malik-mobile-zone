@@ -1,8 +1,15 @@
 package com.example.ui.admin
 
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,8 +24,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
@@ -64,7 +73,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CustomerDocType
 import com.example.data.model.CustomerDocument
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceConditionType
@@ -77,18 +88,23 @@ import com.example.data.model.PaymentVerificationStatus
 import com.example.export.ReportExporter
 import com.example.location.LocationTrackingManager
 import com.example.ui.components.Base64ImagePreview
+import com.example.ui.components.FullScreenKycImageDialog
 import com.example.ui.components.GpsCoordinateRadarCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.buildDialIntent
+import com.example.ui.components.buildWhatsAppIntent
 import com.example.ui.components.formatDateShort
 import com.example.ui.components.formatDateTime
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.rememberAppHaptic
 import java.util.Calendar
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CustomerDetailScreen(
     customer: CustomerRecord,
@@ -128,9 +144,11 @@ fun CustomerDetailScreen(
         resetBoundUid: Boolean,
         portalAccessEnabled: Boolean
     ) -> Unit = { _, _, _ -> },
+    onUploadKycDoc: (CustomerDocType, Uri) -> Unit = { _, _ -> },
     onActionMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val haptic = rememberAppHaptic()
     LaunchedEffect(customer.id) {
         onLoadDocs(customer.id)
     }
@@ -142,11 +160,27 @@ fun CustomerDetailScreen(
     var showManageLoginDialog by remember { mutableStateOf(false) }
     var showDeactivateConfirmDialog by remember { mutableStateOf(false) }
     var showCorrectDialog by remember { mutableStateOf<PaymentRecord?>(null) }
+    var previewKycDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingKycDocType by remember { mutableStateOf(CustomerDocType.CUSTOMER_PHOTO) }
+
+    val kycPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadKycDoc(pendingKycDocType, uri)
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${customer.fullName} (${customer.customerCode})") },
+                title = {
+                    Text(
+                        text = "${customer.fullName} (${customer.customerCode})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -174,7 +208,10 @@ fun CustomerDetailScreen(
             // Summary Header Card (Customer & Mobile Hardware)
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         StatusPill(customer.financingStatus, statusColorFor(customer.financingStatus))
                         StatusPill(customer.deviceLockStatus, statusColorFor(customer.deviceLockStatus))
                         StatusPill(customer.compatibilityTier, statusColorFor(customer.compatibilityTier))
@@ -186,12 +223,47 @@ fun CustomerDetailScreen(
                     )
                     Text(
                         "IMEI 1: ${customer.imei1}${customer.imei2?.takeIf { it.isNotBlank() }?.let { " • IMEI 2: $it" } ?: ""} • Serial: ${customer.serialNumber}",
-                        style = MaterialTheme.typography.labelSmall
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontFeatureSettings = "tnum"
+                        )
                     )
                     customer.conditionNotes?.takeIf { it.isNotBlank() }?.let { notes ->
                         Text("Condition Notes: $notes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text("CNIC: ${customer.cnicNumber} • Phone: ${customer.primaryPhone}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "CNIC: ${customer.cnicNumber} • Phone: ${customer.primaryPhone}" +
+                            (customer.secondaryPhone?.takeIf { it.isNotBlank() }?.let { " / $it" } ?: ""),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptic.tap()
+                                launchActivitySafely(context, buildDialIntent(customer.primaryPhone), onActionMessage)
+                            },
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Call Customer", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                haptic.tap()
+                                val msg = "Assalam-o-Alaikum ${customer.fullName}, regarding your mobile financing account (${customer.customerCode}) with remaining balance ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}."
+                                launchActivitySafely(context, buildWhatsAppIntent(customer.primaryPhone, msg), onActionMessage)
+                            },
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("WhatsApp", maxLines = 1)
+                        }
+                    }
                     Text("Portal Email: ${customer.customerEmail}", style = MaterialTheme.typography.bodyMedium)
                     Text("Address: ${customer.address}", style = MaterialTheme.typography.bodyMedium)
                     Text(
@@ -232,22 +304,29 @@ fun CustomerDetailScreen(
                     DetailLine("Next Payment Date", formatDateShort(customer.nextPaymentDateEpochMs))
                     DetailLine("Final Payment Date", formatDateShort(customer.finalPaymentDateEpochMs))
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Button(
                             onClick = { showPaymentDialog = true },
                             enabled = !isBusy && customer.remainingBalancePkr > 0L,
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_record_payment_btn")
+                            modifier = Modifier.height(48.dp).testTag("detail_record_payment_btn")
                         ) {
                             Icon(Icons.Default.Payments, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("Add Payment")
+                            Text("Add Payment", maxLines = 1)
                         }
                         FilledTonalButton(
-                            onClick = onSendReminder,
+                            onClick = {
+                                haptic.tap()
+                                onSendReminder()
+                            },
                             enabled = !isBusy,
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Text("Send Reminder")
+                            Text("Send Reminder", maxLines = 1)
                         }
                     }
                     OutlinedButton(
@@ -321,44 +400,60 @@ fun CustomerDetailScreen(
                         "Uninstall Protection: ${if (customer.uninstallProtected) "Enabled" else "Off"} • Last Online: ${formatDateTime(customer.lastOnlineEpochMs)}",
                         style = MaterialTheme.typography.labelSmall
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FilledTonalButton(
-                            onClick = onEnrollDevice,
+                            onClick = {
+                                haptic.tap()
+                                onEnrollDevice()
+                            },
                             enabled = !isBusy,
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.height(48.dp)
                         ) {
                             Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Enroll")
+                            Text("Enroll", maxLines = 1)
                         }
                         Button(
-                            onClick = { onLockDevice("Overdue installment beyond grace period") },
+                            onClick = {
+                                haptic.heavyAction()
+                                onLockDevice("Overdue installment beyond grace period")
+                            },
                             enabled = !isBusy && customer.deviceLockStatus != DeviceLockStatus.RELEASED.name,
                             colors = ButtonDefaults.buttonColors(containerColor = StatusCrimsonAlert),
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_lock_btn")
+                            modifier = Modifier.height(48.dp).testTag("detail_lock_btn")
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Lock")
+                            Text("Lock", maxLines = 1)
                         }
                         Button(
-                            onClick = { onUnlockDevice("Payment verified by Admin") },
+                            onClick = {
+                                haptic.heavyAction()
+                                onUnlockDevice("Payment verified by Admin")
+                            },
                             enabled = !isBusy && customer.deviceLockStatus == DeviceLockStatus.LOCKED.name,
                             colors = ButtonDefaults.buttonColors(containerColor = StatusVerifiedGreen),
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_unlock_btn")
+                            modifier = Modifier.height(48.dp).testTag("detail_unlock_btn")
                         ) {
                             Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Unlock")
+                            Text("Unlock", maxLines = 1)
                         }
                     }
                     if (customer.remainingBalancePkr == 0L || customer.financingStatus == FinancingStatus.COMPLETED.name) {
                         Button(
-                            onClick = onReleaseDevice,
+                            onClick = {
+                                haptic.heavyAction()
+                                onReleaseDevice()
+                            },
                             enabled = !isBusy && customer.deviceLockStatus != DeviceLockStatus.RELEASED.name,
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("detail_release_btn")
                         ) {
-                            Text("RELEASE DEVICE (Remove Management Restrictions)")
+                            Text("RELEASE DEVICE (Remove Management Restrictions)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -395,20 +490,54 @@ fun CustomerDetailScreen(
                 }
             }
 
-            // KYC Documents
-            if (documents.isNotEmpty()) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Protected KYC Documents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        documents.forEach { doc ->
-                            Text(doc.docType, style = MaterialTheme.typography.labelLarge)
+            // KYC Documents (View + Upload/Replace via Zero-Permission Photo Picker)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Protected KYC Documents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    CustomerDocType.entries.forEach { docType ->
+                        val doc = documents.firstOrNull { it.docType == docType.name }
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(docType.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            OutlinedButton(
+                                onClick = {
+                                    pendingKycDocType = docType
+                                    kycPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("upload_kyc_${docType.name.lowercase()}")
+                            ) {
+                                Text(if (doc != null) "Replace" else "Upload")
+                            }
+                        }
+                        if (doc != null) {
                             Base64ImagePreview(
                                 base64Data = doc.base64Data,
-                                contentDescription = doc.docType,
+                                contentDescription = docType.label,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(160.dp)
                                     .clip(RoundedCornerShape(12.dp))
+                                    .clickable { previewKycDoc = docType.label to doc.base64Data }
+                            )
+                            Text(
+                                text = "Tap image to inspect full screen",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Text(
+                                text = "Not uploaded yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -431,14 +560,17 @@ fun CustomerDetailScreen(
                                 }
                                 Text("${InstallmentCalculator.formatPkr(p.amountPkr)} via ${p.paymentMethod} (${p.referenceNumber.ifBlank { "Cash" }})")
                                 Text(formatDateTime(p.paidAtEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     if (p.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name) {
                                         FilledTonalButton(onClick = { onVerifyPayment(p) }, modifier = Modifier.height(48.dp)) {
-                                            Text("Verify")
+                                            Text("Verify", maxLines = 1)
                                         }
                                     }
                                     OutlinedButton(onClick = { showCorrectDialog = p }, modifier = Modifier.height(48.dp)) {
-                                        Text("Correct")
+                                        Text("Correct", maxLines = 1)
                                     }
                                     OutlinedButton(
                                         onClick = {
@@ -453,7 +585,7 @@ fun CustomerDetailScreen(
                                     ) {
                                         Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Receipt")
+                                        Text("Receipt", maxLines = 1)
                                     }
                                 }
                             }
@@ -657,6 +789,14 @@ fun CustomerDetailScreen(
             dismissButton = {
                 TextButton(onClick = { showCorrectDialog = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    previewKycDoc?.let { (docTitle, base64) ->
+        FullScreenKycImageDialog(
+            title = "${customer.fullName} — $docTitle",
+            base64Data = base64,
+            onDismiss = { previewKycDoc = null }
         )
     }
 }

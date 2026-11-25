@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
@@ -141,6 +142,13 @@ fun AdminShell(
         }
     }
 
+    val customersListForSync = (customersState as? UiState.Success)?.data
+    LaunchedEffect(customersListForSync, businessContact) {
+        if (customersListForSync != null) {
+            viewModel.syncLocalBusinessAndAlerts(context, customersListForSync, businessContact)
+        }
+    }
+
     val notifications = (notificationsState as? UiState.Success)?.data ?: emptyList()
     val unreadCount = notifications.count { !it.readStatus }
 
@@ -165,8 +173,10 @@ fun AdminShell(
                     TopAppBar(
                         title = {
                             Text(
-                                text = "Smart Mobile Finance",
-                                fontWeight = FontWeight.Bold
+                                text = businessContact.shopName.ifBlank { "Malik Mobile Zone" },
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -289,7 +299,15 @@ fun AdminShell(
                                 onSelectCustomer = { cust -> navController.navigate("$ROUTE_CUSTOMER_DETAIL/${cust.id}") },
                                 onSendReminder = viewModel::sendReminder,
                                 businessContact = businessContact,
-                                onOpenAdminSettings = { navController.navigate(ROUTE_ADMIN_SETTINGS) { launchSingleTop = true } }
+                                onOpenAdminSettings = { navController.navigate(ROUTE_ADMIN_SETTINGS) { launchSingleTop = true } },
+                                onToggleDeviceLock = { cust, shouldLock ->
+                                    if (shouldLock) {
+                                        viewModel.executeRemoteLock(context, cust, "One-tap Admin Dashboard lock")
+                                    } else {
+                                        viewModel.executeRemoteUnlock(cust, "One-tap Admin Dashboard unlock")
+                                    }
+                                },
+                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
                         }
                         composable(ROUTE_CUSTOMERS) {
@@ -402,6 +420,9 @@ fun AdminShell(
                                             portalAccessEnabled = portalEnabled
                                         )
                                     },
+                                    onUploadKycDoc = { docType, uri ->
+                                        viewModel.uploadCustomerKycDocument(context, customer, docType, uri)
+                                    },
                                     onActionMessage = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     }
@@ -437,7 +458,8 @@ fun AdminShell(
                                 onLockDevice = { c, reason -> viewModel.executeRemoteLock(context, c, reason) },
                                 onUnlockDevice = viewModel::executeRemoteUnlock,
                                 onReleaseDevice = { c -> viewModel.executeReleaseDevice(context, c) },
-                                onSaveDcaConfig = viewModel::saveProviderConfig
+                                onSaveDcaConfig = viewModel::saveProviderConfig,
+                                businessContact = businessContact
                             )
                         }
                         composable(ROUTE_GPS_FLEET) {
@@ -493,7 +515,8 @@ fun AdminShell(
                                 isBusy = isBusy,
                                 onBack = { navController.popBackStack() },
                                 onSaveOwnProfile = viewModel::updateOwnAdminProfile,
-                                onSaveBusinessContact = viewModel::saveBusinessContactInfo,
+                                onSaveBusinessContact = { cfg -> viewModel.saveBusinessContactInfo(context, cfg) },
+                                onSaveMasterPin = { pin -> viewModel.saveAdminMasterPin(context, pin) },
                                 onSaveStaffAdmin = viewModel::saveStaffAdmin,
                                 onRevokeStaffAdmin = viewModel::revokeStaffAdmin,
                                 onOpenContactPreview = {

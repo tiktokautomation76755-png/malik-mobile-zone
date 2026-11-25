@@ -28,10 +28,11 @@ import com.example.data.remote.DcaExternalGateway
 import com.example.data.remote.DcaRemoteResult
 import com.example.data.repository.FinanceRepository
 import com.example.dca.DeviceCompatibilityChecker
-import com.example.dca.DeviceControlManager
-import com.example.dca.DpcActionResult
+import com.example.dca.DpcLocalPolicyStore
+import com.example.dca.MasterPinCrypto
 import com.example.export.ReportExporter
 import com.example.export.StorageHealthStats
+import com.example.worker.InstallmentCheckWorker
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -691,9 +692,12 @@ class AdminViewModel(
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
     fun executeReleaseDevice(context: Context, customer: CustomerRecord) {
         viewModelScope.launch {
+            if (customer.remainingBalancePkr > 0L) {
+                _actionBanner.value = "Cannot release device while remaining balance is ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}."
+                return@launch
+            }
             _isBusy.value = true
             val provider = DcaProviderType.fromRaw(dcaConfigState.value?.selectedProvider ?: customer.dcaProvider)
             val baseUrl = dcaConfigState.value?.baseUrl
@@ -799,13 +803,77 @@ class AdminViewModel(
         }
     }
 
-    fun saveBusinessContactInfo(config: BusinessContactConfig) {
+    fun saveBusinessContactInfo(context: Context, config: BusinessContactConfig) {
         viewModelScope.launch {
             _isBusy.value = true
             repository.saveBusinessContactConfig(config)
-                .onSuccess { _actionBanner.value = "Contact Us & Official Payment Accounts updated." }
+                .onSuccess {
+                    DpcLocalPolicyStore(context.applicationContext).syncBusinessContact(config)
+                    _actionBanner.value = "Contact Us & Official Payment Accounts updated."
+                }
                 .onFailure { _actionBanner.value = "Failed updating contact info: ${it.localizedMessage}" }
             _isBusy.value = false
+        }
+    }
+
+    fun saveAdminMasterPin(context: Context, newPin: String) {
+        viewModelScope.launch {
+            val clean = newPin.trim()
+            if (clean.length !in 4..12) {
+                _actionBanner.value = "Master PIN must be 4 to 12 digits."
+                return@launch
+            }
+            _isBusy.value = true
+            val pinHash = MasterPinCrypto.hashPin(clean)
+            repository.saveAdminMasterPinHash(pinHash)
+                .onSuccess {
+                    DpcLocalPolicyStore(context.applicationContext).setMasterPinHash(pinHash)
+                    _actionBanner.value = "Admin Master Security PIN updated & synced securely."
+                }
+                .onFailure { _actionBanner.value = "Failed updating Master PIN: ${it.localizedMessage}" }
+            _isBusy.value = false
+        }
+    }
+
+    fun uploadCustomerKycDocument(
+        context: Context,
+        customer: CustomerRecord,
+        docType: CustomerDocType,
+        uri: Uri
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val base64 = repository.compressImageUriToBase64(context, uri)
+            if (base64 == null) {
+                _isBusy.value = false
+                _actionBanner.value = "Could not compress ${docType.label} under 450 KB. Try a smaller image."
+                return@launch
+            }
+            repository.uploadCustomerKycDocument(customer, docType, base64)
+                .onSuccess {
+                    _actionBanner.value = "${docType.label} uploaded for ${customer.fullName}."
+                }
+                .onFailure { err ->
+                    _actionBanner.value = "Upload failed: ${err.localizedMessage}"
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun syncLocalBusinessAndAlerts(
+        context: Context,
+        customers: List<CustomerRecord>,
+        contact: BusinessContactConfig
+    ) {
+        val policyStore = DpcLocalPolicyStore(context.applicationContext)
+        policyStore.syncBusinessContact(contact)
+        viewModelScope.launch {
+            InstallmentCheckWorker.processAdminInstallmentAlerts(
+                context = context.applicationContext,
+                repository = repository,
+                policyStore = policyStore,
+                customers = customers
+            )
         }
     }
 

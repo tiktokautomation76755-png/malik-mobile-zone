@@ -2,6 +2,8 @@ package com.example.ui.admin
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.Save
@@ -55,6 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AdminUser
 import com.example.data.model.BusinessContactConfig
@@ -64,7 +69,7 @@ import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AdminSettingsScreen(
     currentAdminUid: String,
@@ -75,6 +80,7 @@ fun AdminSettingsScreen(
     onBack: () -> Unit,
     onSaveOwnProfile: (uid: String, displayName: String, email: String) -> Unit,
     onSaveBusinessContact: (BusinessContactConfig) -> Unit,
+    onSaveMasterPin: (String) -> Unit = {},
     onSaveStaffAdmin: (targetUid: String, email: String, displayName: String, role: String) -> Unit,
     onRevokeStaffAdmin: (AdminUser) -> Unit,
     onOpenContactPreview: () -> Unit,
@@ -100,6 +106,7 @@ fun AdminSettingsScreen(
     }
     var profileError by remember { mutableStateOf<String?>(null) }
 
+    var shopName by remember(businessContact) { mutableStateOf(businessContact.shopName) }
     var ownerName by remember(businessContact) { mutableStateOf(businessContact.ownerName) }
     var ownerPhone by remember(businessContact) { mutableStateOf(businessContact.ownerPhone) }
     var jazzTitle by remember(businessContact) { mutableStateOf(businessContact.jazzCashTitle) }
@@ -108,6 +115,10 @@ fun AdminSettingsScreen(
     var easyNumber by remember(businessContact) { mutableStateOf(businessContact.easyPaisaNumber) }
     var supportNote by remember(businessContact) { mutableStateOf(businessContact.supportNote) }
     var contactError by remember { mutableStateOf<String?>(null) }
+
+    var newMasterPin by remember { mutableStateOf("") }
+    var confirmMasterPin by remember { mutableStateOf("") }
+    var masterPinError by remember { mutableStateOf<String?>(null) }
 
     var showAddStaffDialog by remember { mutableStateOf(false) }
     var revokeTarget by remember { mutableStateOf<AdminUser?>(null) }
@@ -217,6 +228,13 @@ fun AdminSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
+                            value = shopName,
+                            onValueChange = { shopName = it },
+                            label = { Text("Shop / Business Name *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_shop_name_input")
+                        )
+                        OutlinedTextField(
                             value = ownerName,
                             onValueChange = { ownerName = it },
                             label = { Text("Owner Name *") },
@@ -278,6 +296,7 @@ fun AdminSettingsScreen(
                         Button(
                             onClick = {
                                 val err = when {
+                                    shopName.trim().length < 2 -> "Enter valid Shop Name."
                                     ownerName.trim().length < 2 -> "Enter valid Owner Name."
                                     ownerPhone.trim().length < 7 -> "Enter valid Owner Phone."
                                     jazzTitle.trim().length < 2 || jazzNumber.trim().length < 7 -> "Enter valid JazzCash Title and Number."
@@ -290,6 +309,7 @@ fun AdminSettingsScreen(
                                     contactError = null
                                     onSaveBusinessContact(
                                         businessContact.copy(
+                                            shopName = shopName.trim(),
                                             ownerName = ownerName.trim(),
                                             ownerPhone = ownerPhone.trim(),
                                             jazzCashTitle = jazzTitle.trim(),
@@ -307,6 +327,85 @@ fun AdminSettingsScreen(
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Save Contact Us & Payment Accounts")
+                        }
+                    }
+                }
+            }
+
+            // 2b. Admin Master Security PIN (Device Owner & Offline Lock Bypass)
+            item {
+                val hasPin = businessContact.masterPinHash.contains('$')
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Admin Master Security PIN", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            StatusPill(
+                                label = if (hasPin) "CONFIGURED" else "NOT SET",
+                                color = if (hasPin) StatusVerifiedGreen else StatusAmberDue
+                            )
+                        }
+                        Text(
+                            "Required to unlock overdue customer devices offline or authorize Device Owner unenrollment once remaining balance is PKR 0. Stored only as a salted SHA-256 hash.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = newMasterPin,
+                            onValueChange = {
+                                newMasterPin = it.filter { ch -> ch.isDigit() }.take(12)
+                                masterPinError = null
+                            },
+                            label = { Text(if (hasPin) "New Master PIN (4–12 digits)" else "Set Master PIN (4–12 digits)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("master_pin_input")
+                        )
+                        OutlinedTextField(
+                            value = confirmMasterPin,
+                            onValueChange = {
+                                confirmMasterPin = it.filter { ch -> ch.isDigit() }.take(12)
+                                masterPinError = null
+                            },
+                            label = { Text("Confirm Master PIN") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("master_pin_confirm_input")
+                        )
+                        masterPinError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(
+                            onClick = {
+                                when {
+                                    newMasterPin.length !in 4..12 -> masterPinError = "Enter 4 to 12 numeric digits."
+                                    newMasterPin != confirmMasterPin -> masterPinError = "Master PIN entries do not match."
+                                    else -> {
+                                        masterPinError = null
+                                        onSaveMasterPin(newMasterPin)
+                                        newMasterPin = ""
+                                        confirmMasterPin = ""
+                                    }
+                                }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_master_pin_btn")
+                        ) {
+                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (hasPin) "Update Master PIN" else "Set Master PIN")
                         }
                     }
                 }
@@ -360,28 +459,53 @@ fun AdminSettingsScreen(
                             admins.forEach { admin ->
                                 HorizontalDivider()
                                 val isPrimaryOwner = admin.email.equals(FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(admin.displayName.ifBlank { "Administrator" }, fontWeight = FontWeight.Bold)
-                                        Text(admin.email, style = MaterialTheme.typography.bodySmall)
-                                        Text("UID: ${admin.uid}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = admin.displayName.ifBlank { "Administrator" },
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = admin.email,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "UID: ${admin.uid}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         StatusPill(
                                             label = if (isPrimaryOwner) "PRIMARY OWNER" else admin.role,
                                             color = if (admin.role == "OWNER") StatusVerifiedGreen else StatusAmberDue
                                         )
-                                        if (isOwnerRole && !isPrimaryOwner && admin.uid != currentAdminUid) {
+                                    }
+                                    if (isOwnerRole && !isPrimaryOwner && admin.uid != currentAdminUid) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
                                             TextButton(
                                                 onClick = {
                                                     val nextRole = if (admin.role == "OWNER") "STAFF" else "OWNER"
                                                     onSaveStaffAdmin(admin.uid, admin.email, admin.displayName, nextRole)
                                                 },
-                                                enabled = !isBusy
+                                                enabled = !isBusy,
+                                                modifier = Modifier.height(48.dp)
                                             ) {
                                                 Text(if (admin.role == "OWNER") "Set Staff" else "Set Owner")
                                             }

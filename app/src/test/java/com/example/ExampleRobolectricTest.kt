@@ -80,7 +80,7 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("Smart Mobile Finance", context.getString(R.string.app_name))
         val dbId = context.getString(R.string.firestore_database_id)
-        assertTrue(dbId.startsWith("ai-studio-android-smartmob-"))
+        assertTrue(dbId.startsWith("ai-studio-android-malikmob-"))
         val webClientId = context.getString(R.string.default_web_client_id)
         assertTrue(webClientId.endsWith(".apps.googleusercontent.com"))
     }
@@ -931,5 +931,85 @@ class ExampleRobolectricTest {
         }
         assertFalse(launched)
         assertTrue(errorMessage.contains("No compatible app"))
+    }
+
+    @Test
+    fun `DeviceLockOverlay renders overdue amount, Call Admin action, and Master PIN dialog`() {
+        val snapshot = com.example.dca.LocalPolicySnapshot(
+            customerId = "cust_lock_1",
+            customerFullName = "Usman Raza",
+            shopName = "Malik Mobile Zone",
+            adminOwnerName = "Shoaib Jameel",
+            adminPhone = "03340727275",
+            remainingBalancePkr = 45_000L,
+            monthlyInstallmentPkr = 15_000L,
+            nextPaymentDateEpochMs = System.currentTimeMillis() - (6L * 24L * 60L * 60L * 1000L),
+            gracePeriodDays = 2L,
+            deviceLockStatus = "LOCKED"
+        )
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                com.example.ui.lock.DeviceLockOverlay(snapshot = snapshot)
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("device_lock_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("lock_overdue_amount").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("PKR 15,000").assertIsDisplayed()
+        composeRule.onNodeWithTag("lock_call_admin_btn").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("lock_admin_pin_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lock_pin_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("lock_pin_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("lock_pin_confirm_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun `CustomerPortalContent renders Protected by Malik Mobile Zone shield banner`() {
+        val sampleCustomer = CustomerRecord(
+            id = "cust_shield_1",
+            customerCode = "SMF-2026-5050",
+            fullName = "Kashif Mahmood",
+            mobileBrand = "Oppo",
+            mobileModel = "Reno 11",
+            imei1 = "352073063322342",
+            totalPricePkr = 100_000L,
+            downPaymentPkr = 25_000L,
+            totalPaidPkr = 50_000L,
+            remainingBalancePkr = 50_000L,
+            monthlyInstallmentPkr = 12_500L,
+            totalInstallments = 6L,
+            paidInstallments = 2L,
+            financingStatus = "ACTIVE",
+            deviceLockStatus = "UNLOCKED",
+            agreementSigned = true
+        )
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                CustomerPortalContent(
+                    customerState = UiState.Success(sampleCustomer),
+                    paymentsState = UiState.Success(emptyList()),
+                    notificationsState = UiState.Success(emptyList()),
+                    customerDocs = emptyList(),
+                    localDpcStatus = null,
+                    statusBanner = null,
+                    onClearBanner = {},
+                    onAcceptAgreement = {},
+                    onRefreshDpc = {},
+                    onToggleConsent = { _, _ -> },
+                    onSyncGps = {},
+                    onMarkAlertRead = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("customer_shield_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Protected by Malik Mobile Zone").assertIsDisplayed()
     }
 }

@@ -2,36 +2,45 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Pakistani Fintech Emerald & Warm Gold Palette
+// Luxury Fintech Adaptive Palette: Deep Emerald, Midnight Obsidian, Champagne Gold & Crisp Mint
 val EmeraldPrimary = Color(0xFF0B3B2E)
-val EmeraldSecondary = Color(0xFF127153)
-val EmeraldContainer = Color(0xFFD5F2E5)
-val OnEmeraldContainer = Color(0xFF06251C)
+val EmeraldSecondary = Color(0xFF106B52)
+val EmeraldContainer = Color(0xFFD5F5EA)
+val OnEmeraldContainer = Color(0xFF05241B)
 
-val GoldAccent = Color(0xFFD49B27)
-val GoldContainer = Color(0xFFFFF0C7)
-val OnGoldContainer = Color(0xFF422C00)
+val ObsidianBg = Color(0xFF0B1315)
+val ObsidianSurface = Color(0xFF111D21)
+val ObsidianSurfaceElevated = Color(0xFF17272C)
+val ObsidianOutline = Color(0xFF243B42)
 
-val AlabasterBg = Color(0xFFF6F8F7)
+val GoldAccent = Color(0xFFD4AF37)
+val DarkGoldAccent = Color(0xFFE5C158)
+val GoldContainer = Color(0xFFFFF4D2)
+val OnGoldContainer = Color(0xFF3A2A00)
+
+val CrispMint = Color(0xFF10B981)
+val CrispMintContainer = Color(0xFFD1FAE5)
+
+// Light Surface Tokens
+val AlabasterBg = Color(0xFFF4F7F6)
 val SurfaceWhite = Color(0xFFFFFFFF)
-val SurfaceMuted = Color(0xFFEDF2EF)
-val OutlineSubtle = Color(0xFFDCE5E0)
+val SurfaceMuted = Color(0xFFEAF0EE)
+val OutlineSubtle = Color(0xFFD7E2DE)
 
-val CharcoalText = Color(0xFF10201B)
-val MutedText = Color(0xFF52665F)
+val CharcoalText = Color(0xFF0E1B1E)
+val MutedText = Color(0xFF4F6468)
 
-// Dark mode tokens
-val DarkBg = Color(0xFF091511)
-val DarkSurface = Color(0xFF10211B)
-val DarkSurfaceElevated = Color(0xFF162B23)
-val DarkEmeraldPrimary = Color(0xFF5CE0B3)
-val DarkOnEmerald = Color(0xFF023827)
-val DarkGoldAccent = Color(0xFFF0BE52)
-val DarkOutline = Color(0xFF284339)
+// Dark Mode Tokens (Aliases backed by Midnight Obsidian)
+val DarkBg = ObsidianBg
+val DarkSurface = ObsidianSurface
+val DarkSurfaceElevated = ObsidianSurfaceElevated
+val DarkEmeraldPrimary = CrispMint
+val DarkOnEmerald = Color(0xFF022C22)
+val DarkOutline = ObsidianOutline
 
-// Semantic status colors
-val StatusVerifiedGreen = Color(0xFF137349)
-val StatusAmberDue = Color(0xFFB4690E)
-val StatusCrimsonAlert = Color(0xFFC62828)
-val StatusCrimsonContainer = Color(0xFFFFEBEE)
-val StatusSlateReleased = Color(0xFF455A64)
+// Semantic Status Indicators
+val StatusVerifiedGreen = CrispMint
+val StatusAmberDue = Color(0xFFD97706)
+val StatusCrimsonAlert = Color(0xFFDC2626)
+val StatusCrimsonContainer = Color(0xFFFEE2E2)
+val StatusSlateReleased = Color(0xFF64748B)

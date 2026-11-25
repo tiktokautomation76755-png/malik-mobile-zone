@@ -1,0 +1,223 @@
+package com.example.worker
+
+import android.content.Context
+import android.content.Intent
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.data.model.CustomerRecord
+import com.example.data.model.DeviceLockStatus
+import com.example.data.model.FinancingStatus
+import com.example.data.model.InstallmentCalculator
+import com.example.data.model.UserRole
+import com.example.data.repository.FinanceRepository
+import com.example.dca.DeviceControlManager
+import com.example.dca.DpcLocalPolicyStore
+import com.example.location.LocationTrackingManager
+import com.example.notifications.NotificationHelper
+import com.example.ui.lock.DeviceLockActivity
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+class InstallmentCheckWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val context = applicationContext
+        val policyStore = DpcLocalPolicyStore(context)
+        val repository = FinanceRepository(context)
+        val locationManager = LocationTrackingManager(context)
+        val currentUser = Firebase.auth.currentUser
+
+        // Refresh contact settings / Master PIN hash when online
+        if (currentUser != null) {
+            repository.fetchBusinessContactConfigOnce()
+                .onSuccess { policyStore.syncBusinessContact(it) }
+        }
+
+        val snapshot = policyStore.readSnapshot()
+        val now = System.currentTimeMillis()
+
+        when (snapshot.userRole) {
+            UserRole.CUSTOMER.name -> {
+                if (currentUser != null) {
+                    repository.fetchCustomerOnceByUid(currentUser.uid)
+                        .onSuccess { customer ->
+                            if (customer != null) {
+                                policyStore.syncCustomerRecord(customer)
+                            }
+                        }
+                }
+                val updatedSnapshot = policyStore.readSnapshot()
+                if (!updatedSnapshot.gpsConsentGranted ||
+                    updatedSnapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name
+                ) {
+                    locationManager.stopForegroundLocationService()
+                } else if (locationManager.hasForegroundLocationPermission()) {
+                    locationManager.startForegroundLocationService(fromBackground = true)
+                }
+
+                if (updatedSnapshot.shouldEnforceLock(now)) {
+                    val overdueAmount = updatedSnapshot.computeEffectiveOverdueAmount(now)
+                    policyStore.setLocalAutoLocked(true, overdueAmount)
+
+                    val dpcManager = DeviceControlManager(context)
+                    dpcManager.enforceStrictDeviceOwnerPolicies()
+                    dpcManager.applyLockNow(
+                        "${updatedSnapshot.shopName}: Overdue installment " +
+                            "${InstallmentCalculator.formatPkr(overdueAmount)}. Call ${updatedSnapshot.adminPhone}."
+                    )
+
+                    NotificationHelper.showCustomerLockNotification(
+                        context = context,
+                        shopName = updatedSnapshot.shopName,
+                        overdueAmountPkr = overdueAmount,
+                        adminPhone = updatedSnapshot.adminPhone
+                    )
+
+                    val lockIntent = Intent(context, DeviceLockActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    try {
+                        context.startActivity(lockIntent)
+                    } catch (_: Exception) {
+                        // On Android 10+ background activity launch restrictions may block startActivity when backgrounded;
+                        // high-priority notification & next foreground transition handle displaying the lock screen.
+                    }
+                }
+            }
+
+            UserRole.ADMIN.name -> {
+                if (currentUser != null) {
+                    repository.fetchAllCustomersOnce().onSuccess { customers ->
+                        processAdminInstallmentAlerts(
+                            context = context,
+                            repository = repository,
+                            policyStore = policyStore,
+                            customers = customers,
+                            now = now
+                        )
+                    }
+                }
+            }
+        }
+
+        return Result.success()
+    }
+
+    companion object {
+        private const val PERIODIC_WORK_NAME = "smart_finance_daily_installment_check"
+        private const val IMMEDIATE_WORK_NAME = "smart_finance_immediate_installment_check"
+
+        fun scheduleDailyCheck(context: Context) {
+            val request = PeriodicWorkRequestBuilder<InstallmentCheckWorker>(24, TimeUnit.HOURS)
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request
+            )
+        }
+
+        fun triggerImmediateCheck(context: Context) {
+            val request = OneTimeWorkRequestBuilder<InstallmentCheckWorker>().build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
+
+        suspend fun processAdminInstallmentAlerts(
+            context: Context,
+            repository: FinanceRepository?,
+            policyStore: DpcLocalPolicyStore,
+            customers: List<CustomerRecord>,
+            now: Long = System.currentTimeMillis()
+        ) {
+            val dateFormatter = SimpleDateFormat("dd MMM yyyy", Locale.US)
+            val startOfToday = startOfDayEpochMs(now)
+            val endOfToday = startOfToday + 24L * 60L * 60L * 1000L - 1L
+            val threeDaysAhead = startOfToday + 3L * 24L * 60L * 60L * 1000L
+
+            customers.forEach { customer ->
+                if (customer.archived ||
+                    customer.remainingBalancePkr <= 0L ||
+                    customer.deviceLockStatus == DeviceLockStatus.RELEASED.name
+                ) {
+                    return@forEach
+                }
+
+                val (computedStatus, computedOverdue, isPastGrace) =
+                    InstallmentCalculator.computeOverdueStatus(customer, now)
+                val dueEpoch = customer.nextPaymentDateEpochMs
+                if (dueEpoch <= 0L) return@forEach
+
+                val amountDue = if (computedOverdue > 0L) {
+                    computedOverdue
+                } else {
+                    customer.monthlyInstallmentPkr.coerceAtMost(customer.remainingBalancePkr)
+                }
+                val dueLabel = dateFormatter.format(Date(dueEpoch))
+
+                val alertStatus: String? = when {
+                    computedStatus == FinancingStatus.OVERDUE || isPastGrace -> "OVERDUE"
+                    dueEpoch in startOfToday..endOfToday -> "DUE TODAY"
+                    dueEpoch in (endOfToday + 1L)..threeDaysAhead -> "UPCOMING"
+                    else -> null
+                }
+
+                if (alertStatus != null) {
+                    val dedupeKey = "${customer.id}_$alertStatus"
+                    if (policyStore.markAlertSentToday(dedupeKey)) {
+                        val notifId = (abs(customer.id.hashCode()) % 40_000) + 10_000
+                        NotificationHelper.showAdminInstallmentNotification(
+                            context = context,
+                            notificationId = notifId,
+                            customerCode = customer.customerCode,
+                            customerName = customer.fullName,
+                            customerPhone = customer.primaryPhone,
+                            statusLabel = alertStatus,
+                            amountPkr = amountDue,
+                            dueDateLabel = dueLabel
+                        )
+                        val category = when (alertStatus) {
+                            "OVERDUE" -> "ADMIN_OVERDUE_ALERT"
+                            "DUE TODAY" -> "ADMIN_DUE_TODAY_ALERT"
+                            else -> "ADMIN_UPCOMING_ALERT"
+                        }
+                        repository?.createAdminInstallmentAlertNotification(
+                            customer = customer,
+                            category = category,
+                            title = "$alertStatus: ${customer.fullName} (${customer.customerCode})",
+                            message = "${InstallmentCalculator.formatPkr(amountDue)} due $dueLabel • Phone: ${customer.primaryPhone}" +
+                                (customer.secondaryPhone?.takeIf { it.isNotBlank() }?.let { " / $it" } ?: "")
+                        )
+                    }
+                }
+            }
+        }
+
+        private fun startOfDayEpochMs(epochMs: Long): Long {
+            return Calendar.getInstance().apply {
+                timeInMillis = epochMs
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+    }
+}

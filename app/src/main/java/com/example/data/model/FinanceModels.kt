@@ -368,6 +368,7 @@ data class DcaConfig(
 @IgnoreExtraProperties
 data class BusinessContactConfig(
     @DocumentId val id: String = "contact",
+    val shopName: String = "Malik Mobile Zone",
     val ownerName: String = "Shoaib Jameel",
     val ownerPhone: String = "03340727275",
     val jazzCashTitle: String = "Muhammad Jameel",
@@ -375,6 +376,7 @@ data class BusinessContactConfig(
     val easyPaisaTitle: String = "Shoaib Jameel",
     val easyPaisaNumber: String = "03157947021",
     val supportNote: String = "After transferring an installment to JazzCash or Easypaisa, please share the transaction reference / TID with the shop owner for immediate receipt verification.",
+    val masterPinHash: String = "",
     val updatedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

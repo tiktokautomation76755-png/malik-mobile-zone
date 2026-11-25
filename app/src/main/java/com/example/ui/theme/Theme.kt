@@ -20,7 +20,7 @@ private val LightColorScheme = lightColorScheme(
     secondaryContainer = SurfaceMuted,
     onSecondaryContainer = CharcoalText,
     tertiary = GoldAccent,
-    onTertiary = Color.White,
+    onTertiary = Color(0xFF1F1600),
     tertiaryContainer = GoldContainer,
     onTertiaryContainer = OnGoldContainer,
     background = AlabasterBg,
@@ -37,35 +37,35 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = DarkEmeraldPrimary,
+    primary = CrispMint,
     onPrimary = DarkOnEmerald,
-    primaryContainer = EmeraldPrimary,
-    onPrimaryContainer = EmeraldContainer,
-    secondary = EmeraldSecondary,
-    onSecondary = Color.White,
-    secondaryContainer = DarkSurfaceElevated,
-    onSecondaryContainer = Color(0xFFD6EAE2),
-    tertiary = DarkGoldAccent,
-    onTertiary = Color(0xFF2D1E00),
-    tertiaryContainer = Color(0xFF563E00),
+    primaryContainer = Color(0xFF0D4536),
+    onPrimaryContainer = CrispMintContainer,
+    secondary = Color(0xFF34D399),
+    onSecondary = DarkOnEmerald,
+    secondaryContainer = ObsidianSurfaceElevated,
+    onSecondaryContainer = Color(0xFFD5EBE4),
+    tertiary = GoldAccent,
+    onTertiary = Color(0xFF1E1600),
+    tertiaryContainer = Color(0xFF3E3008),
     onTertiaryContainer = GoldContainer,
-    background = DarkBg,
-    onBackground = Color(0xFFE9F2EE),
-    surface = DarkSurface,
-    onSurface = Color(0xFFE9F2EE),
-    surfaceVariant = DarkSurfaceElevated,
-    onSurfaceVariant = Color(0xFFA7C1B7),
-    outline = DarkOutline,
-    error = Color(0xFFFF8A80),
-    onError = Color(0xFF4A0000),
-    errorContainer = Color(0xFF5F1111),
-    onErrorContainer = Color(0xFFFFDAD6)
+    background = ObsidianBg,
+    onBackground = Color(0xFFEAF3F1),
+    surface = ObsidianSurface,
+    onSurface = Color(0xFFEAF3F1),
+    surfaceVariant = ObsidianSurfaceElevated,
+    onSurfaceVariant = Color(0xFFA0B8B5),
+    outline = ObsidianOutline,
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF5A1616),
+    onErrorContainer = Color(0xFFFEE2E2)
 )
 
 val AppShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp)
 )
 
 @Composable

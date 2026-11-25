@@ -4,11 +4,19 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,19 +32,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,13 +58,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.CustomerRecord
 import com.example.data.model.InstallmentCalculator
+import com.example.ui.theme.CrispMint
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusSlateReleased
@@ -59,15 +82,78 @@ import com.example.ui.theme.StatusVerifiedGreen
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
-private val shortDateFormat = SimpleDateFormat("dd MMM yyyy", Locale.US)
-private val dateTimeFormat = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US)
+private val shortDateFormat = ThreadLocal.withInitial {
+    SimpleDateFormat("dd MMM yyyy", Locale.US)
+}
+
+private val dateTimeFormat = ThreadLocal.withInitial {
+    SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US)
+}
 
 fun formatDateShort(epochMs: Long): String =
-    if (epochMs <= 0L) "N/A" else shortDateFormat.format(Date(epochMs))
+    if (epochMs <= 0L) "N/A" else shortDateFormat.get()?.format(Date(epochMs)) ?: "N/A"
 
 fun formatDateTime(epochMs: Long): String =
-    if (epochMs <= 0L) "Never" else dateTimeFormat.format(Date(epochMs))
+    if (epochMs <= 0L) "Never" else dateTimeFormat.get()?.format(Date(epochMs)) ?: "Never"
+
+fun formatDueCountdown(
+    nextDueEpochMs: Long,
+    gracePeriodDays: Long,
+    remainingBalancePkr: Long,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    if (remainingBalancePkr <= 0L) return "PAID IN FULL"
+    if (nextDueEpochMs <= 0L) return "SCHEDULE PENDING"
+    val diffMs = nextDueEpochMs - nowMs
+    val hourMs = 60L * 60L * 1000L
+    val dayMs = 24L * hourMs
+    return when {
+        diffMs > 0L -> {
+            val days = diffMs / dayMs
+            val hours = (diffMs % dayMs) / hourMs
+            if (days > 0L) "DUE IN ${days}D ${hours}H" else "DUE IN ${hours.coerceAtLeast(1L)}H"
+        }
+        else -> {
+            val pastMs = abs(diffMs)
+            val graceEndMs = gracePeriodDays.coerceAtLeast(0L) * dayMs
+            if (pastMs <= graceEndMs) {
+                val leftDays = ((graceEndMs - pastMs) / dayMs).coerceAtLeast(0L)
+                val leftHours = ((graceEndMs - pastMs) % dayMs) / hourMs
+                "GRACE ${leftDays}D ${leftHours}H LEFT"
+            } else {
+                val overdueDays = ((pastMs - graceEndMs) / dayMs).coerceAtLeast(1L)
+                "OVERDUE ${overdueDays}D"
+            }
+        }
+    }
+}
+
+fun normalizePakistanWhatsAppNumber(rawPhone: String): String {
+    val digits = rawPhone.filter(Char::isDigit)
+    return when {
+        digits.startsWith("92") && digits.length >= 11 -> digits
+        digits.startsWith("0") && digits.length >= 10 -> "92${digits.drop(1)}"
+        digits.length == 10 && digits.startsWith("3") -> "92$digits"
+        else -> digits
+    }
+}
+
+fun buildWhatsAppIntent(rawPhone: String, message: String): Intent {
+    val waNumber = normalizePakistanWhatsAppNumber(rawPhone)
+    val encoded = Uri.encode(message)
+    val uri = Uri.parse("https://wa.me/$waNumber?text=$encoded")
+    return Intent(Intent.ACTION_VIEW, uri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
+fun buildDialIntent(rawPhone: String): Intent {
+    return Intent(Intent.ACTION_DIAL, Uri.parse("tel:${rawPhone.trim()}")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
 
 fun launchActivitySafely(
     context: Context,
@@ -104,7 +190,7 @@ fun KpiStatCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -125,7 +211,7 @@ fun KpiStatCard(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.12f)),
+                        .background(accentColor.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -138,7 +224,10 @@ fun KpiStatCard(
             }
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = MonoFontFamily,
+                    fontFeatureSettings = "tnum"
+                ),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -173,6 +262,8 @@ fun StatusPill(
             style = MaterialTheme.typography.labelSmall,
             color = color,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -189,7 +280,8 @@ fun statusColorFor(status: String): Color = when (status.uppercase(Locale.ROOT))
 fun Base64ImagePreview(
     base64Data: String,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
 ) {
     val bitmap: ImageBitmap? = remember(base64Data) {
         try {
@@ -203,7 +295,7 @@ fun Base64ImagePreview(
         Image(
             bitmap = bitmap,
             contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             modifier = modifier
         )
     } else {
@@ -221,6 +313,84 @@ fun Base64ImagePreview(
 }
 
 @Composable
+fun FullScreenKycImageDialog(
+    title: String,
+    base64Data: String,
+    onDismiss: () -> Unit
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBg.copy(alpha = 0.96f))
+                .padding(16.dp)
+                .testTag("kyc_fullscreen_viewer")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Pinch or drag to inspect KYC document",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GoldAccent
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("close_kyc_viewer_btn")
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close document viewer", tint = Color.White)
+                }
+            }
+
+            Base64ImagePreview(
+                base64Data = base64Data,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(460.dp)
+                    .align(Alignment.Center)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = newScale
+                            offset = if (newScale > 1f) {
+                                Offset(offset.x + pan.x, offset.y + pan.y)
+                            } else {
+                                Offset.Zero
+                            }
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+            )
+        }
+    }
+}
+
+@Composable
 fun GpsCoordinateRadarCard(
     latitude: Double?,
     longitude: Double?,
@@ -229,8 +399,18 @@ fun GpsCoordinateRadarCard(
     lastUpdatedMs: Long?,
     modifier: Modifier = Modifier
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val accent = MaterialTheme.colorScheme.tertiary
+    val hasCoords = latitude != null && longitude != null
+    val infiniteTransition = rememberInfiniteTransition(label = "radar_beacon")
+    val pulseRadius by infiniteTransition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.45f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse_ring"
+    )
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -244,39 +424,57 @@ fun GpsCoordinateRadarCard(
                 modifier = Modifier
                     .size(84.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF0B3B2E))
+                    .background(ObsidianBg)
+                    .border(1.dp, ObsidianSurface, RoundedCornerShape(14.dp))
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    drawCircle(color = Color(0x335CE0B3), radius = size.minDimension * 0.44f, center = center, style = Stroke(width = 2f))
-                    drawCircle(color = Color(0x555CE0B3), radius = size.minDimension * 0.27f, center = center, style = Stroke(width = 2f))
-                    drawLine(Color(0x33FFFFFF), Offset(center.x, 0f), Offset(center.x, size.height), strokeWidth = 1.5f)
-                    drawLine(Color(0x33FFFFFF), Offset(0f, center.y), Offset(size.width, center.y), strokeWidth = 1.5f)
-                    val dotColor = if (latitude != null && longitude != null && isSharingActive) Color(0xFF5CE0B3) else accent
-                    drawCircle(color = dotColor, radius = 8f, center = center)
+                    if (hasCoords && isSharingActive) {
+                        drawCircle(
+                            color = CrispMint.copy(alpha = (1f - pulseRadius) * 0.65f),
+                            radius = size.minDimension * pulseRadius,
+                            center = center,
+                            style = Stroke(width = 3f)
+                        )
+                    }
+                    drawCircle(color = Color(0x3310B981), radius = size.minDimension * 0.43f, center = center, style = Stroke(width = 1.8f))
+                    drawCircle(color = Color(0x5510B981), radius = size.minDimension * 0.26f, center = center, style = Stroke(width = 1.8f))
+                    drawLine(Color(0x28FFFFFF), Offset(center.x, 0f), Offset(center.x, size.height), strokeWidth = 1.2f)
+                    drawLine(Color(0x28FFFFFF), Offset(0f, center.y), Offset(size.width, center.y), strokeWidth = 1.2f)
+                    val dotColor = if (hasCoords && isSharingActive) CrispMint else GoldAccent
+                    drawCircle(color = dotColor, radius = 7.5f, center = center)
                 }
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = if (latitude != null && longitude != null) {
+                    text = if (hasCoords) {
                         String.format(Locale.US, "%.5f° N, %.5f° E", latitude, longitude)
                     } else {
                         "No GPS fix recorded yet"
                     },
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = MonoFontFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
                     fontWeight = FontWeight.SemiBold,
-                    color = primary
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (accuracyMeters != null) "Accuracy: ±${accuracyMeters.toInt()} m" else "Awaiting customer consent & sync",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "Updated: ${formatDateTime(lastUpdatedMs ?: 0L)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -359,4 +557,3 @@ fun ExitConfirmationDialog(
         }
     )
 }
-

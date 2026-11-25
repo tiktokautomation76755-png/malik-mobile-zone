@@ -207,6 +207,7 @@
       "description": "Admin-managed official Contact Us phone and installment payment wallet accounts.",
       "type": "object",
       "properties": {
+        "shopName": { "type": "string" },
         "ownerName": { "type": "string" },
         "ownerPhone": { "type": "string" },
         "jazzCashTitle": { "type": "string" },
@@ -214,6 +215,7 @@
         "easyPaisaTitle": { "type": "string" },
         "easyPaisaNumber": { "type": "string" },
         "supportNote": { "type": "string" },
+        "masterPinHash": { "type": "string" },
         "updatedByUid": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

@@ -6,6 +6,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DeviceConditionType
 import com.example.data.model.InstallmentCalculator
@@ -56,7 +60,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateShort
 import com.example.ui.components.statusColorFor
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CustomerRegistrationScreen(
     isBusy: Boolean,
@@ -145,7 +149,13 @@ fun CustomerRegistrationScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Register Customer & Sale") },
+                title = {
+                    Text(
+                        text = "Register Customer & Sale",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -198,27 +208,34 @@ fun CustomerRegistrationScreen(
             OutlinedTextField(value = emergencyContact, onValueChange = { emergencyContact = it }, label = { Text("Emergency Contact (Optional)") }, modifier = Modifier.fillMaxWidth())
 
             Text("KYC Documents (Android Photo Picker — Zero Storage Permission)", style = MaterialTheme.typography.labelLarge)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedButton(
                     onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(48.dp)
                 ) {
                     Icon(Icons.Default.CameraAlt, contentDescription = null)
-                    Text(if (photoUri != null) " Photo ✓" else " Photo")
+                    Text(if (photoUri != null) " Photo ✓" else " Photo", maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(
                     onClick = { cnicFrontPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(48.dp)
                 ) {
                     Icon(Icons.Default.Badge, contentDescription = null)
-                    Text(if (cnicFrontUri != null) " CNIC F ✓" else " CNIC Front")
+                    Text(if (cnicFrontUri != null) " CNIC F ✓" else " CNIC Front", maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(
                     onClick = { cnicBackPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(48.dp)
                 ) {
                     Icon(Icons.Default.Badge, contentDescription = null)
-                    Text(if (cnicBackUri != null) " CNIC B ✓" else " CNIC Back")
+                    Text(if (cnicBackUri != null) " CNIC B ✓" else " CNIC Back", maxLines = 1, softWrap = false)
                 }
             }
 

@@ -1367,7 +1367,9 @@ class FinanceRepository(
         return try {
             val uid = requireUserId()
             val docRef = db.collection("business_settings").document("contact")
-            val exists = docRef.get().await().exists()
+            val snap = docRef.get().await()
+            val existingPinHash = snap.getString("masterPinHash").orEmpty()
+            val shopName = config.shopName.trim().ifBlank { "Malik Mobile Zone" }
             val ownerName = config.ownerName.trim()
             val ownerPhone = config.ownerPhone.trim()
             val jazzCashTitle = config.jazzCashTitle.trim()
@@ -1375,10 +1377,12 @@ class FinanceRepository(
             val easyPaisaTitle = config.easyPaisaTitle.trim()
             val easyPaisaNumber = config.easyPaisaNumber.trim()
             val supportNote = config.supportNote.trim()
+            val pinHashToSave = config.masterPinHash.trim().ifBlank { existingPinHash }
 
-            if (exists) {
+            if (snap.exists()) {
                 docRef.update(
                     mapOf(
+                        "shopName" to shopName,
                         "ownerName" to ownerName,
                         "ownerPhone" to ownerPhone,
                         "jazzCashTitle" to jazzCashTitle,
@@ -1386,6 +1390,7 @@ class FinanceRepository(
                         "easyPaisaTitle" to easyPaisaTitle,
                         "easyPaisaNumber" to easyPaisaNumber,
                         "supportNote" to supportNote,
+                        "masterPinHash" to pinHashToSave,
                         "updatedByUid" to uid,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1393,6 +1398,7 @@ class FinanceRepository(
             } else {
                 docRef.set(
                     mapOf(
+                        "shopName" to shopName,
                         "ownerName" to ownerName,
                         "ownerPhone" to ownerPhone,
                         "jazzCashTitle" to jazzCashTitle,
@@ -1400,6 +1406,7 @@ class FinanceRepository(
                         "easyPaisaTitle" to easyPaisaTitle,
                         "easyPaisaNumber" to easyPaisaNumber,
                         "supportNote" to supportNote,
+                        "masterPinHash" to pinHashToSave,
                         "updatedByUid" to uid,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1410,7 +1417,7 @@ class FinanceRepository(
                 entityType = "BUSINESS_SETTINGS",
                 entityId = "contact",
                 action = "CONTACT_SETTINGS_UPDATED",
-                summary = "Updated official Contact Us ($ownerName / $ownerPhone) & JazzCash/Easypaisa accounts",
+                summary = "Updated official Contact Us ($shopName / $ownerName / $ownerPhone) & JazzCash/Easypaisa accounts",
                 actorUid = uid
             )
             Result.success(Unit)
@@ -1418,6 +1425,227 @@ class FinanceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveAdminMasterPinHash(pinHash: String): Result<Unit> {
+        val path = "business_settings/contact"
+        return try {
+            val uid = requireUserId()
+            val cleanHash = pinHash.trim()
+            require(cleanHash.contains('$')) { "Invalid Master PIN hash format." }
+            val docRef = db.collection("business_settings").document("contact")
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "masterPinHash" to cleanHash,
+                        "updatedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val defaults = BusinessContactConfig(masterPinHash = cleanHash)
+                docRef.set(
+                    mapOf(
+                        "shopName" to defaults.shopName,
+                        "ownerName" to defaults.ownerName,
+                        "ownerPhone" to defaults.ownerPhone,
+                        "jazzCashTitle" to defaults.jazzCashTitle,
+                        "jazzCashNumber" to defaults.jazzCashNumber,
+                        "easyPaisaTitle" to defaults.easyPaisaTitle,
+                        "easyPaisaNumber" to defaults.easyPaisaNumber,
+                        "supportNote" to defaults.supportNote,
+                        "masterPinHash" to cleanHash,
+                        "updatedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            logAuditInternal(
+                entityType = "BUSINESS_SETTINGS",
+                entityId = "contact",
+                action = "MASTER_PIN_UPDATED",
+                summary = "Admin updated DPC Master Security PIN hash",
+                actorUid = uid
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadCustomerKycDocument(
+        customer: CustomerRecord,
+        docType: CustomerDocType,
+        base64Data: String
+    ): Result<Unit> {
+        val path = "customers/${customer.id}/documents/${docType.name}"
+        return try {
+            val adminUid = requireUserId()
+            val docRef = db.collection("customers")
+                .document(customer.id)
+                .collection("documents")
+                .document(docType.name)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "customerUid" to customer.customerUid,
+                        "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                        "base64Data" to base64Data,
+                        "sizeBytes" to base64Data.length.toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "customerUid" to customer.customerUid,
+                        "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                        "docType" to docType.name,
+                        "base64Data" to base64Data,
+                        "sizeBytes" to base64Data.length.toLong(),
+                        "protectedRecord" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            val flagField = when (docType) {
+                CustomerDocType.CUSTOMER_PHOTO -> "hasPhoto"
+                CustomerDocType.CNIC_FRONT -> "hasCnicFront"
+                CustomerDocType.CNIC_BACK -> "hasCnicBack"
+            }
+            db.collection("customers").document(customer.id).update(
+                mapOf(
+                    flagField to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            logAuditInternal(
+                entityType = "KYC_DOCUMENT",
+                entityId = customer.id,
+                action = "KYC_DOCUMENT_UPLOADED",
+                summary = "Uploaded ${docType.label} for ${customer.fullName} (${customer.customerCode})",
+                actorUid = adminUid
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCustomerGpsHeartbeat(
+        customerId: String,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Float
+    ): Result<Unit> {
+        val path = "customers/$customerId"
+        return try {
+            requireUserId()
+            val now = System.currentTimeMillis()
+            db.collection("customers").document(customerId).update(
+                mapOf(
+                    "lastLatitude" to latitude,
+                    "lastLongitude" to longitude,
+                    "lastLocationAccuracyM" to accuracyMeters.toDouble(),
+                    "lastLocationEpochMs" to now,
+                    "lastOnlineEpochMs" to now,
+                    "gpsSharingActive" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchAllCustomersOnce(): Result<List<CustomerRecord>> {
+        return try {
+            requireUserId()
+            val list = db.collection("customers").get().await()
+                .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "customers")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchCustomerOnceByUid(uid: String): Result<CustomerRecord?> {
+        return try {
+            require(uid.isNotBlank())
+            val list = db.collection("customers")
+                .whereEqualTo("customerUid", uid)
+                .get()
+                .await()
+                .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(list.firstOrNull())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "customers")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchBusinessContactConfigOnce(): Result<BusinessContactConfig> {
+        return try {
+            requireUserId()
+            val snap = db.collection("business_settings").document("contact").get().await()
+            val cfg = if (snap.exists()) {
+                snap.toObject(BusinessContactConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: BusinessContactConfig()
+            } else {
+                BusinessContactConfig()
+            }
+            Result.success(cfg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "business_settings/contact")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createAdminInstallmentAlertNotification(
+        customer: CustomerRecord,
+        category: String,
+        title: String,
+        message: String
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            createNotificationInternal(
+                recipientRole = "ADMIN",
+                customerId = customer.id,
+                customerUid = customer.customerUid,
+                customerEmail = customer.customerEmail,
+                category = category,
+                title = title,
+                message = message
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "notifications")
             Result.failure(e)
         }
     }
