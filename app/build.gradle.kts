@@ -18,7 +18,7 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     if (!file("google-services.json").exists()) {
-      resValue("string", "default_web_client_id", "placeholder-client-id.apps.googleusercontent.com")
+      resValue("string", "default_web_client_id", "882106990885-94obv35cmolvmii4h9nvm0ofqh11qis6.apps.googleusercontent.com")
     }
   }
 

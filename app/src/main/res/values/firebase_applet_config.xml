@@ -6,4 +6,5 @@
     <string name="firebase_fallback_storage_bucket" translatable="false">gen-lang-client-0072017576.firebasestorage.app</string>
     <string name="firebase_fallback_sender_id" translatable="false">882106990885</string>
     <string name="firebase_fallback_api_key" translatable="false">AIzaSyDLLjQihu59ZenY_ODFTy69oqtWHf4U8bY</string>
+    <string name="firebase_fallback_web_client_id" translatable="false">882106990885-94obv35cmolvmii4h9nvm0ofqh11qis6.apps.googleusercontent.com</string>
 </resources>
