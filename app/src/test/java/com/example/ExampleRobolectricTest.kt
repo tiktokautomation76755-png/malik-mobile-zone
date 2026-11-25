@@ -1012,4 +1012,12 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("customer_shield_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Protected by Malik Mobile Zone").assertIsDisplayed()
     }
+
+    @Test
+    fun `FirebaseInitializer initializes FirebaseApp safely and DeviceControlManager guards Device Owner checks`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(FirebaseInitializer.ensureInitialized(context))
+        assertTrue(com.google.firebase.FirebaseApp.getApps(context).isNotEmpty())
+        assertFalse(DeviceControlManager(context).isDeviceOwnerApp())
+    }
 }

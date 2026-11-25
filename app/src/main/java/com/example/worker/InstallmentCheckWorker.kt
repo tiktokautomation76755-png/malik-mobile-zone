@@ -2,6 +2,7 @@ package com.example.worker
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -9,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.FirebaseInitializer
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceLockStatus
 import com.example.data.model.FinancingStatus
@@ -35,109 +37,130 @@ class InstallmentCheckWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val context = applicationContext
-        val policyStore = DpcLocalPolicyStore(context)
-        val repository = FinanceRepository(context)
-        val locationManager = LocationTrackingManager(context)
-        val currentUser = Firebase.auth.currentUser
+        return try {
+            val context = applicationContext
+            val firebaseReady = FirebaseInitializer.ensureInitialized(context)
+            val policyStore = DpcLocalPolicyStore(context)
+            val locationManager = LocationTrackingManager(context)
+            val currentUser = if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+            val repository = if (firebaseReady && currentUser != null) {
+                runCatching { FinanceRepository(context) }.getOrNull()
+            } else {
+                null
+            }
 
-        // Refresh contact settings / Master PIN hash when online
-        if (currentUser != null) {
-            repository.fetchBusinessContactConfigOnce()
-                .onSuccess { policyStore.syncBusinessContact(it) }
-        }
+            // Refresh contact settings / Master PIN hash when online
+            if (currentUser != null && repository != null) {
+                repository.fetchBusinessContactConfigOnce()
+                    .onSuccess { policyStore.syncBusinessContact(it) }
+            }
 
-        val snapshot = policyStore.readSnapshot()
-        val now = System.currentTimeMillis()
+            val snapshot = policyStore.readSnapshot()
+            val now = System.currentTimeMillis()
 
-        when (snapshot.userRole) {
-            UserRole.CUSTOMER.name -> {
-                if (currentUser != null) {
-                    repository.fetchCustomerOnceByUid(currentUser.uid)
-                        .onSuccess { customer ->
-                            if (customer != null) {
-                                policyStore.syncCustomerRecord(customer)
+            when (snapshot.userRole) {
+                UserRole.CUSTOMER.name -> {
+                    if (currentUser != null && repository != null) {
+                        repository.fetchCustomerOnceByUid(currentUser.uid)
+                            .onSuccess { customer ->
+                                if (customer != null) {
+                                    policyStore.syncCustomerRecord(customer)
+                                }
                             }
+                    }
+                    val updatedSnapshot = policyStore.readSnapshot()
+                    if (!updatedSnapshot.gpsConsentGranted ||
+                        updatedSnapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name
+                    ) {
+                        locationManager.stopForegroundLocationService()
+                    } else if (locationManager.hasForegroundLocationPermission()) {
+                        locationManager.startForegroundLocationService(fromBackground = true)
+                    }
+
+                    if (updatedSnapshot.shouldEnforceLock(now)) {
+                        val overdueAmount = updatedSnapshot.computeEffectiveOverdueAmount(now)
+                        policyStore.setLocalAutoLocked(true, overdueAmount)
+
+                        val dpcManager = DeviceControlManager(context)
+                        if (dpcManager.isDeviceOwnerApp()) {
+                            dpcManager.enforceStrictDeviceOwnerPolicies()
                         }
-                }
-                val updatedSnapshot = policyStore.readSnapshot()
-                if (!updatedSnapshot.gpsConsentGranted ||
-                    updatedSnapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name
-                ) {
-                    locationManager.stopForegroundLocationService()
-                } else if (locationManager.hasForegroundLocationPermission()) {
-                    locationManager.startForegroundLocationService(fromBackground = true)
-                }
-
-                if (updatedSnapshot.shouldEnforceLock(now)) {
-                    val overdueAmount = updatedSnapshot.computeEffectiveOverdueAmount(now)
-                    policyStore.setLocalAutoLocked(true, overdueAmount)
-
-                    val dpcManager = DeviceControlManager(context)
-                    dpcManager.enforceStrictDeviceOwnerPolicies()
-                    dpcManager.applyLockNow(
-                        "${updatedSnapshot.shopName}: Overdue installment " +
-                            "${InstallmentCalculator.formatPkr(overdueAmount)}. Call ${updatedSnapshot.adminPhone}."
-                    )
-
-                    NotificationHelper.showCustomerLockNotification(
-                        context = context,
-                        shopName = updatedSnapshot.shopName,
-                        overdueAmountPkr = overdueAmount,
-                        adminPhone = updatedSnapshot.adminPhone
-                    )
-
-                    val lockIntent = Intent(context, DeviceLockActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    }
-                    try {
-                        context.startActivity(lockIntent)
-                    } catch (_: Exception) {
-                        // On Android 10+ background activity launch restrictions may block startActivity when backgrounded;
-                        // high-priority notification & next foreground transition handle displaying the lock screen.
-                    }
-                }
-            }
-
-            UserRole.ADMIN.name -> {
-                if (currentUser != null) {
-                    repository.fetchAllCustomersOnce().onSuccess { customers ->
-                        processAdminInstallmentAlerts(
-                            context = context,
-                            repository = repository,
-                            policyStore = policyStore,
-                            customers = customers,
-                            now = now
+                        dpcManager.applyLockNow(
+                            "${updatedSnapshot.shopName}: Overdue installment " +
+                                "${InstallmentCalculator.formatPkr(overdueAmount)}. Call ${updatedSnapshot.adminPhone}."
                         )
+
+                        NotificationHelper.showCustomerLockNotification(
+                            context = context,
+                            shopName = updatedSnapshot.shopName,
+                            overdueAmountPkr = overdueAmount,
+                            adminPhone = updatedSnapshot.adminPhone
+                        )
+
+                        val lockIntent = Intent(context, DeviceLockActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        try {
+                            context.startActivity(lockIntent)
+                        } catch (_: Exception) {
+                            // On Android 10+ background activity launch restrictions may block startActivity when backgrounded;
+                            // high-priority notification & next foreground transition handle displaying the lock screen.
+                        }
+                    }
+                }
+
+                UserRole.ADMIN.name -> {
+                    if (currentUser != null && repository != null) {
+                        repository.fetchAllCustomersOnce().onSuccess { customers ->
+                            processAdminInstallmentAlerts(
+                                context = context,
+                                repository = repository,
+                                policyStore = policyStore,
+                                customers = customers,
+                                now = now
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        return Result.success()
+            Result.success()
+        } catch (e: Exception) {
+            Log.e(TAG, "InstallmentCheckWorker failed safely: ${e.message}", e)
+            Result.success()
+        }
     }
 
     companion object {
+        private const val TAG = "InstallmentCheckWorker"
         private const val PERIODIC_WORK_NAME = "smart_finance_daily_installment_check"
         private const val IMMEDIATE_WORK_NAME = "smart_finance_immediate_installment_check"
 
         fun scheduleDailyCheck(context: Context) {
-            val request = PeriodicWorkRequestBuilder<InstallmentCheckWorker>(24, TimeUnit.HOURS)
-                .build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
-                PERIODIC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                request
-            )
+            try {
+                val request = PeriodicWorkRequestBuilder<InstallmentCheckWorker>(24, TimeUnit.HOURS)
+                    .build()
+                WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                    PERIODIC_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    request
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "scheduleDailyCheck skipped safely: ${e.message}")
+            }
         }
 
         fun triggerImmediateCheck(context: Context) {
-            val request = OneTimeWorkRequestBuilder<InstallmentCheckWorker>().build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                IMMEDIATE_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                request
-            )
+            try {
+                val request = OneTimeWorkRequestBuilder<InstallmentCheckWorker>().build()
+                WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                    IMMEDIATE_WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "triggerImmediateCheck skipped safely: ${e.message}")
+            }
         }
 
         suspend fun processAdminInstallmentAlerts(

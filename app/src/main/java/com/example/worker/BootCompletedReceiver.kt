@@ -3,6 +3,8 @@ package com.example.worker
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
+import com.example.FirebaseInitializer
 import com.example.data.model.DeviceLockStatus
 import com.example.data.model.UserRole
 import com.example.dca.DeviceControlManager
@@ -18,32 +20,40 @@ class BootCompletedReceiver : BroadcastReceiver() {
             return
         }
 
-        val appContext = context.applicationContext
-        NotificationHelper.ensureChannels(appContext)
-        InstallmentCheckWorker.scheduleDailyCheck(appContext)
-        InstallmentCheckWorker.triggerImmediateCheck(appContext)
+        try {
+            val appContext = context.applicationContext
+            FirebaseInitializer.ensureInitialized(appContext)
+            NotificationHelper.ensureChannels(appContext)
+            InstallmentCheckWorker.scheduleDailyCheck(appContext)
+            InstallmentCheckWorker.triggerImmediateCheck(appContext)
 
-        val policyStore = DpcLocalPolicyStore(appContext)
-        val snapshot = policyStore.readSnapshot()
-        if (snapshot.userRole == UserRole.CUSTOMER.name) {
-            val locationManager = LocationTrackingManager(appContext)
-            if (snapshot.gpsConsentGranted &&
-                snapshot.deviceLockStatus != DeviceLockStatus.RELEASED.name &&
-                locationManager.hasForegroundLocationPermission()
-            ) {
-                locationManager.startForegroundLocationService(fromBackground = true)
-            }
+            val policyStore = DpcLocalPolicyStore(appContext)
+            val snapshot = policyStore.readSnapshot()
+            if (snapshot.userRole == UserRole.CUSTOMER.name) {
+                val locationManager = LocationTrackingManager(appContext)
+                if (snapshot.gpsConsentGranted &&
+                    snapshot.deviceLockStatus != DeviceLockStatus.RELEASED.name &&
+                    locationManager.hasForegroundLocationPermission()
+                ) {
+                    locationManager.startForegroundLocationService(fromBackground = true)
+                }
 
-            if (snapshot.shouldEnforceLock()) {
-                DeviceControlManager(appContext).enforceStrictDeviceOwnerPolicies()
-                val lockIntent = Intent(appContext, DeviceLockActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                try {
-                    appContext.startActivity(lockIntent)
-                } catch (_: Exception) {
+                if (snapshot.shouldEnforceLock()) {
+                    val dpcManager = DeviceControlManager(appContext)
+                    if (dpcManager.isDeviceOwnerApp()) {
+                        dpcManager.enforceStrictDeviceOwnerPolicies()
+                    }
+                    val lockIntent = Intent(appContext, DeviceLockActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    try {
+                        appContext.startActivity(lockIntent)
+                    } catch (_: Exception) {
+                    }
                 }
             }
+        } catch (e: Exception) {
+            Log.e("BootCompletedReceiver", "Boot receiver handled safely: ${e.message}", e)
         }
     }
 }

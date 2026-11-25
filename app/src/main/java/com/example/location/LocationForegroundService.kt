@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Log
 import androidx.core.app.ServiceCompat
+import com.example.FirebaseInitializer
 import com.example.data.model.DeviceLockStatus
 import com.example.data.repository.FinanceRepository
 import com.example.dca.DpcLocalPolicyStore
@@ -30,80 +31,98 @@ import kotlinx.coroutines.launch
 class LocationForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private lateinit var fusedClient: FusedLocationProviderClient
-    private lateinit var policyStore: DpcLocalPolicyStore
-    private lateinit var repository: FinanceRepository
-    private lateinit var locationManager: LocationTrackingManager
+    private var fusedClient: FusedLocationProviderClient? = null
+    private var policyStore: DpcLocalPolicyStore? = null
+    private var repository: FinanceRepository? = null
+    private var locationManager: LocationTrackingManager? = null
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            val location = result.lastLocation ?: return
-            val snapshot = policyStore.readSnapshot()
-            val currentUser = Firebase.auth.currentUser
-            if (!snapshot.gpsConsentGranted ||
-                snapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name ||
-                currentUser == null ||
-                snapshot.customerId.isBlank()
-            ) {
-                stopSelf()
-                return
-            }
-
-            serviceScope.launch {
-                repository.updateCustomerGpsHeartbeat(
-                    customerId = snapshot.customerId,
-                    latitude = location.latitude,
-                    longitude = location.longitude,
-                    accuracyMeters = location.accuracy
-                ).onFailure { err ->
-                    Log.w(TAG, "GPS heartbeat update skipped: ${err.message}")
+            try {
+                val location = result.lastLocation ?: return
+                val store = policyStore ?: return
+                val snapshot = store.readSnapshot()
+                FirebaseInitializer.ensureInitialized(applicationContext)
+                val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+                if (!snapshot.gpsConsentGranted ||
+                    snapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name ||
+                    currentUser == null ||
+                    snapshot.customerId.isBlank()
+                ) {
+                    stopSelf()
+                    return
                 }
+
+                val repo = repository ?: return
+                serviceScope.launch {
+                    repo.updateCustomerGpsHeartbeat(
+                        customerId = snapshot.customerId,
+                        latitude = location.latitude,
+                        longitude = location.longitude,
+                        accuracyMeters = location.accuracy
+                    ).onFailure { err ->
+                        Log.w(TAG, "GPS heartbeat update skipped: ${err.message}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Location callback handled safely: ${e.message}")
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        fusedClient = LocationServices.getFusedLocationProviderClient(this)
-        policyStore = DpcLocalPolicyStore(applicationContext)
-        repository = FinanceRepository(applicationContext)
-        locationManager = LocationTrackingManager(applicationContext)
+        try {
+            FirebaseInitializer.ensureInitialized(applicationContext)
+            fusedClient = LocationServices.getFusedLocationProviderClient(this)
+            policyStore = DpcLocalPolicyStore(applicationContext)
+            repository = FinanceRepository(applicationContext)
+            locationManager = LocationTrackingManager(applicationContext)
+        } catch (e: Exception) {
+            Log.e(TAG, "LocationForegroundService init failed safely: ${e.message}", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val snapshot = policyStore.readSnapshot()
-        if (!snapshot.gpsConsentGranted ||
-            snapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name ||
-            !locationManager.hasForegroundLocationPermission()
-        ) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        return try {
+            val store = policyStore ?: DpcLocalPolicyStore(applicationContext).also { policyStore = it }
+            val mgr = locationManager ?: LocationTrackingManager(applicationContext).also { locationManager = it }
+            val snapshot = store.readSnapshot()
+            if (!snapshot.gpsConsentGranted ||
+                snapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name ||
+                !mgr.hasForegroundLocationPermission()
+            ) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
 
-        val notification = NotificationHelper.buildLocationForegroundNotification(
-            context = this,
-            shopName = snapshot.shopName
-        )
-        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        } else {
-            0
-        }
-        try {
+            val notification = NotificationHelper.buildLocationForegroundNotification(
+                context = this,
+                shopName = snapshot.shopName
+            )
+            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
+                0
+            }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+            startLocationUpdates()
+            START_STICKY
         } catch (e: Exception) {
             Log.e(TAG, "Unable to enter foreground for location service: ${e.message}")
             stopSelf()
-            return START_NOT_STICKY
+            START_NOT_STICKY
         }
-
-        startLocationUpdates()
-        return START_STICKY
     }
 
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
-        if (!locationManager.hasForegroundLocationPermission()) {
+        val mgr = locationManager ?: return
+        val client = fusedClient ?: run {
+            stopSelf()
+            return
+        }
+        if (!mgr.hasForegroundLocationPermission()) {
             stopSelf()
             return
         }
@@ -112,17 +131,17 @@ class LocationForegroundService : Service() {
             .setMinUpdateDistanceMeters(25f)
             .build()
         try {
-            fusedClient.removeLocationUpdates(locationCallback)
-            fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Location permission revoked: ${e.message}")
+            client.removeLocationUpdates(locationCallback)
+            client.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+        } catch (e: Exception) {
+            Log.e(TAG, "Location updates unavailable: ${e.message}")
             stopSelf()
         }
     }
 
     override fun onDestroy() {
         try {
-            fusedClient.removeLocationUpdates(locationCallback)
+            fusedClient?.removeLocationUpdates(locationCallback)
         } catch (_: Exception) {
         }
         serviceScope.cancel()

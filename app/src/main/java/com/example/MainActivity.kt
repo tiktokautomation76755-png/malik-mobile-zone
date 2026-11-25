@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -67,9 +69,26 @@ import com.google.firebase.auth.auth
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        NotificationHelper.ensureChannels(this)
-        InstallmentCheckWorker.scheduleDailyCheck(this)
+        try {
+            FirebaseInitializer.ensureInitialized(applicationContext)
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Firebase startup initialization failed: ${e.message}", e)
+        }
+        try {
+            enableEdgeToEdge()
+        } catch (e: Exception) {
+            Log.w("MainActivity", "enableEdgeToEdge skipped: ${e.message}")
+        }
+        try {
+            NotificationHelper.ensureChannels(this)
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Notification channel setup skipped: ${e.message}")
+        }
+        try {
+            InstallmentCheckWorker.scheduleDailyCheck(this)
+        } catch (e: Exception) {
+            Log.w("MainActivity", "InstallmentCheckWorker scheduling skipped: ${e.message}")
+        }
         setContent {
             SmartMobileFinanceTheme {
                 Surface(
@@ -87,6 +106,27 @@ class MainActivity : ComponentActivity() {
 private fun SmartMobileFinanceRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val firebaseReady = remember(context) { FirebaseInitializer.ensureInitialized(context.applicationContext) }
+    val firebaseAuth = remember(firebaseReady) {
+        if (firebaseReady) runCatching { Firebase.auth }.getOrNull() else null
+    }
+    if (firebaseAuth == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Unable to initialize cloud authentication services. Please reinstall or check Firebase configuration.",
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
+
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
 
@@ -103,13 +143,13 @@ private fun SmartMobileFinanceRoot() {
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    DisposableEffect(Unit) {
+    var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth.currentUser) }
+    DisposableEffect(firebaseAuth) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        firebaseAuth.addAuthStateListener(listener)
+        onDispose { firebaseAuth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
@@ -179,7 +219,13 @@ private fun SmartMobileFinanceRoot() {
                         }
                         is RoleResolutionState.Error -> {
                             BackHandler { showRootExitDialog = true }
-                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .safeDrawingPadding()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -26,7 +26,9 @@ data class GpsReading(
 
 class LocationTrackingManager(private val context: Context) {
     private val appContext = context.applicationContext
-    private val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
+    private val fusedClient by lazy {
+        runCatching { LocationServices.getFusedLocationProviderClient(appContext) }.getOrNull()
+    }
 
     fun hasForegroundLocationPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(
@@ -74,51 +76,59 @@ class LocationTrackingManager(private val context: Context) {
         if (!hasForegroundLocationPermission()) {
             return Result.failure(SecurityException("Location permission not granted by user."))
         }
+        val client = fusedClient
+            ?: return Result.failure(IllegalStateException("Location Services unavailable on this device."))
         return suspendCancellableCoroutine { continuation ->
-            val cts = CancellationTokenSource()
-            continuation.invokeOnCancellation { cts.cancel() }
+            try {
+                val cts = CancellationTokenSource()
+                continuation.invokeOnCancellation { cts.cancel() }
 
-            fusedClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
-                .addOnSuccessListener { location ->
-                    if (location != null) {
-                        continuation.resume(
-                            Result.success(
-                                GpsReading(
-                                    latitude = location.latitude,
-                                    longitude = location.longitude,
-                                    accuracyMeters = location.accuracy,
-                                    timestampEpochMs = System.currentTimeMillis()
+                client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+                    .addOnSuccessListener { location ->
+                        if (location != null) {
+                            continuation.resume(
+                                Result.success(
+                                    GpsReading(
+                                        latitude = location.latitude,
+                                        longitude = location.longitude,
+                                        accuracyMeters = location.accuracy,
+                                        timestampEpochMs = System.currentTimeMillis()
+                                    )
                                 )
                             )
-                        )
-                    } else {
-                        fusedClient.lastLocation
-                            .addOnSuccessListener { last ->
-                                if (last != null) {
-                                    continuation.resume(
-                                        Result.success(
-                                            GpsReading(
-                                                latitude = last.latitude,
-                                                longitude = last.longitude,
-                                                accuracyMeters = last.accuracy,
-                                                timestampEpochMs = System.currentTimeMillis()
+                        } else {
+                            client.lastLocation
+                                .addOnSuccessListener { last ->
+                                    if (last != null) {
+                                        continuation.resume(
+                                            Result.success(
+                                                GpsReading(
+                                                    latitude = last.latitude,
+                                                    longitude = last.longitude,
+                                                    accuracyMeters = last.accuracy,
+                                                    timestampEpochMs = System.currentTimeMillis()
+                                                )
                                             )
                                         )
-                                    )
-                                } else {
-                                    continuation.resume(
-                                        Result.failure(IllegalStateException("GPS fix unavailable. Ensure device Location Services are enabled."))
-                                    )
+                                    } else {
+                                        continuation.resume(
+                                            Result.failure(IllegalStateException("GPS fix unavailable. Ensure device Location Services are enabled."))
+                                        )
+                                    }
                                 }
-                            }
-                            .addOnFailureListener { err ->
-                                continuation.resume(Result.failure(err))
-                            }
+                                .addOnFailureListener { err ->
+                                    continuation.resume(Result.failure(err))
+                                }
+                        }
                     }
+                    .addOnFailureListener { err ->
+                        continuation.resume(Result.failure(err))
+                    }
+            } catch (e: Exception) {
+                if (continuation.isActive) {
+                    continuation.resume(Result.failure(e))
                 }
-                .addOnFailureListener { err ->
-                    continuation.resume(Result.failure(err))
-                }
+            }
         }
     }
 

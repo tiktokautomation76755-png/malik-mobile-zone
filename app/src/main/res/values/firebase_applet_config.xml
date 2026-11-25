@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="firestore_database_id" translatable="false">ai-studio-android-malikmob-c04c6e73-0299-4ae7-9d3f-cfc70eb78040</string>
+    <string name="firebase_fallback_app_id" translatable="false">1:882106990885:android:c0baf13490ef037ae01acc</string>
+    <string name="firebase_fallback_project_id" translatable="false">gen-lang-client-0072017576</string>
+    <string name="firebase_fallback_storage_bucket" translatable="false">gen-lang-client-0072017576.firebasestorage.app</string>
+    <string name="firebase_fallback_sender_id" translatable="false">882106990885</string>
+    <string name="firebase_fallback_api_key" translatable="false">AIzaSyDLLjQihu59ZenY_ODFTy69oqtWHf4U8bY</string>
 </resources>

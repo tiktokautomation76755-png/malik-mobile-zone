@@ -41,15 +41,27 @@ class DeviceControlManager(private val context: Context) {
     private val adminComponent = SmartFinanceDeviceAdminReceiver.getComponentName(appContext)
     private val policyStore = DpcLocalPolicyStore(appContext)
 
+    fun isDeviceOwnerApp(): Boolean {
+        return try {
+            dpm?.isDeviceOwnerApp(appContext.packageName) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun inspectLocalDpcStatus(): LocalDpcStatus {
         val pm = appContext.packageManager
         val hasDeviceAdmin = pm.hasSystemFeature(PackageManager.FEATURE_DEVICE_ADMIN)
         val hasManagedUsers = pm.hasSystemFeature(PackageManager.FEATURE_MANAGED_USERS)
-        val isOwner = dpm?.isDeviceOwnerApp(appContext.packageName) == true
-        val isAdmin = dpm?.isAdminActive(adminComponent) == true
+        val isOwner = isDeviceOwnerApp()
+        val isAdmin = try {
+            dpm?.isAdminActive(adminComponent) == true
+        } catch (_: Exception) {
+            false
+        }
         val uninstallBlocked = if (isOwner) {
             try {
-                dpm.isUninstallBlocked(adminComponent, appContext.packageName)
+                dpm?.isUninstallBlocked(adminComponent, appContext.packageName) == true
             } catch (_: Exception) {
                 false
             }
@@ -57,7 +69,7 @@ class DeviceControlManager(private val context: Context) {
 
         val restrictions = if (isOwner) {
             try {
-                dpm.getUserRestrictions(adminComponent)
+                dpm?.getUserRestrictions(adminComponent)
             } catch (_: Exception) {
                 null
             }
