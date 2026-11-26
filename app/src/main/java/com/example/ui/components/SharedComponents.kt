@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.Base64
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -79,6 +78,11 @@ import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusSlateReleased
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.util.ImageCompressor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -293,31 +297,72 @@ fun Base64ImagePreview(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
-    val bitmap: ImageBitmap? = remember(base64Data) {
-        try {
-            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } catch (_: Exception) {
-            null
-        }
+    val trimmed = base64Data.trim()
+    val isRemoteUrl = remember(trimmed) { ImageCompressor.isHttpUrl(trimmed) }
+    val decodedInline = remember(trimmed, isRemoteUrl) {
+        if (trimmed.isBlank() || isRemoteUrl) null
+        else ImageCompressor.decodeBase64ToBitmap(trimmed, ImageCompressor.DEFAULT_MAX_LONGEST_EDGE_PX)?.asImageBitmap()
     }
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier
-        )
-    } else {
-        Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Invalid Image",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+    var remoteBitmap by remember(trimmed) { mutableStateOf<ImageBitmap?>(null) }
+    var isLoadingRemote by remember(trimmed) { mutableStateOf(isRemoteUrl) }
+
+    androidx.compose.runtime.LaunchedEffect(trimmed, isRemoteUrl) {
+        if (!isRemoteUrl) {
+            remoteBitmap = null
+            isLoadingRemote = false
+            return@LaunchedEffect
+        }
+        isLoadingRemote = true
+        remoteBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    instanceFollowRedirects = true
+                }
+                try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        }
+                    } else null
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+        isLoadingRemote = false
+    }
+
+    val bitmap = decodedInline ?: remoteBitmap
+    when {
+        bitmap != null -> {
+            Image(
+                bitmap = bitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
             )
+        }
+        isLoadingRemote -> {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+        else -> {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (trimmed.isBlank()) "No Image" else "Image Unavailable",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

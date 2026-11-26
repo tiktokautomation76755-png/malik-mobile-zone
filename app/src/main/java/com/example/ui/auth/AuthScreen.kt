@@ -944,10 +944,16 @@ fun AuthScreen(
                                         return@OutlinedButton
                                     }
                                     isOtpSending = true
+                                    val phoneE164ToSend = normalizedPreview.ifBlank {
+                                        InstallmentCalculator.normalizePakistanE164Phone(customerPhoneInput)
+                                    }
+                                    if (InstallmentCalculator.isValidPakistanMobile(phoneE164ToSend)) {
+                                        customerPhoneInput = phoneE164ToSend
+                                    }
                                     FinanceRepository(context.applicationContext).sendPhoneOtp(
                                         activity = activity,
                                         useSecondaryApp = false,
-                                        rawPhone = customerPhoneInput,
+                                        rawPhone = phoneE164ToSend,
                                         onCodeSent = { verId, phoneE164 ->
                                             isOtpSending = false
                                             customerOtpVerificationId = verId

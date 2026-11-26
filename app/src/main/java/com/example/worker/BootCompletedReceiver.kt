@@ -39,13 +39,37 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     locationManager.startForegroundLocationService(fromBackground = true)
                 }
 
-                if (snapshot.shouldEnforceLock()) {
+                val now = System.currentTimeMillis()
+                if (snapshot.shouldEnforceLock(now)) {
+                    val overdueAmount = snapshot.computeEffectiveOverdueAmount(now)
+                    val effectiveShop = snapshot.shopName.ifBlank { "Smart Mobile Finance" }
+                    policyStore.setLocalAutoLocked(true, overdueAmount)
+
                     val dpcManager = DeviceControlManager(appContext)
                     if (dpcManager.isDeviceOwnerApp()) {
                         dpcManager.enforceStrictDeviceOwnerPolicies()
                     }
+                    val lockNotice = snapshot.lockMessage.ifBlank {
+                        DpcLocalPolicyStore.buildOfflineLockMessage(
+                            shopName = effectiveShop,
+                            adminPhone = snapshot.adminPhone,
+                            overdueAmountPkr = overdueAmount,
+                            nextDueEpochMs = snapshot.nextPaymentDateEpochMs
+                        )
+                    }
+                    dpcManager.applyLockNow(lockNotice)
+
+                    NotificationHelper.showCustomerLockNotification(
+                        context = appContext,
+                        shopName = effectiveShop,
+                        overdueAmountPkr = overdueAmount,
+                        adminPhone = snapshot.adminPhone
+                    )
+
                     val lockIntent = Intent(appContext, DeviceLockActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
                     }
                     try {
                         appContext.startActivity(lockIntent)

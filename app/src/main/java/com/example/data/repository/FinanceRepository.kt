@@ -392,9 +392,13 @@ class FinanceRepository(
 
             // 3. Lookup by primaryPhone (for +92 Phone OTP Customer Login)
             if (rawPhone.isNotBlank()) {
+                val e164Phone = InstallmentCalculator.normalizePakistanE164Phone(rawPhone)
+                val local03Phone = InstallmentCalculator.toLocal03Phone(rawPhone)
+                val local10Phone = e164Phone.removePrefix("+92")
                 val phoneCandidates = listOf(
-                    InstallmentCalculator.normalizePakistanE164Phone(rawPhone),
-                    InstallmentCalculator.toLocal03Phone(rawPhone)
+                    e164Phone,
+                    local03Phone,
+                    local10Phone
                 ).filter { it.isNotBlank() }.distinct()
                 for (candidatePhone in phoneCandidates) {
                     val byPhone = withDbFallback { targetDb ->
@@ -881,11 +885,17 @@ class FinanceRepository(
 
             val hasSig = compressedDocs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)
             val nowMs = System.currentTimeMillis()
+            val normalizedPhone = if (InstallmentCalculator.isValidPakistanMobile(record.primaryPhone)) {
+                InstallmentCalculator.normalizePakistanE164Phone(record.primaryPhone)
+            } else {
+                record.primaryPhone.trim()
+            }
             val enriched = record.copy(
                 id = newCustomerUid,
                 ownerUid = ownerUid,
                 customerUid = newCustomerUid,
                 customerEmail = cleanEmail,
+                primaryPhone = normalizedPhone,
                 isLocked = false,
                 hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
                 hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
@@ -987,9 +997,21 @@ class FinanceRepository(
 
             val hasSig = compressedDocs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)
             val nowMs = System.currentTimeMillis()
+            val normalizedPhone = if (InstallmentCalculator.isValidPakistanMobile(customer.primaryPhone)) {
+                InstallmentCalculator.normalizePakistanE164Phone(customer.primaryPhone)
+            } else {
+                customer.primaryPhone.trim()
+            }
+            val normalizedSecondary = customer.secondaryPhone?.trim()?.takeIf { it.isNotEmpty() }?.let { rawSec ->
+                if (InstallmentCalculator.isValidPakistanMobile(rawSec)) {
+                    InstallmentCalculator.normalizePakistanE164Phone(rawSec)
+                } else rawSec
+            }
             val enriched = customer.copy(
                 id = docRef.id,
                 ownerUid = ownerUid,
+                primaryPhone = normalizedPhone,
+                secondaryPhone = normalizedSecondary,
                 hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
                 hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
                 hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK),
@@ -1058,26 +1080,37 @@ class FinanceRepository(
                         now
                     ).first.name
                 }
+                val normalizedPrimary = if (InstallmentCalculator.isValidPakistanMobile(primaryPhone)) {
+                    InstallmentCalculator.normalizePakistanE164Phone(primaryPhone)
+                } else {
+                    primaryPhone.trim()
+                }
+                val normalizedSecondary = secondaryPhone?.trim()?.takeIf { it.isNotEmpty() }?.let { rawSec ->
+                    if (InstallmentCalculator.isValidPakistanMobile(rawSec)) {
+                        InstallmentCalculator.normalizePakistanE164Phone(rawSec)
+                    } else rawSec
+                }.orEmpty()
                 val payload = mutableMapOf<String, Any>(
                     "fullName" to fullName.trim(),
-                    "primaryPhone" to primaryPhone.trim(),
+                    "primaryPhone" to normalizedPrimary,
                     "address" to address.trim(),
                     "customerEmail" to customerEmail.trim().lowercase(Locale.ROOT),
                     "archived" to archived,
                     "financingStatus" to statusStr,
-                    "secondaryPhone" to secondaryPhone?.trim().orEmpty(),
+                    "secondaryPhone" to normalizedSecondary,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 tx.update(custRef, payload)
-                statusStr
+                statusStr to normalizedPrimary
             }.await()
+            val (resolvedStatus, resolvedPrimaryPhone) = restoredStatus
             syncContractFields(
                 customerId,
                 mapOf(
                     "fullName" to fullName.trim(),
-                    "primaryPhone" to primaryPhone.trim(),
+                    "primaryPhone" to resolvedPrimaryPhone,
                     "customerEmail" to customerEmail.trim().lowercase(Locale.ROOT),
-                    "financingStatus" to restoredStatus,
+                    "financingStatus" to resolvedStatus,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )

@@ -1244,8 +1244,8 @@ private fun CustomerPaymentsTab(
                             OutlinedButton(
                                 onClick = {
                                     ReportExporter.exportPaymentReceiptPdf(context, customer, p).onSuccess { file ->
-                                        val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
-                                        launchActivitySafely(context, Intent.createChooser(share, "Share Official Receipt PDF"), onMessage)
+                                        val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Official Receipt PDF")
+                                        launchActivitySafely(context, shareChooser, onMessage)
                                     }.onFailure { err ->
                                         onMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
                                     }

@@ -10,6 +10,9 @@ import com.example.data.model.InstallmentCalculator
 import com.example.data.model.UserRole
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class LocalPolicySnapshot(
     val userRole: String = "",
@@ -26,6 +29,7 @@ data class LocalPolicySnapshot(
     val overdueAmountPkr: Long = 0L,
     val deviceLockStatus: String = DeviceLockStatus.UNLOCKED.name,
     val isLocked: Boolean = false,
+    val lockMessage: String = "",
     val financingStatus: String = FinancingStatus.ACTIVE.name,
     val uninstallProtected: Boolean = false,
     val gpsConsentGranted: Boolean = false,
@@ -117,6 +121,7 @@ class DpcLocalPolicyStore(context: Context) {
             overdueAmountPkr = prefs.getLong(KEY_OVERDUE_AMT, 0L),
             deviceLockStatus = prefs.getString(KEY_LOCK_STATUS, DeviceLockStatus.UNLOCKED.name).orEmpty(),
             isLocked = prefs.getBoolean(KEY_IS_LOCKED, false),
+            lockMessage = prefs.getString(KEY_LOCK_MESSAGE, "").orEmpty(),
             financingStatus = prefs.getString(KEY_FINANCING_STATUS, FinancingStatus.ACTIVE.name).orEmpty(),
             uninstallProtected = prefs.getBoolean(KEY_UNINSTALL_PROTECTED, false),
             gpsConsentGranted = prefs.getBoolean(KEY_GPS_CONSENT, false),
@@ -133,15 +138,33 @@ class DpcLocalPolicyStore(context: Context) {
     }
 
     fun setUserRole(role: UserRole) {
-        prefs.edit().putString(KEY_USER_ROLE, role.name).apply()
+        prefs.edit().putString(KEY_USER_ROLE, role.name).commit()
     }
 
-    fun syncCustomerRecord(customer: CustomerRecord) {
+    fun syncCustomerRecord(customer: CustomerRecord, lockMessageOverride: String? = null) {
         val now = System.currentTimeMillis()
         val (computedStatus, computedOverdue, isPastGrace) = InstallmentCalculator.computeOverdueStatus(customer, now)
         val shouldClearLocalAutoLock = customer.remainingBalancePkr <= 0L ||
             customer.deviceLockStatus == DeviceLockStatus.RELEASED.name ||
-            (!isPastGrace && customer.deviceLockStatus == DeviceLockStatus.UNLOCKED.name)
+            (!isPastGrace && customer.deviceLockStatus == DeviceLockStatus.UNLOCKED.name && !customer.isLocked)
+        val effectiveLocked = customer.isLocked || customer.deviceLockStatus == DeviceLockStatus.LOCKED.name
+        val effectiveOverdue = maxOf(customer.overdueAmountPkr, computedOverdue)
+            .takeIf { it > 0L }
+            ?: if (effectiveLocked && customer.remainingBalancePkr > 0L) {
+                customer.monthlyInstallmentPkr.coerceAtMost(customer.remainingBalancePkr)
+            } else 0L
+        val currentSnapshot = readSnapshot()
+        val resolvedMessage = when {
+            !lockMessageOverride.isNullOrBlank() -> lockMessageOverride.trim()
+            effectiveLocked || isPastGrace -> buildOfflineLockMessage(
+                shopName = currentSnapshot.shopName,
+                adminPhone = currentSnapshot.adminPhone,
+                overdueAmountPkr = effectiveOverdue,
+                nextDueEpochMs = customer.nextPaymentDateEpochMs
+            )
+            else -> ""
+        }
+
         prefs.edit().apply {
             putString(KEY_USER_ROLE, UserRole.CUSTOMER.name)
             putString(KEY_CUSTOMER_ID, customer.id)
@@ -154,10 +177,10 @@ class DpcLocalPolicyStore(context: Context) {
             putLong(KEY_MONTHLY_INST, customer.monthlyInstallmentPkr)
             putLong(KEY_NEXT_DUE, customer.nextPaymentDateEpochMs)
             putLong(KEY_GRACE_DAYS, customer.gracePeriodDays)
-            putLong(KEY_OVERDUE_AMT, maxOf(customer.overdueAmountPkr, computedOverdue))
-            val effectiveLocked = customer.isLocked || customer.deviceLockStatus == DeviceLockStatus.LOCKED.name
+            putLong(KEY_OVERDUE_AMT, effectiveOverdue)
             putString(KEY_LOCK_STATUS, if (effectiveLocked) DeviceLockStatus.LOCKED.name else customer.deviceLockStatus)
             putBoolean(KEY_IS_LOCKED, effectiveLocked)
+            putString(KEY_LOCK_MESSAGE, resolvedMessage)
             putString(KEY_FINANCING_STATUS, computedStatus.name)
             putBoolean(KEY_UNINSTALL_PROTECTED, customer.uninstallProtected)
             putBoolean(KEY_GPS_CONSENT, customer.gpsConsentGranted)
@@ -169,17 +192,31 @@ class DpcLocalPolicyStore(context: Context) {
                 // Admin lock overrides earlier temporary bypass
                 putLong(KEY_ADMIN_BYPASS_UNTIL, 0L)
             }
-        }.apply()
+        }.commit()
     }
 
     fun syncBusinessContact(config: BusinessContactConfig) {
+        val current = readSnapshot()
+        val updatedShop = config.shopName.trim()
+        val updatedPhone = config.ownerPhone.trim()
         prefs.edit().apply {
-            putString(KEY_SHOP_NAME, config.shopName.trim())
+            putString(KEY_SHOP_NAME, updatedShop)
             putString(KEY_ADMIN_OWNER_NAME, config.ownerName.trim())
-            putString(KEY_ADMIN_PHONE, config.ownerPhone.trim())
+            putString(KEY_ADMIN_PHONE, updatedPhone)
             putBoolean(KEY_BIOMETRIC_OWNER_LOCK, config.biometricLockEnabled)
             if (config.masterPinHash.isNotBlank()) putString(KEY_MASTER_PIN_HASH, config.masterPinHash.trim())
-        }.apply()
+            if (current.isLocked || current.localAutoLocked) {
+                putString(
+                    KEY_LOCK_MESSAGE,
+                    buildOfflineLockMessage(
+                        shopName = updatedShop,
+                        adminPhone = updatedPhone,
+                        overdueAmountPkr = current.computeEffectiveOverdueAmount(),
+                        nextDueEpochMs = current.nextPaymentDateEpochMs
+                    )
+                )
+            }
+        }.commit()
     }
 
     fun saveProvisioningExtras(
@@ -199,18 +236,39 @@ class DpcLocalPolicyStore(context: Context) {
             if (!shopName.isNullOrBlank()) putString(KEY_SHOP_NAME, shopName)
             if (!adminPhone.isNullOrBlank()) putString(KEY_ADMIN_PHONE, adminPhone)
             putBoolean(KEY_UNINSTALL_PROTECTED, true)
-        }.apply()
+        }.commit()
     }
 
-    fun setLocalAutoLocked(locked: Boolean, overdueAmountPkr: Long? = null) {
+    fun setLocalAutoLocked(
+        locked: Boolean,
+        overdueAmountPkr: Long? = null,
+        lockMessageOverride: String? = null
+    ) {
+        val current = readSnapshot()
+        val effectiveOverdue = overdueAmountPkr ?: current.computeEffectiveOverdueAmount()
+        val msg = when {
+            !locked -> ""
+            !lockMessageOverride.isNullOrBlank() -> lockMessageOverride.trim()
+            else -> buildOfflineLockMessage(
+                shopName = current.shopName,
+                adminPhone = current.adminPhone,
+                overdueAmountPkr = effectiveOverdue,
+                nextDueEpochMs = current.nextPaymentDateEpochMs
+            )
+        }
         prefs.edit().apply {
             putBoolean(KEY_LOCAL_AUTO_LOCKED, locked)
             if (overdueAmountPkr != null) putLong(KEY_OVERDUE_AMT, overdueAmountPkr)
-        }.apply()
+            if (locked) {
+                putString(KEY_LOCK_MESSAGE, msg)
+            } else if (!current.isLocked) {
+                putString(KEY_LOCK_MESSAGE, "")
+            }
+        }.commit()
     }
 
     fun setMasterPinHash(hash: String) {
-        prefs.edit().putString(KEY_MASTER_PIN_HASH, hash.trim()).apply()
+        prefs.edit().putString(KEY_MASTER_PIN_HASH, hash.trim()).commit()
     }
 
     fun verifyStoredMasterPin(pin: String): Boolean {
@@ -222,20 +280,20 @@ class DpcLocalPolicyStore(context: Context) {
         prefs.edit()
             .putLong(KEY_ADMIN_BYPASS_UNTIL, System.currentTimeMillis() + durationMs)
             .putBoolean(KEY_LOCAL_AUTO_LOCKED, false)
-            .apply()
+            .commit()
     }
 
     fun recordTamperDetection(reason: String, epochMs: Long = System.currentTimeMillis()) {
         prefs.edit()
             .putString(KEY_LAST_TAMPER_REASON, reason.take(180))
             .putLong(KEY_LAST_TAMPER_MS, epochMs)
-            .apply()
+            .commit()
     }
 
     fun isBiometricOwnerLockEnabled(): Boolean = prefs.getBoolean(KEY_BIOMETRIC_OWNER_LOCK, false)
 
     fun setBiometricOwnerLockEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_BIOMETRIC_OWNER_LOCK, enabled).apply()
+        prefs.edit().putBoolean(KEY_BIOMETRIC_OWNER_LOCK, enabled).commit()
     }
 
     fun markAlertSentToday(dedupeKey: String): Boolean {
@@ -271,6 +329,7 @@ class DpcLocalPolicyStore(context: Context) {
         private const val KEY_OVERDUE_AMT = "overdue_amount_pkr"
         private const val KEY_LOCK_STATUS = "device_lock_status"
         private const val KEY_IS_LOCKED = "is_locked"
+        private const val KEY_LOCK_MESSAGE = "lock_message"
         private const val KEY_FINANCING_STATUS = "financing_status"
         private const val KEY_UNINSTALL_PROTECTED = "uninstall_protected"
         private const val KEY_GPS_CONSENT = "gps_consent_granted"
@@ -286,5 +345,23 @@ class DpcLocalPolicyStore(context: Context) {
         private const val KEY_LAST_TAMPER_REASON = "last_tamper_reason"
         private const val KEY_LAST_TAMPER_MS = "last_tamper_ms"
         private const val KEY_BIOMETRIC_OWNER_LOCK = "biometric_owner_lock"
+
+        fun buildOfflineLockMessage(
+            shopName: String,
+            adminPhone: String,
+            overdueAmountPkr: Long,
+            nextDueEpochMs: Long
+        ): String {
+            val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }
+            val dueText = if (nextDueEpochMs > 0L) {
+                val formattedDate = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(nextDueEpochMs))
+                " (Due date: $formattedDate)"
+            } else {
+                ""
+            }
+            val contactPart = if (adminPhone.isNotBlank()) " or contact $adminPhone" else ""
+            return "$effectiveShop: Device restricted due to overdue installment of " +
+                "${InstallmentCalculator.formatPkr(overdueAmountPkr)}$dueText. Please clear your dues$contactPart to unlock."
+        }
     }
 }

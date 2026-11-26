@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
@@ -19,7 +20,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.model.DeviceLockStatus
+import com.example.data.model.InstallmentCalculator
 import com.example.data.repository.FinanceRepository
+import com.example.notifications.NotificationHelper
 import com.example.ui.lock.DeviceLockActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +44,8 @@ class LockMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var monitorJob: Job? = null
     private var lastTamperReportEpochMs = 0L
+    private var lastLockRelaunchEpochMs = 0L
+    private var wasEnforcingLock = false
     private var lastUsageWindowEndMs = System.currentTimeMillis() - 3_000L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -83,6 +88,7 @@ class LockMonitorService : Service() {
         if (monitorJob?.isActive == true) return
         val policyStore = DpcLocalPolicyStore(applicationContext)
         val repository = FinanceRepository(applicationContext)
+        val dpcManager = DeviceControlManager(applicationContext)
 
         monitorJob = serviceScope.launch {
             while (isActive) {
@@ -117,10 +123,45 @@ class LockMonitorService : Service() {
                         }
                         launchLockScreen(tamperTarget)
                     } else if (snapshot.shouldEnforceLock(now)) {
+                        val overdueAmount = snapshot.computeEffectiveOverdueAmount(now)
+                        val effectiveShop = snapshot.shopName.ifBlank { "Smart Mobile Finance" }
+                        if (!snapshot.localAutoLocked || snapshot.lockMessage.isBlank()) {
+                            policyStore.setLocalAutoLocked(true, overdueAmount)
+                        }
+                        if (!wasEnforcingLock) {
+                            wasEnforcingLock = true
+                            if (dpcManager.isDeviceOwnerApp()) {
+                                dpcManager.enforceStrictDeviceOwnerPolicies()
+                            }
+                            val lockNotice = snapshot.lockMessage.ifBlank {
+                                DpcLocalPolicyStore.buildOfflineLockMessage(
+                                    shopName = effectiveShop,
+                                    adminPhone = snapshot.adminPhone,
+                                    overdueAmountPkr = overdueAmount,
+                                    nextDueEpochMs = snapshot.nextPaymentDateEpochMs
+                                )
+                            }
+                            dpcManager.applyLockNow(lockNotice)
+                            NotificationHelper.showCustomerLockNotification(
+                                context = applicationContext,
+                                shopName = effectiveShop,
+                                overdueAmountPkr = overdueAmount,
+                                adminPhone = snapshot.adminPhone
+                            )
+                        }
                         val currentForegroundPkg = latestForegroundPackage(now)
-                        if (currentForegroundPkg != null && currentForegroundPkg != packageName) {
+                        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val isScreenInteractive = pm?.isInteractive ?: true
+                        val leftApp = currentForegroundPkg != null && currentForegroundPkg != packageName
+                        val lockOverlayMissing = !DeviceLockActivity.isForegroundActive &&
+                            isScreenInteractive &&
+                            (now - lastLockRelaunchEpochMs >= 2_500L)
+                        if (leftApp || lockOverlayMissing) {
+                            lastLockRelaunchEpochMs = now
                             launchLockScreen("Installment overdue lock enforced")
                         }
+                    } else {
+                        wasEnforcingLock = false
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Monitor tick error: ${e.message}")

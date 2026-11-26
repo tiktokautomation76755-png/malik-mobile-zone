@@ -19,10 +19,32 @@ import kotlin.math.roundToInt
  */
 object ImageCompressor {
 
-    const val DEFAULT_MAX_LONGEST_EDGE_PX = 1080
-    const val DEFAULT_INITIAL_QUALITY = 75
-    const val DEFAULT_MAX_RAW_BYTES = 120 * 1024
-    const val MAX_FIRESTORE_BASE64_CHARS = 180_000
+    const val DEFAULT_MAX_LONGEST_EDGE_PX = 800
+    const val DEFAULT_INITIAL_QUALITY = 65
+    const val DEFAULT_MAX_RAW_BYTES = 90 * 1024
+    const val MAX_FIRESTORE_BASE64_CHARS = 150_000
+    const val DATA_URI_PREFIX = "data:image/jpeg;base64,"
+
+    fun isHttpUrl(value: String): Boolean {
+        val trimmed = value.trim()
+        return trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+    }
+
+    fun stripDataUriPrefix(base64OrDataUri: String): String {
+        val trimmed = base64OrDataUri.trim()
+        if (trimmed.startsWith("data:", ignoreCase = true)) {
+            val markerIdx = trimmed.indexOf("base64,", ignoreCase = true)
+            if (markerIdx >= 0) {
+                return trimmed.substring(markerIdx + "base64,".length).trim()
+            }
+            val commaIdx = trimmed.indexOf(',')
+            if (commaIdx >= 0) {
+                return trimmed.substring(commaIdx + 1).trim()
+            }
+        }
+        return trimmed
+    }
 
     suspend fun compressUriToBase64(
         context: Context,
@@ -84,8 +106,8 @@ object ImageCompressor {
 
     suspend fun compressBitmapToBase64(
         bitmap: Bitmap,
-        maxLongestEdge: Int = 900,
-        initialQuality: Int = 78,
+        maxLongestEdge: Int = DEFAULT_MAX_LONGEST_EDGE_PX,
+        initialQuality: Int = DEFAULT_INITIAL_QUALITY,
         maxRawBytes: Int = DEFAULT_MAX_RAW_BYTES
     ): Result<String> = withContext(Dispatchers.Default) {
         runCatching {
@@ -98,10 +120,12 @@ object ImageCompressor {
         }
     }
 
-    fun decodeBase64ToBitmap(base64Data: String, maxEdge: Int = 1080): Bitmap? {
-        if (base64Data.isBlank()) return null
+    fun decodeBase64ToBitmap(base64Data: String, maxEdge: Int = DEFAULT_MAX_LONGEST_EDGE_PX): Bitmap? {
+        if (base64Data.isBlank() || isHttpUrl(base64Data)) return null
+        val cleanPayload = stripDataUriPrefix(base64Data)
+        if (cleanPayload.isBlank()) return null
         return try {
-            val raw = Base64.decode(base64Data, Base64.DEFAULT)
+            val raw = Base64.decode(cleanPayload, Base64.DEFAULT)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -132,7 +156,7 @@ object ImageCompressor {
 
         return try {
             var working = scaled
-            val qualitySteps = listOf(initialQuality.coerceIn(30, 95), 65, 55, 45, 35, 25)
+            val qualitySteps = listOf(initialQuality.coerceIn(30, 95), 55, 45, 35, 25).distinct()
             val baos = ByteArrayOutputStream()
             var finalBytes: ByteArray = ByteArray(0)
 
@@ -145,8 +169,8 @@ object ImageCompressor {
                 }
                 if (finalBytes.size <= maxRawBytes) break
                 // Last-resort dimension reduction if image had high-frequency detail
-                if (attempt == 0 && max(working.width, working.height) > 720) {
-                    val scale = 720f / max(working.width, working.height).toFloat()
+                if (attempt == 0 && max(working.width, working.height) > 640) {
+                    val scale = 640f / max(working.width, working.height).toFloat()
                     val smaller = Bitmap.createScaledBitmap(
                         working,
                         (working.width * scale).roundToInt().coerceAtLeast(1),
@@ -162,7 +186,7 @@ object ImageCompressor {
             if (working !== bitmap && working !== scaled && !working.isRecycled) {
                 working.recycle()
             }
-            Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+            DATA_URI_PREFIX + Base64.encodeToString(finalBytes, Base64.NO_WRAP)
         } finally {
             if (scaled !== bitmap && !scaled.isRecycled) {
                 scaled.recycle()

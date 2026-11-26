@@ -424,6 +424,8 @@ class ExampleUnitTest {
         assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("+92 300 1234567"))
         assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("3001234567"))
         assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("00923001234567"))
+        assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("9203001234567"))
+        assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("009203001234567"))
 
         assertTrue(InstallmentCalculator.isValidPakistanMobile("03001234567"))
         assertTrue(InstallmentCalculator.isValidPakistanMobile("+923340727275"))

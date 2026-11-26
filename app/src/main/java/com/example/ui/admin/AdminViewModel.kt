@@ -353,12 +353,24 @@ class AdminViewModel(
             }
 
             val provider = dcaConfigState.value?.selectedProvider ?: DcaProviderType.ANDROID_DPC_LOCAL.name
+            val normalizedPrimaryPhone = if (InstallmentCalculator.isValidPakistanMobile(primaryPhone)) {
+                InstallmentCalculator.normalizePakistanE164Phone(primaryPhone)
+            } else {
+                primaryPhone.trim()
+            }
+            val normalizedSecondaryPhone = secondaryPhone?.trim()?.takeIf { it.isNotEmpty() }?.let { rawSec ->
+                if (InstallmentCalculator.isValidPakistanMobile(rawSec)) {
+                    InstallmentCalculator.normalizePakistanE164Phone(rawSec)
+                } else {
+                    rawSec
+                }
+            }
             val record = CustomerRecord(
                 customerCode = code,
                 fullName = fullName,
                 fatherName = fatherName,
-                primaryPhone = primaryPhone,
-                secondaryPhone = secondaryPhone,
+                primaryPhone = normalizedPrimaryPhone,
+                secondaryPhone = normalizedSecondaryPhone,
                 cnicNumber = cnicNumber,
                 address = address,
                 emergencyContact = emergencyContact,
@@ -426,7 +438,11 @@ class AdminViewModel(
     ) {
         viewModelScope.launch {
             val cleanName = fullName.trim()
-            val cleanPhone = phone.trim()
+            val cleanPhone = if (InstallmentCalculator.isValidPakistanMobile(phone)) {
+                InstallmentCalculator.normalizePakistanE164Phone(phone)
+            } else {
+                phone.trim()
+            }
             val cleanEmail = email.trim().lowercase(java.util.Locale.ROOT)
             val cleanImei = imei.trim()
             val cleanDevice = mobileBrandModel.trim()
@@ -880,7 +896,19 @@ class AdminViewModel(
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            repository.updateCustomerProfile(customerId, fullName, primaryPhone, secondaryPhone, address, customerEmail, archived)
+            val normalizedPrimary = if (InstallmentCalculator.isValidPakistanMobile(primaryPhone)) {
+                InstallmentCalculator.normalizePakistanE164Phone(primaryPhone)
+            } else {
+                primaryPhone.trim()
+            }
+            val normalizedSecondary = secondaryPhone?.trim()?.takeIf { it.isNotEmpty() }?.let { rawSec ->
+                if (InstallmentCalculator.isValidPakistanMobile(rawSec)) {
+                    InstallmentCalculator.normalizePakistanE164Phone(rawSec)
+                } else {
+                    rawSec
+                }
+            }
+            repository.updateCustomerProfile(customerId, fullName, normalizedPrimary, normalizedSecondary, address, customerEmail, archived)
                 .onSuccess { _actionBanner.value = if (archived) "Customer deactivated (financial & audit records preserved)." else "Customer profile active and updated." }
                 .onFailure { _actionBanner.value = "Update failed: ${it.localizedMessage}" }
             _isBusy.value = false

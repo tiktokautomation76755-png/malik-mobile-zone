@@ -404,8 +404,8 @@ fun CustomerDetailScreen(
                                     customer = customer,
                                     documents = documents
                                 ).onSuccess { file ->
-                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
-                                    launchActivitySafely(context, Intent.createChooser(share, "Share Agreement PDF"), onActionMessage)
+                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Agreement PDF")
+                                    launchActivitySafely(context, shareChooser, onActionMessage)
                                 }.onFailure { err ->
                                     onActionMessage(err.localizedMessage ?: "Failed generating agreement PDF.")
                                 }
@@ -426,8 +426,8 @@ fun CustomerDetailScreen(
                                     shopName = shopName,
                                     customer = customer
                                 ).onSuccess { file ->
-                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
-                                    launchActivitySafely(context, Intent.createChooser(share, "Share NOC Clearance PDF"), onActionMessage)
+                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share NOC Clearance PDF")
+                                    launchActivitySafely(context, shareChooser, onActionMessage)
                                 }.onFailure { err ->
                                     onActionMessage(err.localizedMessage ?: "Failed generating NOC PDF.")
                                 }
@@ -677,8 +677,8 @@ fun CustomerDetailScreen(
                                     OutlinedButton(
                                         onClick = {
                                             ReportExporter.exportPaymentReceiptPdf(context, customer, p).onSuccess { file ->
-                                                val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
-                                                launchActivitySafely(context, Intent.createChooser(share, "Share Receipt PDF"), onActionMessage)
+                                                val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Receipt PDF")
+                                                launchActivitySafely(context, shareChooser, onActionMessage)
                                             }.onFailure { err ->
                                                 onActionMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
                                             }

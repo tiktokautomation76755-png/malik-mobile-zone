@@ -208,11 +208,18 @@ fun CustomerRegistrationScreen(
             Text("1. Personal & KYC Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Full Name *") }, modifier = Modifier.fillMaxWidth().testTag("reg_full_name"))
             OutlinedTextField(value = fatherName, onValueChange = { fatherName = it }, label = { Text("Father's Name *") }, modifier = Modifier.fillMaxWidth().testTag("reg_father_name"))
+            val normalizedPrimaryPreview = remember(primaryPhone) {
+                InstallmentCalculator.normalizePakistanE164Phone(primaryPhone)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = primaryPhone,
                     onValueChange = { primaryPhone = it },
                     label = { Text("Primary Mobile *") },
+                    placeholder = { Text("03001234567 or 3001234567") },
+                    supportingText = if (normalizedPrimaryPreview.isNotBlank()) {
+                        { Text("OTP Format: $normalizedPrimaryPreview") }
+                    } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.weight(1f).testTag("reg_primary_phone")
                 )
@@ -220,6 +227,7 @@ fun CustomerRegistrationScreen(
                     value = secondaryPhone,
                     onValueChange = { secondaryPhone = it },
                     label = { Text("Secondary Mobile") },
+                    placeholder = { Text("03XX...") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.weight(1f)
                 )
@@ -446,10 +454,16 @@ fun CustomerRegistrationScreen(
 
             Button(
                 onClick = {
+                    val formattedPrimary = InstallmentCalculator.normalizePakistanE164Phone(primaryPhone)
+                    val formattedSecondary = secondaryPhone.trim().takeIf { it.isNotEmpty() }?.let { rawSec ->
+                        if (InstallmentCalculator.isValidPakistanMobile(rawSec)) {
+                            InstallmentCalculator.normalizePakistanE164Phone(rawSec)
+                        } else rawSec
+                    }
                     val err = when {
                         fullName.trim().length < 2 -> "Enter customer's full name."
                         fatherName.trim().length < 2 -> "Enter father's name."
-                        primaryPhone.trim().length < 7 -> "Enter a valid mobile number."
+                        !InstallmentCalculator.isValidPakistanMobile(formattedPrimary) -> "Enter a valid Pakistani mobile (03XXXXXXXXX, 3XXXXXXXXX, or +923XXXXXXXXX)."
                         cnicNumber.trim().length < 13 -> "Enter a valid 13-digit CNIC (e.g. 35202-1234567-1)."
                         !customerEmail.contains("@") -> "Enter customer's valid Google email for portal sign-in."
                         address.trim().length < 4 -> "Enter complete address."
@@ -469,7 +483,7 @@ fun CustomerRegistrationScreen(
                         val ext = onSubmitWithExtras
                         if (ext != null) {
                             ext(
-                                fullName, fatherName, primaryPhone, secondaryPhone.ifBlank { null },
+                                fullName, fatherName, formattedPrimary, formattedSecondary,
                                 cnicNumber, address, emergencyContact.ifBlank { null }, customerEmail,
                                 mobileBrand, mobileModel, androidVer, imei1, imei2.ifBlank { null },
                                 serialNumber, conditionType, conditionNotes.ifBlank { null },
@@ -479,7 +493,7 @@ fun CustomerRegistrationScreen(
                             )
                         } else {
                             onSubmit(
-                                fullName, fatherName, primaryPhone, secondaryPhone.ifBlank { null },
+                                fullName, fatherName, formattedPrimary, formattedSecondary,
                                 cnicNumber, address, emergencyContact.ifBlank { null }, customerEmail,
                                 mobileBrand, mobileModel, androidVer, imei1, imei2.ifBlank { null },
                                 serialNumber, conditionType, conditionNotes.ifBlank { null },

@@ -1,7 +1,10 @@
 package com.example.export
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
@@ -299,9 +302,9 @@ object ReportExporter {
             // Customer Photo thumbnail top-right
             val photoDoc = documents.firstOrNull { it.docType == CustomerDocType.CUSTOMER_PHOTO.name }
             if (photoDoc != null) {
-                ImageCompressor.decodeBase64ToBitmap(photoDoc.base64Data, 240)?.let { bmp ->
+                decodeDocumentBitmapForPdf(photoDoc.base64Data, 240)?.let { bmp ->
                     canvas.drawBitmap(bmp, null, Rect(465, 40, 555, 130), null)
-                    bmp.recycle()
+                    if (!bmp.isRecycled) bmp.recycle()
                 }
             }
 
@@ -355,15 +358,15 @@ object ReportExporter {
                 val imgTop = y.toInt()
                 val imgBottom = imgTop + 115
                 cnicFront?.let { docItem ->
-                    ImageCompressor.decodeBase64ToBitmap(docItem.base64Data, 360)?.let { bmp ->
+                    decodeDocumentBitmapForPdf(docItem.base64Data, 360)?.let { bmp ->
                         canvas.drawBitmap(bmp, null, Rect(36, imgTop, 250, imgBottom), null)
-                        bmp.recycle()
+                        if (!bmp.isRecycled) bmp.recycle()
                     }
                 }
                 cnicBack?.let { docItem ->
-                    ImageCompressor.decodeBase64ToBitmap(docItem.base64Data, 360)?.let { bmp ->
+                    decodeDocumentBitmapForPdf(docItem.base64Data, 360)?.let { bmp ->
                         canvas.drawBitmap(bmp, null, Rect(275, imgTop, 489, imgBottom), null)
-                        bmp.recycle()
+                        if (!bmp.isRecycled) bmp.recycle()
                     }
                 }
                 y = imgBottom + 24f
@@ -375,10 +378,10 @@ object ReportExporter {
             y += 10f
             val sigDoc = documents.firstOrNull { it.docType == CustomerDocType.CUSTOMER_SIGNATURE.name }
             if (sigDoc != null) {
-                ImageCompressor.decodeBase64ToBitmap(sigDoc.base64Data, 360)?.let { bmp ->
+                decodeDocumentBitmapForPdf(sigDoc.base64Data, 360)?.let { bmp ->
                     val top = y.toInt().coerceAtMost(720)
                     canvas.drawBitmap(bmp, null, Rect(36, top, 256, top + 85), null)
-                    bmp.recycle()
+                    if (!bmp.isRecycled) bmp.recycle()
                     y = (top + 100).toFloat()
                 }
             } else {
@@ -531,11 +534,46 @@ object ReportExporter {
         }
     }
 
+    private fun decodeDocumentBitmapForPdf(rawOrUrl: String, maxEdge: Int): Bitmap? {
+        if (rawOrUrl.isBlank()) return null
+        if (!ImageCompressor.isHttpUrl(rawOrUrl)) {
+            return ImageCompressor.decodeBase64ToBitmap(rawOrUrl, maxEdge)
+        }
+        return runCatching {
+            val conn = (java.net.URL(rawOrUrl.trim()).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                instanceFollowRedirects = true
+            }
+            try {
+                if (conn.responseCode in 200..299) {
+                    conn.inputStream.use { stream -> BitmapFactory.decodeStream(stream) }
+                } else null
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
     fun buildShareFileIntent(context: Context, file: File, mimeType: String): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         return Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun buildShareChooserIntent(
+        context: Context,
+        file: File,
+        mimeType: String,
+        title: String
+    ): Intent {
+        val baseIntent = buildShareFileIntent(context, file, mimeType)
+        return Intent.createChooser(baseIntent, title).apply {
+            clipData = baseIntent.clipData
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }

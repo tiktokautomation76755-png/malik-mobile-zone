@@ -780,7 +780,9 @@ object InstallmentCalculator {
         val digits = trimmed.filter { it.isDigit() }
         if (digits.isEmpty()) return ""
         return when {
+            digits.startsWith("00920") && digits.length == 15 -> "+92${digits.drop(5)}"
             digits.startsWith("0092") && digits.length >= 14 -> "+92${digits.drop(4)}"
+            digits.startsWith("920") && digits.length == 13 -> "+92${digits.drop(3)}"
             digits.startsWith("92") && digits.length == 12 -> "+$digits"
             digits.startsWith("0") && digits.length == 11 -> "+92${digits.drop(1)}"
             digits.startsWith("3") && digits.length == 10 -> "+92$digits"

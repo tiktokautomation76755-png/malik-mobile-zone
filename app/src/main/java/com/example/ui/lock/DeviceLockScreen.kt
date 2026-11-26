@@ -181,13 +181,21 @@ class DeviceLockActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!policyStore.readSnapshot().shouldEnforceLock()) {
+            isForegroundActive = false
             releaseLockTaskAndFinish()
         } else {
+            isForegroundActive = true
             ensureLockTaskStarted()
         }
     }
 
+    override fun onPause() {
+        isForegroundActive = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        isForegroundActive = false
         prefListener?.let { policyStore.prefs.unregisterOnSharedPreferenceChangeListener(it) }
         super.onDestroy()
     }
@@ -215,11 +223,17 @@ class DeviceLockActivity : ComponentActivity() {
     }
 
     private fun releaseLockTaskAndFinish() {
+        isForegroundActive = false
         try {
             stopLockTask()
         } catch (_: Exception) {
         }
         finish()
+    }
+
+    companion object {
+        @Volatile
+        var isForegroundActive: Boolean = false
     }
 }
 
@@ -315,10 +329,11 @@ fun DeviceLockOverlay(
                 )
 
                 Text(
-                    text = stringResource(R.string.lock_screen_warning),
+                    text = snapshot.lockMessage.ifBlank { stringResource(R.string.lock_screen_warning) },
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFD1DDE0),
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("lock_screen_message")
                 )
 
                 Surface(

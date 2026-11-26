@@ -64,7 +64,17 @@ android {
     buildConfig = true
     resValues = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { test ->
+        val prewarmedM2Repo = file("/home/appuser/.m2/repository")
+        if (prewarmedM2Repo.exists() && System.getProperty("maven.repo.local").isNullOrBlank()) {
+          test.systemProperty("maven.repo.local", prewarmedM2Repo.absolutePath)
+        }
+      }
+    }
+  }
   lint {
     checkReleaseBuilds = false
     abortOnError = false

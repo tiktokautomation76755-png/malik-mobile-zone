@@ -298,8 +298,8 @@ fun PaymentsScreen(
                                                 OutlinedButton(
                                                     onClick = {
                                                         ReportExporter.exportPaymentReceiptPdf(context, cust, payment).onSuccess { file ->
-                                                            val intent = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
-                                                            launchActivitySafely(context, Intent.createChooser(intent, "Share Receipt PDF"), onActionMessage)
+                                                            val chooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Receipt PDF")
+                                                            launchActivitySafely(context, chooser, onActionMessage)
                                                         }.onFailure { err ->
                                                             onActionMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
                                                         }
@@ -633,8 +633,8 @@ fun ReportsAndStorageScreen(
                         Button(
                             onClick = {
                                 onExportPdf(customers, payments)?.let { file ->
-                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
-                                    launchActivitySafely(context, Intent.createChooser(share, "Share Business Report PDF"), onActionMessage)
+                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Business Report PDF")
+                                    launchActivitySafely(context, shareChooser, onActionMessage)
                                 }
                             },
                             modifier = Modifier
@@ -649,8 +649,8 @@ fun ReportsAndStorageScreen(
                         FilledTonalButton(
                             onClick = {
                                 onExportExcel(customers, payments)?.let { file ->
-                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/vnd.ms-excel")
-                                    launchActivitySafely(context, Intent.createChooser(share, "Share Excel Spreadsheet"), onActionMessage)
+                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/vnd.ms-excel", "Share Excel Spreadsheet")
+                                    launchActivitySafely(context, shareChooser, onActionMessage)
                                 }
                             },
                             modifier = Modifier
@@ -668,8 +668,8 @@ fun ReportsAndStorageScreen(
                         OutlinedButton(
                             onClick = {
                                 onExportKhataCsv(customers, payments)?.let { file ->
-                                    val share = ReportExporter.buildShareFileIntent(context, file, "text/csv")
-                                    launchActivitySafely(context, Intent.createChooser(share, "Share Khata CSV"), onActionMessage)
+                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "text/csv", "Share Khata CSV")
+                                    launchActivitySafely(context, shareChooser, onActionMessage)
                                 }
                             },
                             modifier = Modifier
