@@ -1,4 +1,4 @@
-name: Build Malik Mobile Zone APK
+name: Build Smart Mobile Finance APK
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    name: Assemble Debug APK (JDK 17)
+    name: Build & Sign APKs (JDK 17)
     runs-on: ubuntu-latest
 
     steps:
@@ -26,7 +26,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare debug keystore
+      - name: Prepare deterministic debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -34,19 +34,59 @@ jobs:
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep SHA1
+          echo "=== Debug Keystore Fingerprints ==="
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1|SHA256"
 
-      - name: Build Debug APK
+      - name: Restore persistent release keystore cache
+        id: cache-release-keystore
+        uses: actions/cache@v4
+        with:
+          path: keystore/release.jks
+          key: smartmobile-release-keystore-v1
+
+      - name: Prepare persistent release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || 'SmartMobile2026!' }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || 'SmartMobile2026!' }}
+        run: |
+          mkdir -p keystore
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > keystore/release.jks
+          elif [ ! -f keystore/release.jks ]; then
+            keytool -genkeypair -v -keystore keystore/release.jks \
+              -storepass "$STORE_PASSWORD" \
+              -alias upload \
+              -keypass "$KEY_PASSWORD" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Smart Mobile Finance,OU=Mobile Retail,O=Malik Mobile Zone,L=Lahore,C=PK"
+          fi
+          echo "=== Release Keystore Fingerprints ==="
+          keytool -list -v -keystore keystore/release.jks -alias upload -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" | grep -E "SHA1|SHA256"
+
+      - name: Build Debug & Release APKs
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/keystore/release.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || 'SmartMobile2026!' }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || 'SmartMobile2026!' }}
         run: |
           if [ -f ./gradlew ]; then
-            chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+            chmod +x gradlew
+            ./gradlew assembleDebug assembleRelease --no-daemon
           else
-            gradle assembleDebug --no-daemon
+            gradle assembleDebug assembleRelease --no-daemon
           fi
 
-      - name: Upload MalikMobileZone-APK artifact
+      - name: Upload SmartMobileFinance-Debug-APK
         uses: actions/upload-artifact@v4
         with:
-          name: MalikMobileZone-APK
+          name: SmartMobileFinance-Debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload SmartMobileFinance-Release-APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartMobileFinance-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

@@ -21,14 +21,18 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,12 +41,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,7 +63,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -62,6 +74,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -69,17 +83,17 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 object AppMotion {
-    const val TRANSITION_DURATION_MS = 280
-    const val EXIT_DURATION_MS = 220
+    const val TRANSITION_DURATION_MS = 260
+    const val EXIT_DURATION_MS = 200
 
     val navEnterTransition: EnterTransition =
         slideInHorizontally(
-            initialOffsetX = { fullWidth -> fullWidth / 3 },
+            initialOffsetX = { fullWidth -> fullWidth / 4 },
             animationSpec = tween(durationMillis = TRANSITION_DURATION_MS, easing = FastOutSlowInEasing)
         ) + fadeIn(
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
         ) + scaleIn(
-            initialScale = 0.98f,
+            initialScale = 0.985f,
             animationSpec = tween(durationMillis = TRANSITION_DURATION_MS, easing = FastOutSlowInEasing)
         )
 
@@ -88,28 +102,28 @@ object AppMotion {
             targetOffsetX = { fullWidth -> -fullWidth / 5 },
             animationSpec = tween(durationMillis = EXIT_DURATION_MS, easing = FastOutSlowInEasing)
         ) + fadeOut(
-            animationSpec = tween(durationMillis = 180)
+            animationSpec = tween(durationMillis = 160)
         )
 
     val navPopEnterTransition: EnterTransition =
         slideInHorizontally(
-            initialOffsetX = { fullWidth -> -fullWidth / 3 },
+            initialOffsetX = { fullWidth -> -fullWidth / 4 },
             animationSpec = tween(durationMillis = TRANSITION_DURATION_MS, easing = FastOutSlowInEasing)
         ) + fadeIn(
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
         ) + scaleIn(
-            initialScale = 0.98f,
+            initialScale = 0.985f,
             animationSpec = tween(durationMillis = TRANSITION_DURATION_MS, easing = FastOutSlowInEasing)
         )
 
     val navPopExitTransition: ExitTransition =
         slideOutHorizontally(
-            targetOffsetX = { fullWidth -> fullWidth / 3 },
+            targetOffsetX = { fullWidth -> fullWidth / 4 },
             animationSpec = tween(durationMillis = TRANSITION_DURATION_MS, easing = FastOutSlowInEasing)
         ) + fadeOut(
-            animationSpec = tween(durationMillis = 200)
+            animationSpec = tween(durationMillis = 180)
         ) + scaleOut(
-            targetScale = 0.97f,
+            targetScale = 0.975f,
             animationSpec = tween(durationMillis = TRANSITION_DURATION_MS)
         )
 
@@ -120,22 +134,22 @@ object AppMotion {
                 dampingRatio = Spring.DampingRatioLowBouncy,
                 stiffness = Spring.StiffnessMediumLow
             )
-        ) + fadeIn(tween(220))
+        ) + fadeIn(tween(200))
 
     val sheetExitTransition: ExitTransition =
         slideOutVertically(
             targetOffsetY = { it / 3 },
-            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-        ) + fadeOut(tween(180))
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        ) + fadeOut(tween(160))
 
     fun <T> rootContentEnter(scope: AnimatedContentTransitionScope<T>): EnterTransition =
         slideInHorizontally(
             initialOffsetX = { it / 5 },
-            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
-        ) + fadeIn(tween(240))
+            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+        ) + fadeIn(tween(220))
 
     fun <T> rootContentExit(scope: AnimatedContentTransitionScope<T>): ExitTransition =
-        fadeOut(tween(180)) + scaleOut(targetScale = 0.98f, animationSpec = tween(200))
+        fadeOut(tween(170)) + scaleOut(targetScale = 0.98f, animationSpec = tween(190))
 }
 
 class AppHapticController(private val haptic: HapticFeedback) {
@@ -155,20 +169,23 @@ fun rememberAppHaptic(): AppHapticController {
 }
 
 /**
- * Adds a subtle spring-based tactile press scale effect without consuming clicks or blocking ripples.
+ * 120fps GPU-layer spring press scale effect without causing layout/relayout passes.
  */
-fun Modifier.subtlePressScale(pressedScale: Float = 0.97f): Modifier = composed {
+fun Modifier.subtlePressScale(pressedScale: Float = 0.965f): Modifier = composed {
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioLowBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "press_scale"
     )
     this
-        .scale(scale)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
         .pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
@@ -182,21 +199,21 @@ fun Modifier.subtlePressScale(pressedScale: Float = 0.97f): Modifier = composed 
 }
 
 /**
- * Spring-physics entrance animation for cards and dashboard rows.
+ * Lightweight GPU-layer entrance animation for hero & summary cards.
  */
 fun Modifier.staggeredSpringEntrance(index: Int = 0): Modifier = composed {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (index > 0) delay((index.coerceAtMost(8) * 35L))
+        if (index > 0) delay((index.coerceAtMost(6) * 28L))
         visible = true
     }
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "card_enter_alpha"
     )
     val offsetY by animateFloatAsState(
-        targetValue = if (visible) 0f else 18f,
+        targetValue = if (visible) 0f else 14f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
@@ -210,7 +227,102 @@ fun Modifier.staggeredSpringEntrance(index: Int = 0): Modifier = composed {
 }
 
 /**
- * Animated circular progress ring for installment completion and portfolio collection ratios.
+ * Luxury brushed champagne gold button with high-contrast midnight black text and spring press.
+ */
+@Composable
+fun LuxuryGoldButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: RoundedCornerShape = RoundedCornerShape(14.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val gradient = remember(isDark, enabled) {
+        if (!enabled) {
+            Brush.horizontalGradient(listOf(Color(0xFF475569), Color(0xFF334155)))
+        } else if (isDark) {
+            BrushedGoldGradient
+        } else {
+            DeepGoldGradient
+        }
+    }
+    val textColor = if (!enabled) Color(0xFFCBD5E1) else if (isDark) RoyalMidnightBlack else Color.White
+
+    Surface(
+        modifier = modifier
+            .clip(shape)
+            .subtlePressScale()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) ChampagneGoldBright.copy(alpha = 0.45f) else Color.Transparent
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .background(gradient)
+                .padding(contentPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            CompositionLocalProvider(LocalContentColor provides textColor) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = content
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Frosted carbon glass / warm pearl card with subtle 1.dp champagne gold hairline border.
+ */
+@Composable
+fun LuxuryGlassCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 20.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    borderColor: Color = luxuryGoldBorderColor(),
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        content = content
+    )
+}
+
+/**
+ * TopAppBar Dark / Light luxury theme toggle button.
+ */
+@Composable
+fun ThemeToggleIconButton(
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.primary
+) {
+    val isDark = LocalIsDarkTheme.current
+    val onToggle = LocalToggleTheme.current
+    IconButton(
+        onClick = onToggle,
+        modifier = modifier.testTag("theme_toggle_btn")
+    ) {
+        Icon(
+            imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+            contentDescription = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode",
+            tint = tint
+        )
+    }
+}
+
+/**
+ * Animated circular progress ring with optional glowing champagne gold halo.
  */
 @Composable
 fun AnimatedCircularProgressRing(
@@ -221,9 +333,12 @@ fun AnimatedCircularProgressRing(
     size: Dp = 96.dp,
     strokeWidth: Dp = 9.dp,
     progressColor: Color = CrispMint,
-    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    centerTextColor: Color = MaterialTheme.colorScheme.onSurface,
+    centerSubtextColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    useGoldGlow: Boolean = false
 ) {
-    var target by remember { mutableStateOf(0f) }
+    var target by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(progress) {
         target = progress.coerceIn(0f, 1f)
     }
@@ -253,15 +368,38 @@ fun AnimatedCircularProgressRing(
                 size = arcSize,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
-            drawArc(
-                color = progressColor,
-                startAngle = -90f,
-                sweepAngle = 360f * animatedProgress,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
+            if (useGoldGlow && animatedProgress > 0.01f) {
+                drawArc(
+                    color = ChampagneGold.copy(alpha = 0.25f),
+                    startAngle = -90f,
+                    sweepAngle = 360f * animatedProgress,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokePx * 1.85f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        listOf(ChampagneGold, ChampagneGoldBright, ChampagneGold)
+                    ),
+                    startAngle = -90f,
+                    sweepAngle = 360f * animatedProgress,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            } else {
+                drawArc(
+                    color = progressColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * animatedProgress,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
@@ -271,12 +409,12 @@ fun AnimatedCircularProgressRing(
                     fontFeatureSettings = "tnum"
                 ),
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = centerTextColor
             )
             Text(
                 text = centerSecondary,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = centerSubtextColor
             )
         }
     }
@@ -289,17 +427,17 @@ fun rememberShimmerBrush(): Brush {
         initialValue = 0f,
         targetValue = 1000f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "shimmer_offset"
     )
-    val base = MaterialTheme.colorScheme.surfaceVariant
-    val highlight = MaterialTheme.colorScheme.surface
+    val base = MaterialTheme.colorScheme.surface
+    val highlight = MaterialTheme.colorScheme.surfaceVariant
     return Brush.linearGradient(
-        colors = listOf(base.copy(alpha = 0.65f), highlight.copy(alpha = 0.95f), base.copy(alpha = 0.65f)),
-        start = Offset(translate - 300f, 0f),
-        end = Offset(translate, 300f)
+        colors = listOf(base.copy(alpha = 0.75f), highlight.copy(alpha = 0.95f), base.copy(alpha = 0.75f)),
+        start = Offset(translate - 320f, 0f),
+        end = Offset(translate, 280f)
     )
 }
 
@@ -358,7 +496,7 @@ fun BrandLoadingView(
         label = "pulse_scale"
     )
     val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
+        initialValue = 0.28f,
         targetValue = 0.08f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),

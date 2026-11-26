@@ -272,60 +272,69 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `ContactAndPaymentScreen displays verified owner and wallet details, launches dialer intent, and copies account numbers with confirmation`() {
+    fun `ContactAndPaymentScreen displays configured owner, wallet, and bank details, launches dialer intent, and copies account numbers with confirmation`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val confirmations = mutableListOf<String>()
+        val cfg = BusinessContactConfig(
+            shopName = "Crescent Mobile Store",
+            ownerName = "Tariq Mahmood",
+            ownerPhone = "03001234567",
+            jazzCashTitle = "Crescent Store",
+            jazzCashNumber = "03017778899",
+            easyPaisaTitle = "Tariq Mahmood",
+            easyPaisaNumber = "03457778899",
+            bankName = "Meezan Bank",
+            bankAccountTitle = "Crescent Mobiles",
+            bankIban = "PK36MEZN0002110101234567"
+        )
 
         composeRule.setContent {
             SmartMobileFinanceTheme {
                 ContactAndPaymentScreen(
                     onBack = {},
-                    onShowConfirmation = { confirmations += it }
+                    onShowConfirmation = { confirmations += it },
+                    contactConfig = cfg
                 )
             }
         }
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("contact_owner_call_btn"))
-        composeRule.onNodeWithText(BusinessContactInfo.OWNER_NAME).assertIsDisplayed()
-        composeRule.onNodeWithText(BusinessContactInfo.OWNER_PHONE).assertIsDisplayed()
+        composeRule.onNodeWithText("Tariq Mahmood").assertIsDisplayed()
+        composeRule.onNodeWithText("03001234567").assertIsDisplayed()
 
-        // Tap Call Now -> verifies ACTION_DIAL tel:03340727275
         composeRule.onNodeWithTag("contact_owner_call_btn").performClick()
         composeRule.waitForIdle()
         val dialIntent = Shadows.shadowOf(app).nextStartedActivity
         assertNotNull(dialIntent)
         assertEquals(Intent.ACTION_DIAL, dialIntent.action)
-        assertEquals("tel:${BusinessContactInfo.OWNER_PHONE}", dialIntent.dataString)
+        assertEquals("tel:03001234567", dialIntent.dataString)
 
         val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
-        // Copy JazzCash account number
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_jazzcash_btn"))
-        composeRule.onNodeWithText(BusinessContactInfo.JAZZCASH_TITLE).assertIsDisplayed()
-        composeRule.onNodeWithText(BusinessContactInfo.JAZZCASH_NUMBER).assertIsDisplayed()
+        composeRule.onNodeWithText("Crescent Store").assertIsDisplayed()
+        composeRule.onNodeWithText("03017778899").assertIsDisplayed()
         composeRule.onNodeWithTag("copy_jazzcash_btn").performClick()
         composeRule.waitForIdle()
 
         assertEquals(
-            BusinessContactInfo.JAZZCASH_NUMBER,
+            "03017778899",
             clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         )
-        assertTrue(confirmations.last().contains(BusinessContactInfo.JAZZCASH_NUMBER))
+        assertTrue(confirmations.last().contains("03017778899"))
         composeRule.onNodeWithTag("copy_confirmation_banner").assertIsDisplayed()
 
-        // Copy Easypaisa account number
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_easypaisa_btn"))
-        composeRule.onNodeWithText(BusinessContactInfo.EASYPAISA_TITLE).assertIsDisplayed()
-        composeRule.onNodeWithText(BusinessContactInfo.EASYPAISA_NUMBER).assertIsDisplayed()
+        composeRule.onNodeWithText("03457778899").assertIsDisplayed()
         composeRule.onNodeWithTag("copy_easypaisa_btn").performClick()
         composeRule.waitForIdle()
 
         assertEquals(
-            BusinessContactInfo.EASYPAISA_NUMBER,
+            "03457778899",
             clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         )
-        assertTrue(confirmations.last().contains(BusinessContactInfo.EASYPAISA_NUMBER))
+        assertTrue(confirmations.last().contains("03457778899"))
         composeRule.onNodeWithTag("copy_confirmation_banner").assertIsDisplayed()
     }
 
@@ -968,7 +977,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `CustomerPortalContent renders Protected by Malik Mobile Zone shield banner`() {
+    fun `CustomerPortalContent renders Device Protected shield banner`() {
         val sampleCustomer = CustomerRecord(
             id = "cust_shield_1",
             customerCode = "SMF-2026-5050",
@@ -1010,7 +1019,7 @@ class ExampleRobolectricTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("customer_shield_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Protected by Malik Mobile Zone").assertIsDisplayed()
+        composeRule.onNodeWithText("Device Protected").assertIsDisplayed()
     }
 
     @Test

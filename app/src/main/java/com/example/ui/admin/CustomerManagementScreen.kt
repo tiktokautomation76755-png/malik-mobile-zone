@@ -48,6 +48,7 @@ import com.example.ui.components.formatDateShort
 import com.example.ui.components.statusColorFor
 import com.example.ui.theme.BrandLoadingView
 import com.example.ui.theme.DashboardShimmerSkeleton
+import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
@@ -95,15 +96,21 @@ fun CustomerManagementScreen(
             )
             Spacer(Modifier.height(10.dp))
 
-            val filterItems = listOf(
-                "ALL" to "ALL (${allData.count { !it.archived }})",
-                "ACTIVE" to "ACTIVE (${allData.count { !it.archived && it.financingStatus == "ACTIVE" }})",
-                "OVERDUE" to "OVERDUE (${allData.count { !it.archived && it.financingStatus == "OVERDUE" }})",
-                "COMPLETED" to "COMPLETED (${allData.count { !it.archived && it.financingStatus == "COMPLETED" }})",
-                "ARCHIVED" to "DEACTIVATED (${allData.count { it.archived }})"
-            )
+            val filterItems = remember(allData) {
+                listOf(
+                    "ALL" to "ALL (${allData.count { !it.archived }})",
+                    "ACTIVE" to "ACTIVE (${allData.count { !it.archived && it.financingStatus == "ACTIVE" }})",
+                    "OVERDUE" to "OVERDUE (${allData.count { !it.archived && it.financingStatus == "OVERDUE" }})",
+                    "COMPLETED" to "COMPLETED (${allData.count { !it.archived && it.financingStatus == "COMPLETED" }})",
+                    "ARCHIVED" to "DEACTIVATED (${allData.count { it.archived }})"
+                )
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filterItems) { (key, label) ->
+                items(
+                    items = filterItems,
+                    key = { (key, _) -> key },
+                    contentType = { "filter_chip" }
+                ) { (key, label) ->
                     FilterChip(
                         selected = selectedFilter == key,
                         onClick = { selectedFilter = key },
@@ -120,20 +127,22 @@ fun CustomerManagementScreen(
                     Text(customersState.message, color = MaterialTheme.colorScheme.error)
                 }
                 is UiState.Success -> {
-                    val q = searchQuery.trim().lowercase()
-                    val filtered = customersState.data.filter { c ->
-                        val matchesFilter = when (selectedFilter) {
-                            "ALL" -> !c.archived
-                            "ARCHIVED" -> c.archived
-                            else -> !c.archived && c.financingStatus == selectedFilter
+                    val filtered = remember(customersState.data, searchQuery, selectedFilter) {
+                        val q = searchQuery.trim().lowercase()
+                        customersState.data.filter { c ->
+                            val matchesFilter = when (selectedFilter) {
+                                "ALL" -> !c.archived
+                                "ARCHIVED" -> c.archived
+                                else -> !c.archived && c.financingStatus == selectedFilter
+                            }
+                            val matchesQuery = q.isEmpty() ||
+                                c.fullName.lowercase().contains(q) ||
+                                c.customerCode.lowercase().contains(q) ||
+                                c.primaryPhone.contains(q) ||
+                                c.cnicNumber.contains(q) ||
+                                c.imei1.contains(q)
+                            matchesFilter && matchesQuery
                         }
-                        val matchesQuery = q.isEmpty() ||
-                            c.fullName.lowercase().contains(q) ||
-                            c.customerCode.lowercase().contains(q) ||
-                            c.primaryPhone.contains(q) ||
-                            c.cnicNumber.contains(q) ||
-                            c.imei1.contains(q)
-                        matchesFilter && matchesQuery
                     }
 
                     if (filtered.isEmpty()) {
@@ -149,10 +158,13 @@ fun CustomerManagementScreen(
                             contentPadding = PaddingValues(bottom = 88.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(filtered, key = { it.id }) { customer ->
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            items(
+                                items = filtered,
+                                key = { it.id },
+                                contentType = { "customer_list_card" }
+                            ) { customer ->
+                                LuxuryGlassCard(
+                                    cornerRadius = 16.dp,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { onSelectCustomer(customer) }

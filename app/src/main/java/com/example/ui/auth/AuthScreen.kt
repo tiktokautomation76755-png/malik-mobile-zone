@@ -5,8 +5,15 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,16 +37,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +58,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,7 +81,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -85,6 +92,20 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.FirebaseInitializer
 import com.example.R
+import com.example.data.model.InstallmentCalculator
+import com.example.data.repository.FinanceRepository
+import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.ChampagneGoldBright
+import com.example.ui.theme.CrispOffWhite
+import com.example.ui.theme.GoldBorderStrong
+import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LuxuryEmerald
+import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.LuxuryGoldButton
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.RoyalMidnightBlack
+import com.example.ui.theme.ThemeToggleIconButton
 import com.example.ui.theme.subtlePressScale
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -94,6 +115,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -104,6 +127,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 enum class LoginRoleHint { ADMIN, CUSTOMER }
+private enum class AdminAuthMode { SIGN_IN, CREATE_ACCOUNT }
+private enum class CustomerAuthMode { PHONE_OTP, EMAIL_PASSWORD }
 
 private const val PLACEHOLDER_CLIENT_ID = "placeholder-client-id.apps.googleusercontent.com"
 private const val CREDENTIAL_TIMEOUT_MS = 25_000L
@@ -116,18 +141,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 private fun resolveWebClientId(context: Context): String? {
-    val candidateResIds = listOf(
-        R.string.default_web_client_id,
-        R.string.firebase_web_client_id,
-        R.string.firebase_fallback_web_client_id
-    )
-    for (resId in candidateResIds) {
-        val value = runCatching { context.getString(resId).trim() }.getOrNull()
-        if (!value.isNullOrBlank() && value != PLACEHOLDER_CLIENT_ID) {
-            return value
-        }
-    }
-    return null
+    val value = runCatching { context.getString(R.string.default_web_client_id).trim() }.getOrNull()
+    return if (!value.isNullOrBlank() && value != PLACEHOLDER_CLIENT_ID) value else null
 }
 
 private fun formatExceptionMessage(prefix: String, error: Throwable): String {
@@ -192,7 +207,8 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: (String?) -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {},
+    ensureAdminUpsert: Boolean = false
 ) {
     if (!FirebaseInitializer.ensureInitialized(context)) {
         onAuthError("Firebase is not initialized yet. Please restart the app.")
@@ -200,7 +216,7 @@ fun onGoogleSignInClicked(
     }
     val clientId = resolveWebClientId(context)
     if (clientId == null) {
-        onAuthError("Google Sign-In configuration missing: valid Web Client ID not found.")
+        onAuthError("Google Sign-In configuration missing.")
         return
     }
 
@@ -218,8 +234,7 @@ fun onGoogleSignInClicked(
                 }
             } catch (primaryError: GetCredentialCancellationException) {
                 throw primaryError
-            } catch (primaryError: NoCredentialException) {
-                Log.w("Auth", "Primary Google sign-in returned NoCredentialException; trying fallback Google ID option", primaryError)
+            } catch (_: NoCredentialException) {
                 val fallbackOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(clientId)
@@ -231,8 +246,7 @@ fun onGoogleSignInClicked(
                 withTimeout(CREDENTIAL_TIMEOUT_MS) {
                     credentialManager.getCredential(activityOrContext, fallbackRequest).credential
                 }
-            } catch (primaryError: GetCredentialException) {
-                Log.w("Auth", "Primary GetSignInWithGoogleOption failed (${primaryError.javaClass.simpleName}); trying fallback Google ID option", primaryError)
+            } catch (_: GetCredentialException) {
                 val fallbackOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(clientId)
@@ -248,43 +262,40 @@ fun onGoogleSignInClicked(
 
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
+                val result = withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
                     FirebaseAuth.getInstance()
                         .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                         .await()
+                }
+                if (ensureAdminUpsert) {
+                    val user = result.user ?: FirebaseAuth.getInstance().currentUser
+                    if (user != null) {
+                        val displayName = user.displayName?.takeIf { it.isNotBlank() }
+                            ?: FinanceRepository.DEFAULT_ADMIN_DISPLAY_NAME
+                        FinanceRepository(context.applicationContext).upsertOwnerAdmin(
+                            uid = user.uid,
+                            email = user.email.orEmpty(),
+                            displayName = displayName,
+                            shopName = displayName
+                        )
+                    }
                 }
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type returned by Google Sign-In.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
-            val msg = if (detail != null) {
-                "Google Sign-In cancelled ($detail). Verify a Google account is active on this device and the app SHA-1 is added in Firebase, or use Email & Password below."
-            } else {
-                "Google Sign-In cancelled. Ensure a Google account is signed in on this device or use Email & Password below."
-            }
-            onAuthCancelled(msg)
-        } catch (e: NoCredentialException) {
-            Log.e("Auth", "No Google credentials available", e)
-            onAuthError(
-                formatExceptionMessage(
-                    "No Google account credential available on this device (try adding a Google account or using Email & Password below)",
-                    e
-                )
-            )
+            Log.w("Auth", "Google Sign-In flow cancelled: ${e.message}", e)
+            onAuthCancelled("Google Sign-In cancelled.")
+        } catch (_: NoCredentialException) {
+            onAuthError("No Google account found on this device. Please sign in with Email & Password.")
         } catch (e: GetCredentialException) {
-            Log.e("Auth", "Credential Manager error", e)
-            onAuthError(formatExceptionMessage("Google Sign-In failed (${e.javaClass.simpleName})", e))
-        } catch (e: TimeoutCancellationException) {
-            Log.e("Auth", "Google Sign-In timed out", e)
-            onAuthError("Google Sign-In timed out waiting for Google Play Services. Check network/Play Services or use Email & Password below.")
+            onAuthError(formatExceptionMessage("Google Sign-In failed", e))
+        } catch (_: TimeoutCancellationException) {
+            onAuthError("Google Sign-In timed out. Check network or sign in with Email & Password.")
         } catch (e: FirebaseAuthException) {
-            Log.e("Auth", "Firebase Auth signInWithCredential failed (${e.errorCode})", e)
-            onAuthError("Firebase Authentication failed (${e.errorCode}): ${e.localizedMessage ?: "Sign-in rejected"}")
+            onAuthError(e.localizedMessage ?: "Sign-in rejected by Firebase Authentication.")
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(formatExceptionMessage("Google Sign-In failed", e))
         }
     }
@@ -296,7 +307,8 @@ fun onEmailPasswordSignInClicked(
     password: String,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    ensureAdminUpsert: Boolean = false
 ) {
     val trimmedEmail = email.trim()
     if (trimmedEmail.isEmpty() || !trimmedEmail.contains("@")) {
@@ -314,21 +326,85 @@ fun onEmailPasswordSignInClicked(
 
     scope.launch {
         try {
-            withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
+            val result = withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
                 FirebaseAuth.getInstance()
                     .signInWithEmailAndPassword(trimmedEmail, password)
                     .await()
             }
+            if (ensureAdminUpsert) {
+                val user = result.user ?: FirebaseAuth.getInstance().currentUser
+                if (user != null) {
+                    val displayName = user.displayName?.takeIf { it.isNotBlank() }
+                        ?: FinanceRepository.DEFAULT_ADMIN_DISPLAY_NAME
+                    FinanceRepository(context.applicationContext).upsertOwnerAdmin(
+                        uid = user.uid,
+                        email = user.email ?: trimmedEmail,
+                        displayName = displayName
+                    )
+                }
+            }
             onAuthSuccess()
-        } catch (e: TimeoutCancellationException) {
-            Log.e("Auth", "Email/Password sign-in timed out", e)
-            onAuthError("Sign-in timed out. Please check your internet connection and try again.")
+        } catch (_: TimeoutCancellationException) {
+            onAuthError("Sign-in timed out. Please check your internet connection.")
         } catch (e: FirebaseAuthException) {
-            Log.e("Auth", "Email/Password sign-in failed (${e.errorCode})", e)
-            onAuthError("Sign-in failed (${e.errorCode}): ${e.localizedMessage ?: "Invalid credentials"}")
+            onAuthError(e.localizedMessage ?: "Invalid email or password.")
         } catch (e: Exception) {
-            Log.e("Auth", "Email/Password sign-in error", e)
             onAuthError(formatExceptionMessage("Email sign-in failed", e))
+        }
+    }
+}
+
+fun onCreateAdminAccountClicked(
+    context: Context,
+    email: String,
+    password: String,
+    shopName: String,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val trimmedShop = shopName.trim()
+    val trimmedEmail = email.trim()
+    if (trimmedShop.isEmpty()) {
+        onAuthError("Please enter your shop name.")
+        return
+    }
+    if (trimmedEmail.isEmpty() || !trimmedEmail.contains("@")) {
+        onAuthError("Please enter a valid email address.")
+        return
+    }
+    if (password.length < 6) {
+        onAuthError("Password must be at least 6 characters.")
+        return
+    }
+    if (!FirebaseInitializer.ensureInitialized(context)) {
+        onAuthError("Firebase is not initialized yet. Please restart the app.")
+        return
+    }
+
+    scope.launch {
+        try {
+            val authResult = withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
+                FirebaseAuth.getInstance()
+                    .createUserWithEmailAndPassword(trimmedEmail, password)
+                    .await()
+            }
+            val uid = authResult.user?.uid
+                ?: FirebaseAuth.getInstance().currentUser?.uid
+                ?: throw IllegalStateException("Shop account created without UID.")
+            FinanceRepository(context.applicationContext).upsertOwnerAdmin(
+                uid = uid,
+                email = trimmedEmail,
+                displayName = trimmedShop,
+                shopName = trimmedShop
+            )
+            onAuthSuccess()
+        } catch (_: TimeoutCancellationException) {
+            onAuthError("Account creation timed out. Please check your internet connection.")
+        } catch (e: FirebaseAuthException) {
+            onAuthError(e.localizedMessage ?: "Could not create shop account.")
+        } catch (e: Exception) {
+            onAuthError(formatExceptionMessage("Could not create shop account", e))
         }
     }
 }
@@ -354,27 +430,44 @@ fun signOutUser(
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit = {},
+    onPortalHintSelected: (LoginRoleHint, String) -> Unit = { _, _ -> },
+    onAuthSuccessWithHint: (LoginRoleHint, String) -> Unit = { _, _ -> onAuthSuccess() }
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val isDark = LocalIsDarkTheme.current
 
     var selectedHint by remember { mutableStateOf(LoginRoleHint.ADMIN) }
-    var isGoogleLoading by remember { mutableStateOf(false) }
-    var isEmailLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var adminAuthMode by remember { mutableStateOf(AdminAuthMode.SIGN_IN) }
+    var customerAuthMode by remember { mutableStateOf(CustomerAuthMode.PHONE_OTP) }
 
+    var shopNameInput by remember { mutableStateOf("") }
     var emailInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
 
-    val isBusy = isGoogleLoading || isEmailLoading
+    var customerPhoneInput by remember { mutableStateOf("") }
+    var customerOtpCode by remember { mutableStateOf("") }
+    var customerOtpVerificationId by remember { mutableStateOf("") }
+    var customerSentPhoneE164 by remember { mutableStateOf("") }
+    var customerAutoCredential by remember { mutableStateOf<PhoneAuthCredential?>(null) }
+
+    var isGoogleLoading by remember { mutableStateOf(false) }
+    var isEmailLoading by remember { mutableStateOf(false) }
+    var isOtpSending by remember { mutableStateOf(false) }
+    var isOtpVerifying by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    val isBusy = isGoogleLoading || isEmailLoading || isOtpSending || isOtpVerifying
 
     fun surfaceError(message: String) {
         errorMessage = message
+        statusMessage = null
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         scope.launch {
             snackbarHostState.showSnackbar(
@@ -409,15 +502,33 @@ fun AuthScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Hero Banner
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SMART MOBILE FINANCE",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    ThemeToggleIconButton()
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Royal Midnight Black & Champagne Gold Hero Card
                 Box(
                     modifier = Modifier
                         .widthIn(max = 560.dp)
                         .fillMaxWidth()
-                        .height(210.dp)
+                        .height(186.dp)
                         .clip(RoundedCornerShape(24.dp))
                 ) {
                     Image(
@@ -431,7 +542,7 @@ fun AuthScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color(0x550B3B2E), Color(0xDD0B3B2E))
+                                    colors = listOf(Color(0x8807090F), Color(0xEC07090F))
                                 )
                             )
                             .padding(20.dp)
@@ -439,63 +550,73 @@ fun AuthScreen(
                         Column(
                             modifier = Modifier.align(Alignment.BottomStart)
                         ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiary,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = "PAKISTAN INSTALLMENT & DCA PLATFORM",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF231800),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(10.dp))
                             Text(
                                 text = "Smart Mobile Finance",
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = Color.White,
+                                color = CrispOffWhite,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Unified portal for Business Owners & Financed Customers",
+                                text = "Installment Management & Device Protection",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFD5F2E5)
+                                color = ChampagneGoldBright
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
 
-                Card(
+                LuxuryGlassCard(
                     modifier = Modifier
                         .widthIn(max = 560.dp)
                         .fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    cornerRadius = 24.dp,
+                    borderColor = GoldBorderStrong
                 ) {
                     Column(
                         modifier = Modifier.padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
-                            text = "Select Sign-In Portal",
-                            style = MaterialTheme.typography.titleLarge
+                            text = "Sign In",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
                         )
 
+                        // Shop Owner vs Customer Switcher
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FilterChip(
                                 selected = selectedHint == LoginRoleHint.ADMIN,
-                                onClick = { selectedHint = LoginRoleHint.ADMIN },
-                                label = { Text("Admin Owner") },
+                                onClick = {
+                                    selectedHint = LoginRoleHint.ADMIN
+                                    errorMessage = null
+                                    statusMessage = null
+                                },
+                                label = {
+                                    Text(
+                                        "Shop Owner",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
                                 },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedHint == LoginRoleHint.ADMIN,
+                                    selectedBorderColor = ChampagneGold
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -504,11 +625,33 @@ fun AuthScreen(
                             )
                             FilterChip(
                                 selected = selectedHint == LoginRoleHint.CUSTOMER,
-                                onClick = { selectedHint = LoginRoleHint.CUSTOMER },
-                                label = { Text("Customer") },
+                                onClick = {
+                                    selectedHint = LoginRoleHint.CUSTOMER
+                                    adminAuthMode = AdminAuthMode.SIGN_IN
+                                    errorMessage = null
+                                    statusMessage = null
+                                },
+                                label = {
+                                    Text(
+                                        "Customer",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(Icons.Default.PhoneAndroid, contentDescription = null)
                                 },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = LuxuryEmerald,
+                                    selectedLeadingIconColor = LuxuryEmerald
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedHint == LoginRoleHint.CUSTOMER,
+                                    selectedBorderColor = LuxuryEmerald
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -517,36 +660,132 @@ fun AuthScreen(
                             )
                         }
 
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        // Sub-switcher: Sign In / Create Shop Account (Owner) OR Mobile OTP / Email (Customer)
+                        AnimatedContent(
+                            targetState = selectedHint,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "portal_mode_switcher"
+                        ) { hint ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, GoldHairlineBorder)
                             ) {
-                                Icon(
-                                    imageVector = if (selectedHint == LoginRoleHint.ADMIN) {
-                                        Icons.Default.VerifiedUser
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (hint == LoginRoleHint.ADMIN) {
+                                        val isSignIn = adminAuthMode == AdminAuthMode.SIGN_IN
+                                        Surface(
+                                            color = if (isSignIn) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !isBusy) {
+                                                    adminAuthMode = AdminAuthMode.SIGN_IN
+                                                    errorMessage = null
+                                                    statusMessage = null
+                                                }
+                                                .testTag("admin_mode_sign_in")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "Sign In",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isSignIn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            color = if (!isSignIn) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !isBusy) {
+                                                    adminAuthMode = AdminAuthMode.CREATE_ACCOUNT
+                                                    errorMessage = null
+                                                    statusMessage = null
+                                                }
+                                                .testTag("admin_mode_create_account")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "Create Shop Account",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = if (!isSignIn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
                                     } else {
-                                        Icons.Default.Lock
-                                    },
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    text = if (selectedHint == LoginRoleHint.ADMIN) {
-                                        "Business owners sign in with their authorized Google or Email account. Permissions are strictly verified by Firestore security rules."
-                                    } else {
-                                        "Customers sign in using the Gmail or Email registered on their installment contract. You can only view your own installments, agreement, and device status."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                        val isPhoneOtp = customerAuthMode == CustomerAuthMode.PHONE_OTP
+                                        Surface(
+                                            color = if (isPhoneOtp) LuxuryEmerald else Color.Transparent,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !isBusy) {
+                                                    customerAuthMode = CustomerAuthMode.PHONE_OTP
+                                                    errorMessage = null
+                                                    statusMessage = null
+                                                }
+                                                .testTag("customer_mode_phone_otp")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "Mobile (+92) OTP",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isPhoneOtp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            color = if (!isPhoneOtp) LuxuryEmerald else Color.Transparent,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !isBusy) {
+                                                    customerAuthMode = CustomerAuthMode.EMAIL_PASSWORD
+                                                    errorMessage = null
+                                                    statusMessage = null
+                                                }
+                                                .testTag("customer_mode_email")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "Email & Password",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (!isPhoneOtp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        }
+
+                        if (selectedHint == LoginRoleHint.CUSTOMER) {
+                            Text(
+                                text = "Use the verified +92 mobile number or email created by your shop owner.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         errorMessage?.let { msg ->
@@ -566,171 +805,436 @@ fun AuthScreen(
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                focusManager.clearFocus()
-                                errorMessage = null
-                                isGoogleLoading = true
-                                onGoogleSignInClicked(
+                        statusMessage?.let { msg ->
+                            Surface(
+                                color = LuxuryEmerald.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = msg,
+                                    color = LuxuryEmerald,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp)
+                                )
+                            }
+                        }
+
+                        val submitEmailAction = {
+                            focusManager.clearFocus()
+                            errorMessage = null
+                            statusMessage = null
+                            isEmailLoading = true
+                            val targetHint = selectedHint
+                            val targetShopName = if (targetHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT) {
+                                shopNameInput.trim()
+                            } else ""
+                            onPortalHintSelected(targetHint, targetShopName)
+                            if (targetHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT) {
+                                onCreateAdminAccountClicked(
                                     context = context,
-                                    credentialManager = credentialManager,
+                                    email = emailInput,
+                                    password = passwordInput,
+                                    shopName = targetShopName,
                                     onAuthSuccess = {
-                                        isGoogleLoading = false
-                                        onAuthSuccess()
+                                        isEmailLoading = false
+                                        onAuthSuccessWithHint(LoginRoleHint.ADMIN, targetShopName)
                                     },
                                     onAuthError = { msg ->
-                                        isGoogleLoading = false
+                                        isEmailLoading = false
+                                        surfaceError(msg)
+                                    },
+                                    scope = scope
+                                )
+                            } else {
+                                onEmailPasswordSignInClicked(
+                                    context = context,
+                                    email = emailInput,
+                                    password = passwordInput,
+                                    onAuthSuccess = {
+                                        isEmailLoading = false
+                                        onAuthSuccessWithHint(targetHint, targetShopName)
+                                    },
+                                    onAuthError = { msg ->
+                                        isEmailLoading = false
                                         surfaceError(msg)
                                     },
                                     scope = scope,
-                                    onAuthCancelled = { msg ->
-                                        isGoogleLoading = false
-                                        if (!msg.isNullOrBlank()) {
-                                            surfaceError(msg)
-                                        }
-                                    }
-                                )
-                            },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .subtlePressScale()
-                                .testTag("google_sign_in_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary
-                            ),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            if (isGoogleLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("Signing in with Google...")
-                            } else {
-                                Text(
-                                    text = "Sign in with Google",
-                                    style = MaterialTheme.typography.titleMedium
+                                    ensureAdminUpsert = (targetHint == LoginRoleHint.ADMIN)
                                 )
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            HorizontalDivider(modifier = Modifier.weight(1f))
-                            Text(
-                                text = "OR EMAIL BACKUP",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            HorizontalDivider(modifier = Modifier.weight(1f))
-                        }
-
-                        val submitEmailSignIn = {
+                        val submitPhoneOtpSignIn = { credential: PhoneAuthCredential? ->
                             focusManager.clearFocus()
                             errorMessage = null
-                            isEmailLoading = true
-                            onEmailPasswordSignInClicked(
-                                context = context,
-                                email = emailInput,
-                                password = passwordInput,
-                                onAuthSuccess = {
-                                    isEmailLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isEmailLoading = false
-                                    surfaceError(msg)
-                                },
-                                scope = scope
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = emailInput,
-                            onValueChange = { emailInput = it },
-                            label = { Text("Email Address") },
-                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-                            singleLine = true,
-                            enabled = !isBusy,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Email,
-                                imeAction = ImeAction.Next
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("email_sign_in_input")
-                        )
-
-                        OutlinedTextField(
-                            value = passwordInput,
-                            onValueChange = { passwordInput = it },
-                            label = { Text("Password") },
-                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = { passwordVisible = !passwordVisible },
-                                    modifier = Modifier.testTag("toggle_password_visibility_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                            isOtpVerifying = true
+                            onPortalHintSelected(LoginRoleHint.CUSTOMER, "")
+                            scope.launch {
+                                try {
+                                    val finalCred = credential ?: PhoneAuthProvider.getCredential(
+                                        customerOtpVerificationId,
+                                        customerOtpCode.trim()
                                     )
+                                    withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
+                                        FirebaseAuth.getInstance()
+                                            .signInWithCredential(finalCred)
+                                            .await()
+                                    }
+                                    isOtpVerifying = false
+                                    onAuthSuccessWithHint(LoginRoleHint.CUSTOMER, "")
+                                } catch (e: Exception) {
+                                    isOtpVerifying = false
+                                    surfaceError(e.localizedMessage ?: "Invalid OTP code. Please try again.")
                                 }
-                            },
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            singleLine = true,
-                            enabled = !isBusy,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = { submitEmailSignIn() }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("password_sign_in_input")
-                        )
-
-                        OutlinedButton(
-                            onClick = submitEmailSignIn,
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .subtlePressScale()
-                                .testTag("email_sign_in_button"),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            if (isEmailLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("Signing in...")
-                            } else {
-                                Text(
-                                    text = "Sign in with Email & Password",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
                             }
                         }
 
-                        Text(
-                            text = "Role routing is enforced automatically by Cloud Firestore backend rules after authentication.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (selectedHint == LoginRoleHint.CUSTOMER && customerAuthMode == CustomerAuthMode.PHONE_OTP) {
+                            val normalizedPreview = remember(customerPhoneInput) {
+                                InstallmentCalculator.normalizePakistanE164Phone(customerPhoneInput)
+                            }
+                            OutlinedTextField(
+                                value = customerPhoneInput,
+                                onValueChange = {
+                                    customerPhoneInput = it
+                                    errorMessage = null
+                                },
+                                label = { Text("Mobile Number (+92 3XX XXXXXXX)") },
+                                placeholder = { Text("03001234567 or +923001234567") },
+                                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Phone,
+                                    imeAction = ImeAction.Done
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("customer_phone_input")
+                            )
+                            if (normalizedPreview.isNotBlank()) {
+                                Text(
+                                    text = "Format: $normalizedPreview",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = if (InstallmentCalculator.isValidPakistanMobile(normalizedPreview)) LuxuryEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    errorMessage = null
+                                    statusMessage = null
+                                    val activity = context.findActivity()
+                                    if (activity == null) {
+                                        surfaceError("Unable to open SMS verification from this screen context.")
+                                        return@OutlinedButton
+                                    }
+                                    if (!FirebaseInitializer.ensureInitialized(context)) {
+                                        surfaceError("Firebase is not initialized yet.")
+                                        return@OutlinedButton
+                                    }
+                                    isOtpSending = true
+                                    FinanceRepository(context.applicationContext).sendPhoneOtp(
+                                        activity = activity,
+                                        useSecondaryApp = false,
+                                        rawPhone = customerPhoneInput,
+                                        onCodeSent = { verId, phoneE164 ->
+                                            isOtpSending = false
+                                            customerOtpVerificationId = verId
+                                            customerSentPhoneE164 = phoneE164
+                                            customerAutoCredential = null
+                                            statusMessage = "6-digit SMS OTP sent to $phoneE164."
+                                        },
+                                        onAutoVerified = { cred, phoneE164 ->
+                                            isOtpSending = false
+                                            customerAutoCredential = cred
+                                            customerSentPhoneE164 = phoneE164
+                                            statusMessage = "Number $phoneE164 verified automatically. Signing in..."
+                                            submitPhoneOtpSignIn(cred)
+                                        },
+                                        onError = { err ->
+                                            isOtpSending = false
+                                            surfaceError(err)
+                                        }
+                                    )
+                                },
+                                enabled = !isBusy && InstallmentCalculator.isValidPakistanMobile(customerPhoneInput),
+                                border = BorderStroke(1.dp, LuxuryEmerald),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("customer_send_otp_button")
+                            ) {
+                                if (isOtpSending) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = LuxuryEmerald
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Sending OTP...", color = LuxuryEmerald)
+                                } else {
+                                    Icon(Icons.Default.Sms, contentDescription = null, tint = LuxuryEmerald)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (customerOtpVerificationId.isBlank()) "Send SMS OTP" else "Resend OTP",
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = LuxuryEmerald
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(visible = customerOtpVerificationId.isNotBlank() || customerAutoCredential != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    OutlinedTextField(
+                                        value = customerOtpCode,
+                                        onValueChange = { customerOtpCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                                        label = { Text("6-Digit OTP Code") },
+                                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                        singleLine = true,
+                                        enabled = !isBusy,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("customer_otp_input")
+                                    )
+                                    LuxuryGoldButton(
+                                        onClick = { submitPhoneOtpSignIn(customerAutoCredential) },
+                                        enabled = !isBusy && (customerAutoCredential != null || customerOtpCode.length == 6),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(54.dp)
+                                            .testTag("customer_verify_otp_button")
+                                    ) {
+                                        if (isOtpVerifying) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                color = if (isDark) RoyalMidnightBlack else Color.White,
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("Verifying...", fontWeight = FontWeight.Bold)
+                                        } else {
+                                            Text(
+                                                text = "Verify OTP & Sign In",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    if (customerSentPhoneE164.isNotBlank()) {
+                                        TextButton(
+                                            onClick = {
+                                                customerOtpVerificationId = ""
+                                                customerOtpCode = ""
+                                                customerAutoCredential = null
+                                                statusMessage = null
+                                            }
+                                        ) {
+                                            Text("Change Mobile Number ($customerSentPhoneE164)")
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            AnimatedVisibility(
+                                visible = selectedHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT
+                            ) {
+                                OutlinedTextField(
+                                    value = shopNameInput,
+                                    onValueChange = { shopNameInput = it },
+                                    label = { Text("Shop Name") },
+                                    placeholder = { Text("e.g. Apex Mobile Center") },
+                                    leadingIcon = { Icon(Icons.Default.Storefront, contentDescription = null) },
+                                    singleLine = true,
+                                    enabled = !isBusy,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_display_name_input")
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = emailInput,
+                                onValueChange = { emailInput = it },
+                                label = {
+                                    Text(
+                                        if (selectedHint == LoginRoleHint.CUSTOMER) "Customer Email"
+                                        else "Email Address"
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("email_sign_in_input")
+                            )
+
+                            OutlinedTextField(
+                                value = passwordInput,
+                                onValueChange = { passwordInput = it },
+                                label = {
+                                    Text(
+                                        if (selectedHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT) {
+                                            "Password (min 6 characters)"
+                                        } else {
+                                            "Password"
+                                        }
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.testTag("toggle_password_visibility_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { submitEmailAction() }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("password_sign_in_input")
+                            )
+
+                            LuxuryGoldButton(
+                                onClick = submitEmailAction,
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("email_sign_in_button")
+                            ) {
+                                if (isEmailLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = if (isDark) RoyalMidnightBlack else Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = if (selectedHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT) {
+                                            "Creating Account..."
+                                        } else {
+                                            "Signing In..."
+                                        },
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Text(
+                                        text = when {
+                                            selectedHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT ->
+                                                "Create Shop Account"
+                                            selectedHint == LoginRoleHint.CUSTOMER ->
+                                                "Sign In to Customer Portal"
+                                            else ->
+                                                "Sign In"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!(selectedHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = GoldHairlineBorder)
+                                Text(
+                                    text = "OR",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = GoldHairlineBorder)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    errorMessage = null
+                                    statusMessage = null
+                                    isGoogleLoading = true
+                                    val targetHint = selectedHint
+                                    onPortalHintSelected(targetHint, "")
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            isGoogleLoading = false
+                                            onAuthSuccessWithHint(targetHint, "")
+                                        },
+                                        onAuthError = { msg ->
+                                            isGoogleLoading = false
+                                            surfaceError(msg)
+                                        },
+                                        scope = scope,
+                                        onAuthCancelled = { msg ->
+                                            isGoogleLoading = false
+                                            if (!msg.isNullOrBlank()) {
+                                                surfaceError(msg)
+                                            }
+                                        },
+                                        ensureAdminUpsert = (targetHint == LoginRoleHint.ADMIN)
+                                    )
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .subtlePressScale()
+                                    .testTag("google_sign_in_button"),
+                                border = BorderStroke(1.dp, GoldBorderStrong),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                if (isGoogleLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Connecting Google...")
+                                } else {
+                                    Text(
+                                        text = "Sign in with Google",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -4,11 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import com.example.data.model.CustomerDocType
+import com.example.data.model.CustomerDocument
 import com.example.data.model.CustomerRecord
+import com.example.data.model.ExpenseRecord
 import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentRecord
+import com.example.util.ImageCompressor
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -248,6 +253,277 @@ object ReportExporter {
             sb.append("</Workbook>")
 
             val file = File(getExportsDir(context), "SmartMobileFinance_Ledger_${System.currentTimeMillis()}.xls")
+            file.writeText(sb.toString())
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun exportInstallmentAgreementPdf(
+        context: Context,
+        shopName: String,
+        customer: CustomerRecord,
+        documents: List<CustomerDocument>
+    ): Result<File> {
+        return try {
+            val doc = PdfDocument()
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
+
+            val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }
+            val titlePaint = Paint().apply {
+                color = Color.rgb(11, 20, 38)
+                textSize = 18f
+                isFakeBoldText = true
+            }
+            val sectionPaint = Paint().apply {
+                color = Color.rgb(180, 138, 30)
+                textSize = 12f
+                isFakeBoldText = true
+            }
+            val bodyPaint = Paint().apply {
+                color = Color.rgb(25, 32, 44)
+                textSize = 10.5f
+            }
+
+            var y = 44f
+            canvas.drawText(effectiveShop.uppercase(Locale.US), 36f, y, titlePaint)
+            y += 18f
+            canvas.drawText("MOBILE INSTALLMENT & DEVICE PROTECTION AGREEMENT (${customer.agreementVersion})", 36f, y, sectionPaint)
+            y += 18f
+            canvas.drawText("Account: ${customer.customerCode} | Date: ${formatTimestamp(customer.saleDateEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis())}", 36f, y, bodyPaint)
+            y += 22f
+
+            // Customer Photo thumbnail top-right
+            val photoDoc = documents.firstOrNull { it.docType == CustomerDocType.CUSTOMER_PHOTO.name }
+            if (photoDoc != null) {
+                ImageCompressor.decodeBase64ToBitmap(photoDoc.base64Data, 240)?.let { bmp ->
+                    canvas.drawBitmap(bmp, null, Rect(465, 40, 555, 130), null)
+                    bmp.recycle()
+                }
+            }
+
+            canvas.drawText("1. CUSTOMER & GUARANTOR DETAILS", 36f, y, sectionPaint)
+            y += 16f
+            val (gName, gPhone) = InstallmentCalculator.parseGuarantorContact(customer.emergencyContact)
+            listOf(
+                "Customer Name: ${customer.fullName} | Father: ${customer.fatherName}",
+                "CNIC: ${customer.cnicNumber} | Mobile: ${customer.primaryPhone}",
+                "Address: ${customer.address.take(80)}",
+                "Guarantor (Zamin): ${gName.ifBlank { "N/A" }} | Phone: ${gPhone.ifBlank { "N/A" }}"
+            ).forEach {
+                canvas.drawText(it, 36f, y, bodyPaint)
+                y += 15f
+            }
+
+            y += 10f
+            canvas.drawText("2. DEVICE & FINANCIAL SCHEDULE", 36f, y, sectionPaint)
+            y += 16f
+            listOf(
+                "Mobile: ${customer.mobileBrand} ${customer.mobileModel} (${customer.deviceConditionType})",
+                "IMEI 1: ${customer.imei1} | Serial: ${customer.serialNumber}",
+                "Total Plan Price: ${InstallmentCalculator.formatPkr(customer.totalPricePkr)} | Down Payment: ${InstallmentCalculator.formatPkr(customer.downPaymentPkr)}",
+                "Monthly Installment: ${InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr)} x ${customer.totalInstallments} months",
+                "Due Day: ${customer.dueDayOfMonth} of month | Grace Period: ${customer.gracePeriodDays} day(s)",
+                "Total Paid: ${InstallmentCalculator.formatPkr(customer.totalPaidPkr)} | Remaining: ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}"
+            ).forEach {
+                canvas.drawText(it, 36f, y, bodyPaint)
+                y += 15f
+            }
+
+            y += 10f
+            canvas.drawText("3. KEY PROTECTION TERMS", 36f, y, sectionPaint)
+            y += 16f
+            listOf(
+                "• Device remains protected under financed management until remaining balance reaches PKR 0.",
+                "• Overdue installments past the grace period may trigger automated device restriction until payment.",
+                "• Upon full settlement (PKR 0), an official NOC is issued and all restrictions are removed."
+            ).forEach {
+                canvas.drawText(it, 36f, y, bodyPaint)
+                y += 14f
+            }
+
+            // CNIC thumbnails
+            val cnicFront = documents.firstOrNull { it.docType == CustomerDocType.CNIC_FRONT.name }
+            val cnicBack = documents.firstOrNull { it.docType == CustomerDocType.CNIC_BACK.name }
+            if (cnicFront != null || cnicBack != null) {
+                y += 14f
+                canvas.drawText("4. VERIFIED KYC SCANS", 36f, y, sectionPaint)
+                y += 10f
+                val imgTop = y.toInt()
+                val imgBottom = imgTop + 115
+                cnicFront?.let { docItem ->
+                    ImageCompressor.decodeBase64ToBitmap(docItem.base64Data, 360)?.let { bmp ->
+                        canvas.drawBitmap(bmp, null, Rect(36, imgTop, 250, imgBottom), null)
+                        bmp.recycle()
+                    }
+                }
+                cnicBack?.let { docItem ->
+                    ImageCompressor.decodeBase64ToBitmap(docItem.base64Data, 360)?.let { bmp ->
+                        canvas.drawBitmap(bmp, null, Rect(275, imgTop, 489, imgBottom), null)
+                        bmp.recycle()
+                    }
+                }
+                y = imgBottom + 24f
+            } else {
+                y += 20f
+            }
+
+            canvas.drawText("CUSTOMER DIGITAL SIGNATURE", 36f, y, sectionPaint)
+            y += 10f
+            val sigDoc = documents.firstOrNull { it.docType == CustomerDocType.CUSTOMER_SIGNATURE.name }
+            if (sigDoc != null) {
+                ImageCompressor.decodeBase64ToBitmap(sigDoc.base64Data, 360)?.let { bmp ->
+                    val top = y.toInt().coerceAtMost(720)
+                    canvas.drawBitmap(bmp, null, Rect(36, top, 256, top + 85), null)
+                    bmp.recycle()
+                    y = (top + 100).toFloat()
+                }
+            } else {
+                canvas.drawText(
+                    if (customer.agreementSigned) "Digitally Accepted (${formatTimestamp(customer.agreementSignedEpochMs)})"
+                    else "Pending Customer Signature",
+                    36f,
+                    y + 14f,
+                    bodyPaint
+                )
+            }
+
+            doc.finishPage(page)
+            val file = File(getExportsDir(context), "Agreement_${customer.customerCode}.pdf")
+            FileOutputStream(file).use { out -> doc.writeTo(out) }
+            doc.close()
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun exportNocClearancePdf(
+        context: Context,
+        shopName: String,
+        customer: CustomerRecord
+    ): Result<File> {
+        if (customer.remainingBalancePkr > 0L) {
+            return Result.failure(
+                IllegalStateException("NOC can only be issued after remaining balance reaches PKR 0.")
+            )
+        }
+        return try {
+            val doc = PdfDocument()
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 520, 1).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
+
+            val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }
+            val titlePaint = Paint().apply {
+                color = Color.rgb(16, 185, 129)
+                textSize = 20f
+                isFakeBoldText = true
+            }
+            val subtitlePaint = Paint().apply {
+                color = Color.rgb(180, 138, 30)
+                textSize = 13f
+                isFakeBoldText = true
+            }
+            val bodyPaint = Paint().apply {
+                color = Color.rgb(22, 34, 30)
+                textSize = 11.5f
+            }
+
+            var y = 52f
+            canvas.drawText("NO OBJECTION & CLEARANCE CERTIFICATE (NOC)", 36f, y, titlePaint)
+            y += 22f
+            canvas.drawText("Issued by: $effectiveShop | Date: ${formatTimestamp()}", 36f, y, subtitlePaint)
+            y += 28f
+
+            listOf(
+                "This certifies that the installment financing agreement below is 100% PAID IN FULL:",
+                "",
+                "Customer Name: ${customer.fullName}",
+                "Account Code: ${customer.customerCode}",
+                "CNIC Number: ${customer.cnicNumber}",
+                "Mobile Handset: ${customer.mobileBrand} ${customer.mobileModel}",
+                "IMEI 1: ${customer.imei1} | Serial: ${customer.serialNumber}",
+                "Total Plan Amount: ${InstallmentCalculator.formatPkr(customer.totalPricePkr)}",
+                "Total Paid: ${InstallmentCalculator.formatPkr(customer.totalPaidPkr)}",
+                "Remaining Balance: PKR 0 (CLEARED)",
+                "",
+                "All device financing locks and management obligations have been permanently released.",
+                "Ownership rights vest solely with the customer named above."
+            ).forEach { line ->
+                canvas.drawText(line, 36f, y, bodyPaint)
+                y += 20f
+            }
+
+            doc.finishPage(page)
+            val file = File(getExportsDir(context), "NOC_${customer.customerCode}.pdf")
+            FileOutputStream(file).use { out -> doc.writeTo(out) }
+            doc.close()
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun exportBusinessKhataCsv(
+        context: Context,
+        customers: List<CustomerRecord>,
+        payments: List<PaymentRecord>,
+        expenses: List<ExpenseRecord>
+    ): Result<File> {
+        return try {
+            fun csvEsc(s: String): String = "\"${s.replace("\"", "\"\"")}\""
+            val sb = StringBuilder()
+            sb.appendLine("SECTION,CODE/RECEIPT,NAME/TITLE,DETAILS,PURCHASE_COST_PKR,AMOUNT_PKR,REMAINING_PKR,STATUS,DATE")
+            customers.forEach { c ->
+                sb.appendLine(
+                    listOf(
+                        "SALE",
+                        csvEsc(c.customerCode),
+                        csvEsc(c.fullName),
+                        csvEsc("${c.mobileBrand} ${c.mobileModel} (${c.imei1})"),
+                        c.purchaseCostPkr.toString(),
+                        c.totalPricePkr.toString(),
+                        c.remainingBalancePkr.toString(),
+                        csvEsc(c.financingStatus),
+                        csvEsc(formatTimestamp(c.saleDateEpochMs))
+                    ).joinToString(",")
+                )
+            }
+            payments.forEach { p ->
+                sb.appendLine(
+                    listOf(
+                        "PAYMENT",
+                        csvEsc(p.receiptNumber),
+                        csvEsc(p.customerName),
+                        csvEsc("${p.paymentMethod} ${p.referenceNumber}".trim()),
+                        "0",
+                        p.amountPkr.toString(),
+                        p.lateFeePkr.toString(),
+                        csvEsc(p.verificationStatus),
+                        csvEsc(formatTimestamp(p.paidAtEpochMs))
+                    ).joinToString(",")
+                )
+            }
+            expenses.forEach { e ->
+                sb.appendLine(
+                    listOf(
+                        "EXPENSE",
+                        csvEsc(e.category),
+                        csvEsc(e.title),
+                        csvEsc(e.notes),
+                        "0",
+                        "-${e.amountPkr}",
+                        "0",
+                        "RECORDED",
+                        csvEsc(formatTimestamp(e.spentAtEpochMs))
+                    ).joinToString(",")
+                )
+            }
+            val file = File(getExportsDir(context), "ShopKhata_${System.currentTimeMillis()}.csv")
             file.writeText(sb.toString())
             Result.success(file)
         } catch (e: Exception) {

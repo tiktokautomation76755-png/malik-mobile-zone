@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddCard
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Description
@@ -69,6 +70,7 @@ import com.example.data.model.CustomerRecord
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PaymentVerificationStatus
 import com.example.export.ReportExporter
@@ -76,11 +78,13 @@ import com.example.export.StorageHealthStats
 import com.example.location.LocationTrackingManager
 import com.example.ui.components.GpsCoordinateRadarCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.buildWhatsAppIntent
 import com.example.ui.components.formatDateTime
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
 import com.example.ui.theme.BrandLoadingView
 import com.example.ui.theme.DashboardShimmerSkeleton
+import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
 import java.io.File
@@ -98,7 +102,9 @@ fun PaymentsScreen(
     onCorrectPayment: (PaymentRecord, CustomerRecord, Long, String) -> Unit,
     requestedTab: String? = null,
     onConsumeRequestedTab: () -> Unit = {},
-    onActionMessage: (String) -> Unit = {}
+    onActionMessage: (String) -> Unit = {},
+    shopName: String = "Smart Mobile Finance",
+    onRecordPaymentDetailed: ((CustomerRecord, Long, PaymentMethod, String, String, Boolean, Long, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(requestedTab ?: "ALL") } // ALL, PENDING, AUDIT
@@ -146,15 +152,23 @@ fun PaymentsScreen(
         }
         Spacer(Modifier.height(10.dp))
 
-        val pendingCount = (paymentsState as? UiState.Success)?.data?.count {
-            it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name
-        } ?: 0
-        val tabItems = listOf("ALL" to "All Receipts", "PENDING" to "Pending Verify ($pendingCount)", "AUDIT" to "Audit Logs")
+        val pendingCount = remember(paymentsState) {
+            (paymentsState as? UiState.Success)?.data?.count {
+                it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name
+            } ?: 0
+        }
+        val tabItems = remember(pendingCount) {
+            listOf("ALL" to "All Receipts", "PENDING" to "Pending Verify ($pendingCount)", "AUDIT" to "Audit Logs")
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(tabItems) { (key, label) ->
+            items(
+                items = tabItems,
+                key = { (key, _) -> key },
+                contentType = { "payments_tab_chip" }
+            ) { (key, label) ->
                 FilterChip(
                     selected = activeTab == key,
                     onClick = { activeTab = key },
@@ -184,8 +198,12 @@ fun PaymentsScreen(
                             contentPadding = PaddingValues(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(logs, key = { it.id }) { log ->
-                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            items(
+                                items = logs,
+                                key = { it.id },
+                                contentType = { "audit_log_card" }
+                            ) { log ->
+                                LuxuryGlassCard(cornerRadius = 16.dp) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text(log.action, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
@@ -211,8 +229,10 @@ fun PaymentsScreen(
                     Text(paymentsState.message, color = MaterialTheme.colorScheme.error)
                 }
                 is UiState.Success -> {
-                    val list = paymentsState.data.filter {
-                        if (activeTab == "PENDING") it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name else true
+                    val list = remember(paymentsState.data, activeTab) {
+                        paymentsState.data.filter {
+                            if (activeTab == "PENDING") it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name else true
+                        }
                     }
                     if (list.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -226,9 +246,13 @@ fun PaymentsScreen(
                             contentPadding = PaddingValues(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(list, key = { it.id }) { payment ->
+                            items(
+                                items = list,
+                                key = { it.id },
+                                contentType = { "payment_record_card" }
+                            ) { payment ->
                                 val cust = customersById[payment.customerId]
-                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                LuxuryGlassCard(cornerRadius = 16.dp) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Column(Modifier.weight(1f)) {
@@ -285,6 +309,32 @@ fun PaymentsScreen(
                                                     Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
                                                     Text("Receipt", maxLines = 1)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val receiptText = InstallmentCalculator.formatWhatsAppPaymentReceipt(
+                                                            PaymentReceiptSummary(
+                                                                shopName = shopName,
+                                                                customerName = cust.fullName,
+                                                                customerPhone = cust.primaryPhone,
+                                                                mobileDevice = "${cust.mobileBrand} ${cust.mobileModel}".trim(),
+                                                                paidAmountPkr = payment.amountPkr,
+                                                                remainingBalancePkr = cust.remainingBalancePkr,
+                                                                nextDueEpochMs = cust.nextPaymentDateEpochMs,
+                                                                receiptNumber = payment.receiptNumber
+                                                            )
+                                                        )
+                                                        launchActivitySafely(
+                                                            context,
+                                                            buildWhatsAppIntent(cust.primaryPhone, receiptText),
+                                                            onActionMessage
+                                                        )
+                                                    },
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("WhatsApp", maxLines = 1)
                                                 }
                                             }
                                         }
@@ -358,6 +408,15 @@ fun PaymentsScreen(
             onConfirm = { amount, method, ref, notes, verify ->
                 paymentTargetCustomer = null
                 onRecordPayment(target, amount, method, ref, notes, verify)
+            },
+            onConfirmDetailed = { amount, method, ref, notes, verify, lateFee, isPartial ->
+                paymentTargetCustomer = null
+                val detailed = onRecordPaymentDetailed
+                if (detailed != null) {
+                    detailed(target, amount, method, ref, notes, verify, lateFee, isPartial)
+                } else {
+                    onRecordPayment(target, amount, method, ref, notes, verify)
+                }
             }
         )
     }
@@ -427,8 +486,8 @@ fun GpsTrackingScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                item(key = "gps_fleet_header", contentType = "header_card") {
+                    LuxuryGlassCard(cornerRadius = 18.dp) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Fleet GPS & Online Telemetry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(
@@ -446,14 +505,18 @@ fun GpsTrackingScreen(
                 }
 
                 if (customers.isEmpty()) {
-                    item {
+                    item(key = "gps_fleet_empty", contentType = "empty_state") {
                         Text("No active customers registered yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
-                    items(customers, key = { it.id }) { cust ->
+                    items(
+                        items = customers,
+                        key = { "gps_${it.id}" },
+                        contentType = { "gps_customer_card" }
+                    ) { cust ->
                         val isOnline = cust.lastOnlineEpochMs > 0L && (now - cust.lastOnlineEpochMs) <= fifteenMinsMs
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        LuxuryGlassCard(
+                            cornerRadius = 16.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -519,7 +582,8 @@ fun ReportsAndStorageScreen(
     onCleanCache: (List<CustomerRecord>, List<PaymentRecord>) -> Unit,
     onExportPdf: (List<CustomerRecord>, List<PaymentRecord>) -> File?,
     onExportExcel: (List<CustomerRecord>, List<PaymentRecord>) -> File?,
-    onActionMessage: (String) -> Unit = {}
+    onActionMessage: (String) -> Unit = {},
+    onExportKhataCsv: ((List<CustomerRecord>, List<PaymentRecord>) -> File?)? = null
 ) {
     val context = LocalContext.current
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
@@ -552,8 +616,8 @@ fun ReportsAndStorageScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        item(key = "reports_summary_card", contentType = "report_summary") {
+            LuxuryGlassCard(cornerRadius = 18.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Financial & Fleet Performance Report", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     ReportRow("Today's Mobile Sales", InstallmentCalculator.formatPkr(dailySalesPkr))
@@ -599,12 +663,31 @@ fun ReportsAndStorageScreen(
                             Text("Export Excel")
                         }
                     }
+                    if (onExportKhataCsv != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                onExportKhataCsv(customers, payments)?.let { file ->
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "text/csv")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Khata CSV"), onActionMessage)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("export_khata_csv_btn")
+                        ) {
+                            Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export Khata CSV Ledger")
+                        }
+                    }
                 }
             }
         }
 
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        item(key = "reports_storage_card", contentType = "storage_manager") {
+            LuxuryGlassCard(cornerRadius = 18.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -664,8 +747,8 @@ fun ReportsAndStorageScreen(
             }
         }
 
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        item(key = "reports_cost_card", contentType = "info_card") {
+            LuxuryGlassCard(cornerRadius = 18.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -756,7 +839,11 @@ fun NotificationsScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(list, key = { it.id }) { item ->
+                        items(
+                            items = list,
+                            key = { it.id },
+                            contentType = { "admin_notification_card" }
+                        ) { item ->
                             val isDispute = item.category == "DISPUTE_REVIEW"
                             Card(
                                 colors = CardDefaults.cardColors(

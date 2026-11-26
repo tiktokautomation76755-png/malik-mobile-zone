@@ -5,9 +5,12 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -121,7 +124,9 @@ enum class PaymentVerificationStatus(val label: String) {
 enum class CustomerDocType(val label: String) {
     CUSTOMER_PHOTO("Customer Photograph"),
     CNIC_FRONT("CNIC Front"),
-    CNIC_BACK("CNIC Back");
+    CNIC_BACK("CNIC Back"),
+    CUSTOMER_SIGNATURE("Customer Digital Signature"),
+    PAYMENT_PROOF("Payment Receipt Proof");
 
     companion object {
         fun fromRaw(raw: String): CustomerDocType =
@@ -129,13 +134,31 @@ enum class CustomerDocType(val label: String) {
     }
 }
 
+enum class InventoryStatus(val label: String) {
+    IN_STOCK("In Stock"),
+    SOLD("Sold");
+
+    companion object {
+        fun fromRaw(raw: String): InventoryStatus =
+            entries.firstOrNull { it.name == raw } ?: IN_STOCK
+    }
+}
+
+enum class WhatsAppReminderTemplate(val label: String) {
+    UPCOMING_DUE("Upcoming Due"),
+    OVERDUE_WARNING("Overdue Warning"),
+    LOCK_NOTICE("Lock Notice")
+}
+
 @Keep
 @IgnoreExtraProperties
 data class AdminUser(
     @DocumentId val id: String = "",
     val uid: String = "",
+    val ownerUid: String = "",
     val email: String = "",
     val displayName: String = "",
+    val shopName: String = "",
     val role: String = "OWNER",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -145,11 +168,13 @@ data class AdminUser(
 @IgnoreExtraProperties
 data class CustomerRecord(
     @DocumentId val id: String = "",
+    val ownerUid: String = "",
     val customerCode: String = "",
     val fullName: String = "",
     val fatherName: String = "",
     val primaryPhone: String = "",
     val secondaryPhone: String? = null,
+    val phoneVerified: Boolean = false,
     val cnicNumber: String = "",
     val address: String = "",
     val emergencyContact: String? = null,
@@ -162,6 +187,7 @@ data class CustomerRecord(
     val serialNumber: String = "",
     val deviceConditionType: String = DeviceConditionType.NEW.name,
     val conditionNotes: String? = null,
+    val purchaseCostPkr: Long = 0L,
     val totalPricePkr: Long = 0L,
     val downPaymentPkr: Long = 0L,
     val remainingBalancePkr: Long = 0L,
@@ -180,6 +206,9 @@ data class CustomerRecord(
     val enrollmentMethod: String = EnrollmentMethod.ANDROID_ENTERPRISE_QR.name,
     val enrollmentStatus: String = EnrollmentStatus.PENDING.name,
     val deviceLockStatus: String = DeviceLockStatus.UNLOCKED.name,
+    @get:PropertyName("isLocked")
+    @PropertyName("isLocked")
+    val isLocked: Boolean = false,
     val dcaProvider: String = DcaProviderType.ANDROID_DPC_LOCAL.name,
     val externalDeviceId: String? = null,
     val lastOnlineEpochMs: Long = 0L,
@@ -196,6 +225,10 @@ data class CustomerRecord(
     val hasPhoto: Boolean? = null,
     val hasCnicFront: Boolean? = null,
     val hasCnicBack: Boolean? = null,
+    val hasSignature: Boolean? = null,
+    val tamperAlert: Boolean = false,
+    val tamperReason: String = "",
+    val tamperEpochMs: Long = 0L,
     val portalAccessEnabled: Boolean = true,
     val archived: Boolean = false,
     val createdByUid: String = "",
@@ -204,13 +237,17 @@ data class CustomerRecord(
 ) {
     fun remainingInstallments(): Long = (totalInstallments - paidInstallments).coerceAtLeast(0L)
 
-    fun toCreateMap(adminUid: String): Map<String, Any> {
+    fun toCreateMap(adminUid: String, resolvedOwnerUid: String = adminUid): Map<String, Any> {
+        val effectiveOwner = ownerUid.ifBlank { resolvedOwnerUid }.ifBlank { adminUid }
+        val lockedFlag = isLocked || deviceLockStatus == DeviceLockStatus.LOCKED.name
         val raw = mutableMapOf<String, Any?>(
+            "ownerUid" to effectiveOwner,
             "customerCode" to customerCode.trim(),
             "fullName" to fullName.trim(),
             "fatherName" to fatherName.trim(),
             "primaryPhone" to primaryPhone.trim(),
             "secondaryPhone" to secondaryPhone?.trim()?.takeIf { it.isNotEmpty() },
+            "phoneVerified" to phoneVerified,
             "cnicNumber" to cnicNumber.trim(),
             "address" to address.trim(),
             "emergencyContact" to emergencyContact?.trim()?.takeIf { it.isNotEmpty() },
@@ -223,6 +260,7 @@ data class CustomerRecord(
             "serialNumber" to serialNumber.trim(),
             "deviceConditionType" to deviceConditionType,
             "conditionNotes" to conditionNotes?.trim()?.takeIf { it.isNotEmpty() },
+            "purchaseCostPkr" to purchaseCostPkr.coerceAtLeast(0L),
             "totalPricePkr" to totalPricePkr,
             "downPaymentPkr" to downPaymentPkr,
             "remainingBalancePkr" to remainingBalancePkr,
@@ -241,6 +279,7 @@ data class CustomerRecord(
             "enrollmentMethod" to enrollmentMethod,
             "enrollmentStatus" to enrollmentStatus,
             "deviceLockStatus" to deviceLockStatus,
+            "isLocked" to lockedFlag,
             "dcaProvider" to dcaProvider,
             "externalDeviceId" to externalDeviceId?.takeIf { it.isNotBlank() },
             "lastOnlineEpochMs" to lastOnlineEpochMs,
@@ -257,6 +296,10 @@ data class CustomerRecord(
             "hasPhoto" to hasPhoto,
             "hasCnicFront" to hasCnicFront,
             "hasCnicBack" to hasCnicBack,
+            "hasSignature" to hasSignature,
+            "tamperAlert" to tamperAlert,
+            "tamperReason" to tamperReason.trim(),
+            "tamperEpochMs" to tamperEpochMs,
             "portalAccessEnabled" to portalAccessEnabled,
             "archived" to archived,
             "createdByUid" to adminUid,
@@ -267,6 +310,44 @@ data class CustomerRecord(
         return raw.filterValues { it != null } as Map<String, Any>
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class ContractRecord(
+    @DocumentId val id: String = "",
+    val contractId: String = "",
+    val ownerUid: String = "",
+    val customerId: String = "",
+    val customerUid: String = "",
+    val customerCode: String = "",
+    val customerName: String = "",
+    val customerEmail: String = "",
+    val primaryPhone: String = "",
+    val phoneVerified: Boolean = false,
+    val mobileBrand: String = "",
+    val mobileModel: String = "",
+    val imei1: String = "",
+    val totalPricePkr: Long = 0L,
+    val downPaymentPkr: Long = 0L,
+    val remainingBalancePkr: Long = 0L,
+    val totalPaidPkr: Long = 0L,
+    val monthlyInstallmentPkr: Long = 0L,
+    val totalInstallments: Long = 6L,
+    val paidInstallments: Long = 0L,
+    val dueDayOfMonth: Long = 5L,
+    val gracePeriodDays: Long = 3L,
+    val saleDateEpochMs: Long = 0L,
+    val nextPaymentDateEpochMs: Long = 0L,
+    val finalPaymentDateEpochMs: Long = 0L,
+    val financingStatus: String = FinancingStatus.ACTIVE.name,
+    val deviceLockStatus: String = DeviceLockStatus.UNLOCKED.name,
+    @get:PropertyName("isLocked")
+    @PropertyName("isLocked")
+    val isLocked: Boolean = false,
+    val createdByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -286,12 +367,17 @@ data class CustomerDocument(
 @IgnoreExtraProperties
 data class PaymentRecord(
     @DocumentId val id: String = "",
+    val ownerUid: String = "",
     val customerId: String = "",
     val customerCode: String = "",
     val customerName: String = "",
     val customerUid: String = "",
     val customerEmail: String = "",
     val amountPkr: Long = 0L,
+    val lateFeePkr: Long = 0L,
+    @get:PropertyName("isPartialPayment")
+    @PropertyName("isPartialPayment")
+    val isPartialPayment: Boolean = false,
     val paymentMethod: String = PaymentMethod.CASH.name,
     val referenceNumber: String = "",
     val receiptNumber: String = "",
@@ -309,6 +395,7 @@ data class PaymentRecord(
 @IgnoreExtraProperties
 data class AuditLog(
     @DocumentId val id: String = "",
+    val ownerUid: String = "",
     val entityType: String = "",
     val entityId: String = "",
     val action: String = "",
@@ -321,6 +408,7 @@ data class AuditLog(
 @IgnoreExtraProperties
 data class DcaLog(
     @DocumentId val id: String = "",
+    val ownerUid: String = "",
     val customerId: String = "",
     val customerCode: String = "",
     val customerUid: String = "",
@@ -338,6 +426,7 @@ data class DcaLog(
 @IgnoreExtraProperties
 data class AppNotification(
     @DocumentId val id: String = "",
+    val ownerUid: String = "",
     val recipientRole: String = "ADMIN",
     val customerId: String = "",
     val customerUid: String = "",
@@ -354,6 +443,7 @@ data class AppNotification(
 @IgnoreExtraProperties
 data class DcaConfig(
     @DocumentId val id: String = "",
+    val ownerUid: String = "",
     val selectedProvider: String = DcaProviderType.ANDROID_DPC_LOCAL.name,
     val baseUrl: String = "",
     val webhookUrl: String = "",
@@ -367,19 +457,66 @@ data class DcaConfig(
 @Keep
 @IgnoreExtraProperties
 data class BusinessContactConfig(
-    @DocumentId val id: String = "contact",
-    val shopName: String = "Malik Mobile Zone",
-    val ownerName: String = "Shoaib Jameel",
-    val ownerPhone: String = "03340727275",
-    val jazzCashTitle: String = "Muhammad Jameel",
-    val jazzCashNumber: String = "03017431791",
-    val easyPaisaTitle: String = "Shoaib Jameel",
-    val easyPaisaNumber: String = "03157947021",
-    val supportNote: String = "After transferring an installment to JazzCash or Easypaisa, please share the transaction reference / TID with the shop owner for immediate receipt verification.",
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val shopName: String = "",
+    val ownerName: String = "",
+    val ownerPhone: String = "",
+    val jazzCashTitle: String = "",
+    val jazzCashNumber: String = "",
+    val easyPaisaTitle: String = "",
+    val easyPaisaNumber: String = "",
+    val bankName: String = "",
+    val bankAccountTitle: String = "",
+    val bankIban: String = "",
+    val biometricLockEnabled: Boolean = false,
+    val supportNote: String = "Transfer your monthly installment to your shop owner's verified wallet or bank account and upload the receipt screenshot for quick verification.",
     val masterPinHash: String = "",
     val updatedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class InventoryItem(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val brand: String = "",
+    val model: String = "",
+    val imei1: String = "",
+    val purchaseCostPkr: Long = 0L,
+    val sellingPricePkr: Long = 0L,
+    val conditionType: String = DeviceConditionType.NEW.name,
+    val status: String = InventoryStatus.IN_STOCK.name,
+    val soldCustomerId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ExpenseRecord(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val title: String = "",
+    val category: String = "Misc",
+    val amountPkr: Long = 0L,
+    val notes: String = "",
+    val spentAtEpochMs: Long = 0L,
+    val recordedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class ShopFinancialSummary(
+    val grossSalesPkr: Long = 0L,
+    val totalPurchaseCostPkr: Long = 0L,
+    val totalExpensesPkr: Long = 0L,
+    val grossProfitBeforeExpensesPkr: Long = 0L,
+    val netProfitPkr: Long = 0L,
+    val totalCollectedPkr: Long = 0L,
+    val totalOutstandingPkr: Long = 0L
 )
 
 data class InstallmentCalculationResult(
@@ -399,6 +536,34 @@ data class AdjustedPlanResult(
     val gracePeriodDays: Long,
     val nextPaymentDateEpochMs: Long,
     val finalPaymentDateEpochMs: Long
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppReleaseInfo(
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    val apkUrl: String = "",
+    val releaseNotes: String = "",
+    val forceUpdate: Boolean = false
+) {
+    fun isUpdateAvailable(currentVersionCode: Int): Boolean {
+        val url = apkUrl.trim()
+        val hasHttpScheme = url.startsWith("https://", ignoreCase = true) ||
+            url.startsWith("http://", ignoreCase = true)
+        return versionCode > currentVersionCode && hasHttpScheme
+    }
+}
+
+data class PaymentReceiptSummary(
+    val shopName: String,
+    val customerName: String,
+    val customerPhone: String,
+    val mobileDevice: String,
+    val paidAmountPkr: Long,
+    val remainingBalancePkr: Long,
+    val nextDueEpochMs: Long,
+    val receiptNumber: String
 )
 
 object InstallmentCalculator {
@@ -517,13 +682,19 @@ object InstallmentCalculator {
         dueDayOfMonth: Long,
         currentNextPaymentDateEpochMs: Long,
         paymentAmountPkr: Long,
-        nowEpochMs: Long
+        nowEpochMs: Long,
+        isPartialPayment: Boolean = false
     ): Map<String, Any> {
         val safePayment = paymentAmountPkr.coerceAtLeast(0L)
         val newTotalPaid = (currentTotalPaidPkr + safePayment).coerceAtMost(totalPricePkr)
         val newRemaining = (currentRemainingBalancePkr - safePayment).coerceAtLeast(0L)
-        val newPaidInstallments = (currentPaidInstallments + 1L).coerceAtMost(totalInstallments)
         val isCompleted = newRemaining == 0L
+        val countsAsFullInstallment = isCompleted || !isPartialPayment
+        val newPaidInstallments = if (countsAsFullInstallment) {
+            (currentPaidInstallments + 1L).coerceAtMost(totalInstallments)
+        } else {
+            currentPaidInstallments.coerceAtMost(totalInstallments)
+        }
 
         val nextCal = Calendar.getInstance().apply {
             timeInMillis = maxOf(currentNextPaymentDateEpochMs, nowEpochMs)
@@ -535,12 +706,18 @@ object InstallmentCalculator {
             set(Calendar.MILLISECOND, 0)
         }
 
+        val resolvedNextDue = if (isCompleted || !countsAsFullInstallment) {
+            currentNextPaymentDateEpochMs
+        } else {
+            nextCal.timeInMillis
+        }
+
         return mapOf(
             "totalPaidPkr" to newTotalPaid,
             "remainingBalancePkr" to newRemaining,
             "paidInstallments" to newPaidInstallments,
             "overdueAmountPkr" to 0L,
-            "nextPaymentDateEpochMs" to if (isCompleted) currentNextPaymentDateEpochMs else nextCal.timeInMillis,
+            "nextPaymentDateEpochMs" to resolvedNextDue,
             "financingStatus" to if (isCompleted) FinancingStatus.COMPLETED.name else FinancingStatus.ACTIVE.name
         )
     }
@@ -595,5 +772,145 @@ object InstallmentCalculator {
     fun formatPkr(amount: Long): String {
         val formatter = NumberFormat.getNumberInstance(Locale.US)
         return "PKR ${formatter.format(amount)}"
+    }
+
+    fun normalizePakistanE164Phone(raw: String): String {
+        val trimmed = raw.trim()
+        val hasPlus = trimmed.startsWith("+")
+        val digits = trimmed.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        return when {
+            digits.startsWith("0092") && digits.length >= 14 -> "+92${digits.drop(4)}"
+            digits.startsWith("92") && digits.length == 12 -> "+$digits"
+            digits.startsWith("0") && digits.length == 11 -> "+92${digits.drop(1)}"
+            digits.startsWith("3") && digits.length == 10 -> "+92$digits"
+            hasPlus -> "+$digits"
+            else -> "+$digits"
+        }
+    }
+
+    fun isValidPakistanMobile(raw: String): Boolean {
+        val e164 = normalizePakistanE164Phone(raw)
+        return Regex("^\\+923\\d{9}$").matches(e164)
+    }
+
+    fun toLocal03Phone(raw: String): String {
+        val e164 = normalizePakistanE164Phone(raw)
+        return if (e164.startsWith("+92") && e164.length == 13) {
+            "0${e164.drop(3)}"
+        } else {
+            raw.trim()
+        }
+    }
+
+    fun formatGuarantorContact(name: String, phone: String): String? {
+        val cleanName = name.trim().replace("|", " ").replace(Regex("\\s+"), " ").trim()
+        val cleanPhone = phone.trim().replace("|", " ").replace(Regex("\\s+"), " ").trim()
+        return when {
+            cleanName.isNotEmpty() && cleanPhone.isNotEmpty() -> "$cleanName | $cleanPhone"
+            cleanName.isNotEmpty() -> cleanName
+            cleanPhone.isNotEmpty() -> cleanPhone
+            else -> null
+        }
+    }
+
+    fun parseGuarantorContact(raw: String?): Pair<String, String> {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return "" to ""
+        val parts = clean.split("|", limit = 2)
+        return if (parts.size == 2) {
+            parts[0].trim() to parts[1].trim()
+        } else {
+            clean to ""
+        }
+    }
+
+    fun isInstallmentDueToday(
+        customer: CustomerRecord,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (customer.archived ||
+            customer.remainingBalancePkr <= 0L ||
+            customer.financingStatus == FinancingStatus.COMPLETED.name ||
+            customer.nextPaymentDateEpochMs <= 0L
+        ) {
+            return false
+        }
+        val startCal = Calendar.getInstance().apply {
+            timeInMillis = nowEpochMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startOfDay = startCal.timeInMillis
+        val endOfDay = startOfDay + 24L * 60L * 60L * 1000L - 1L
+        return customer.nextPaymentDateEpochMs in startOfDay..endOfDay
+    }
+
+    fun formatWhatsAppPaymentReceipt(receipt: PaymentReceiptSummary): String {
+        val effectiveShop = receipt.shopName.ifBlank { "Smart Mobile Finance" }
+        val nextDueLabel = if (receipt.remainingBalancePkr <= 0L) {
+            "Paid in Full (Settled)"
+        } else if (receipt.nextDueEpochMs > 0L) {
+            SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(receipt.nextDueEpochMs))
+        } else {
+            "As per Schedule"
+        }
+        return buildString {
+            appendLine("*$effectiveShop — Payment Receipt*")
+            appendLine("Receipt #: ${receipt.receiptNumber}")
+            appendLine("Customer: ${receipt.customerName}")
+            appendLine("Mobile: ${receipt.mobileDevice}")
+            appendLine("Paid Amount: ${formatPkr(receipt.paidAmountPkr)}")
+            appendLine("Remaining Balance: ${formatPkr(receipt.remainingBalancePkr)}")
+            appendLine("Next Due Date: $nextDueLabel")
+            append("Thank you for your timely payment.")
+        }
+    }
+
+    fun formatWhatsAppReminder(
+        template: WhatsAppReminderTemplate,
+        shopName: String,
+        customer: CustomerRecord
+    ): String {
+        val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }
+        val dueLabel = if (customer.nextPaymentDateEpochMs > 0L) {
+            SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(customer.nextPaymentDateEpochMs))
+        } else {
+            "As per schedule"
+        }
+        val installmentPkr = customer.monthlyInstallmentPkr.coerceAtMost(customer.remainingBalancePkr)
+        val device = "${customer.mobileBrand} ${customer.mobileModel}".trim()
+        return when (template) {
+            WhatsAppReminderTemplate.UPCOMING_DUE ->
+                "Assalam-o-Alaikum ${customer.fullName}, gentle reminder from $effectiveShop: Your installment of ${formatPkr(installmentPkr)} for $device (${customer.customerCode}) is due on $dueLabel. Remaining Balance: ${formatPkr(customer.remainingBalancePkr)}. Please share payment proof in the app after transfer."
+            WhatsAppReminderTemplate.OVERDUE_WARNING ->
+                "OVERDUE REMINDER — $effectiveShop: Dear ${customer.fullName} (${customer.customerCode}), your installment of ${formatPkr(installmentPkr)} for $device (due $dueLabel) is overdue. Please pay immediately to avoid late charges and automatic device restriction."
+            WhatsAppReminderTemplate.LOCK_NOTICE ->
+                "FINAL LOCK NOTICE — $effectiveShop: Dear ${customer.fullName}, your $device (${customer.customerCode}) is scheduled for remote installment lock due to overdue balance of ${formatPkr(customer.remainingBalancePkr)}. Pay ${formatPkr(installmentPkr)} now and upload the receipt screenshot to keep your device unlocked."
+        }
+    }
+
+    fun computeShopFinancialSummary(
+        customers: List<CustomerRecord>,
+        expenses: List<ExpenseRecord>
+    ): ShopFinancialSummary {
+        val grossSales = customers.sumOf { it.totalPricePkr }
+        val purchaseCost = customers.sumOf { it.purchaseCostPkr.coerceAtLeast(0L) }
+        val totalExpenses = expenses.sumOf { it.amountPkr.coerceAtLeast(0L) }
+        val grossBeforeExp = grossSales - purchaseCost
+        val netProfit = grossBeforeExp - totalExpenses
+        val totalCollected = customers.sumOf { it.totalPaidPkr }
+        val totalOutstanding = customers.sumOf { it.remainingBalancePkr }
+        return ShopFinancialSummary(
+            grossSalesPkr = grossSales,
+            totalPurchaseCostPkr = purchaseCost,
+            totalExpensesPkr = totalExpenses,
+            grossProfitBeforeExpensesPkr = grossBeforeExp,
+            netProfitPkr = netProfit,
+            totalCollectedPkr = totalCollected,
+            totalOutstandingPkr = totalOutstanding
+        )
     }
 }

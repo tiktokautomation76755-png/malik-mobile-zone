@@ -111,7 +111,7 @@ class DeviceControlManager(private val context: Context) {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Activate Malik Mobile Zone (Smart Mobile Finance) Device Management per your signed installment agreement."
+                "Activate Smart Mobile Finance Device Management per your signed installment agreement."
             )
         }
     }
@@ -220,7 +220,7 @@ class DeviceControlManager(private val context: Context) {
             try {
                 manager.setDeviceOwnerLockScreenInfo(
                     adminComponent,
-                    "${snapshot.shopName}: Managed installment device."
+                    "${snapshot.shopName.ifBlank { "Smart Mobile Finance" }}: Managed installment device."
                 )
             } catch (_: Exception) {
             }

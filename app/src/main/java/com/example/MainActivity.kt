@@ -45,6 +45,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppReleaseInfo
 import com.example.data.model.UserRole
 import com.example.data.repository.FinanceRepository
 import com.example.dca.DpcLocalPolicyStore
@@ -52,8 +53,10 @@ import com.example.notifications.NotificationHelper
 import com.example.ui.admin.AdminShell
 import com.example.ui.admin.AdminViewModel
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.LoginRoleHint
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.ExitConfirmationDialog
+import com.example.ui.components.launchActivitySafely
 import com.example.ui.customer.CustomerPortalScreen
 import com.example.ui.customer.CustomerViewModel
 import com.example.ui.customer.UnlinkedCustomerScreen
@@ -61,10 +64,15 @@ import com.example.ui.lock.DeviceLockOverlay
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.BrandLoadingView
 import com.example.ui.theme.SmartMobileFinanceTheme
+import com.example.update.InAppUpdateManager
+import com.example.update.OtaDownloadState
+import com.example.update.OtaUpdateDialog
 import com.example.worker.InstallmentCheckWorker
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -90,7 +98,11 @@ class MainActivity : ComponentActivity() {
             Log.w("MainActivity", "InstallmentCheckWorker scheduling skipped: ${e.message}")
         }
         setContent {
-            SmartMobileFinanceTheme {
+            var isDarkTheme by rememberSaveable { mutableStateOf(true) }
+            SmartMobileFinanceTheme(
+                darkTheme = isDarkTheme,
+                onToggleTheme = { isDarkTheme = !isDarkTheme }
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -154,6 +166,35 @@ private fun SmartMobileFinanceRoot() {
 
     val user = currentUser
     var showRootExitDialog by remember { mutableStateOf(false) }
+    var explicitAdminLogin by rememberSaveable { mutableStateOf(false) }
+    var pendingShopName by rememberSaveable { mutableStateOf("") }
+
+    val updateManager = remember(context) { InAppUpdateManager(context.applicationContext) }
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var otaDownloadState by remember { mutableStateOf<OtaDownloadState>(OtaDownloadState.Idle) }
+    var dismissedOtaVersion by rememberSaveable { mutableIntStateOf(-1) }
+    var canInstallPackages by remember { mutableStateOf(updateManager.canInstallPackages()) }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        canInstallPackages = updateManager.canInstallPackages()
+        val ready = otaDownloadState as? OtaDownloadState.ReadyToInstall
+        if (canInstallPackages && ready != null) {
+            updateManager.installApk(ready.apkFile)
+        }
+    }
+
+    LaunchedEffect(firebaseReady, user?.uid) {
+        if (firebaseReady && user != null) {
+            val primaryDb = FinanceRepository.createPrimaryFirestore(context.applicationContext)
+            val fallbackDb = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+            val remote = updateManager.fetchLatestRelease(primaryDb, fallbackDb)
+            if (remote != null) {
+                availableUpdate = remote
+            }
+        }
+    }
 
     if (showRootExitDialog) {
         ExitConfirmationDialog(
@@ -173,6 +214,51 @@ private fun SmartMobileFinanceRoot() {
         return
     }
 
+    val pendingUpdate = availableUpdate
+    if (pendingUpdate != null && (pendingUpdate.forceUpdate || dismissedOtaVersion != pendingUpdate.versionCode)) {
+        OtaUpdateDialog(
+            release = pendingUpdate,
+            downloadState = otaDownloadState,
+            canInstallPackages = canInstallPackages,
+            onStartDownload = {
+                scope.launch {
+                    updateManager.downloadApk(pendingUpdate.apkUrl).collect { state ->
+                        otaDownloadState = state
+                        if (state is OtaDownloadState.ReadyToInstall) {
+                            canInstallPackages = updateManager.canInstallPackages()
+                            if (canInstallPackages) {
+                                updateManager.installApk(state.apkFile)
+                            }
+                        }
+                    }
+                }
+            },
+            onRequestInstallPermission = {
+                try {
+                    unknownSourcesLauncher.launch(updateManager.buildUnknownSourcesSettingsIntent())
+                } catch (_: Exception) {
+                    launchActivitySafely(context, updateManager.buildUnknownSourcesSettingsIntent())
+                }
+            },
+            onInstallApk = { apkFile ->
+                canInstallPackages = updateManager.canInstallPackages()
+                if (canInstallPackages) {
+                    updateManager.installApk(apkFile)
+                } else {
+                    try {
+                        unknownSourcesLauncher.launch(updateManager.buildUnknownSourcesSettingsIntent())
+                    } catch (_: Exception) {
+                        launchActivitySafely(context, updateManager.buildUnknownSourcesSettingsIntent())
+                    }
+                }
+            },
+            onDismiss = {
+                dismissedOtaVersion = pendingUpdate.versionCode
+                otaDownloadState = OtaDownloadState.Idle
+            }
+        )
+    }
+
     AnimatedContent(
         targetState = user,
         transitionSpec = { AppMotion.rootContentEnter(this) togetherWith AppMotion.rootContentExit(this) },
@@ -182,6 +268,23 @@ private fun SmartMobileFinanceRoot() {
             BackHandler { showRootExitDialog = true }
             AuthScreen(
                 onAuthSuccess = {
+                    currentUser = Firebase.auth.currentUser
+                },
+                onPortalHintSelected = { hint, shopName ->
+                    explicitAdminLogin = (hint == LoginRoleHint.ADMIN)
+                    if (hint == LoginRoleHint.ADMIN && shopName.isNotBlank()) {
+                        pendingShopName = shopName.trim()
+                    } else if (hint == LoginRoleHint.CUSTOMER) {
+                        pendingShopName = ""
+                    }
+                },
+                onAuthSuccessWithHint = { hint, shopName ->
+                    explicitAdminLogin = (hint == LoginRoleHint.ADMIN)
+                    if (hint == LoginRoleHint.ADMIN && shopName.isNotBlank()) {
+                        pendingShopName = shopName.trim()
+                    } else if (hint == LoginRoleHint.CUSTOMER) {
+                        pendingShopName = ""
+                    }
                     currentUser = Firebase.auth.currentUser
                 }
             )
@@ -193,7 +296,10 @@ private fun SmartMobileFinanceRoot() {
 
                 LaunchedEffect(activeUser.uid, retryTrigger) {
                     roleState = RoleResolutionState.Loading
-                    repository.resolveUserRole()
+                    repository.resolveUserRole(
+                        preferAdminPortal = explicitAdminLogin,
+                        shopNameOverride = pendingShopName
+                    )
                         .onSuccess { (role, customer) ->
                             policyStore.setUserRole(role)
                             if (role == UserRole.ADMIN) {
@@ -239,7 +345,11 @@ private fun SmartMobileFinanceRoot() {
                                         Text("Retry")
                                     }
                                     OutlinedButton(
-                                        onClick = { signOutUser(credentialManager, scope) }
+                                        onClick = {
+                                            explicitAdminLogin = false
+                                            pendingShopName = ""
+                                            signOutUser(credentialManager, scope)
+                                        }
                                     ) {
                                         Text("Sign Out")
                                     }
@@ -272,7 +382,11 @@ private fun SmartMobileFinanceRoot() {
                                     AdminShell(
                                         viewModel = adminViewModel,
                                         adminEmail = activeUser.email.orEmpty(),
-                                        onSignOut = { signOutUser(credentialManager, scope) },
+                                        onSignOut = {
+                                            explicitAdminLogin = false
+                                            pendingShopName = ""
+                                            signOutUser(credentialManager, scope)
+                                        },
                                         adminUid = activeUser.uid
                                     )
                                 }
@@ -298,15 +412,23 @@ private fun SmartMobileFinanceRoot() {
                                     )
                                     CustomerPortalScreen(
                                         viewModel = customerViewModel,
-                                        onSignOut = { signOutUser(credentialManager, scope) }
+                                        onSignOut = {
+                                            explicitAdminLogin = false
+                                            pendingShopName = ""
+                                            signOutUser(credentialManager, scope)
+                                        }
                                     )
                                 }
                                 UserRole.UNLINKED_CUSTOMER -> {
                                     BackHandler { showRootExitDialog = true }
                                     UnlinkedCustomerScreen(
-                                        signedInEmail = activeUser.email ?: "(No email on Google account)",
+                                        signedInEmail = activeUser.email ?: activeUser.phoneNumber ?: "(No email on account)",
                                         onRetryLookup = { retryTrigger++ },
-                                        onSignOut = { signOutUser(credentialManager, scope) },
+                                        onSignOut = {
+                                            explicitAdminLogin = false
+                                            pendingShopName = ""
+                                            signOutUser(credentialManager, scope)
+                                        },
                                         accountUid = activeUser.uid,
                                         isSuspended = false
                                     )
@@ -314,9 +436,13 @@ private fun SmartMobileFinanceRoot() {
                                 UserRole.PORTAL_SUSPENDED -> {
                                     BackHandler { showRootExitDialog = true }
                                     UnlinkedCustomerScreen(
-                                        signedInEmail = activeUser.email ?: "(No email on Google account)",
+                                        signedInEmail = activeUser.email ?: activeUser.phoneNumber ?: "(No email on account)",
                                         onRetryLookup = { retryTrigger++ },
-                                        onSignOut = { signOutUser(credentialManager, scope) },
+                                        onSignOut = {
+                                            explicitAdminLogin = false
+                                            pendingShopName = ""
+                                            signOutUser(credentialManager, scope)
+                                        },
                                         accountUid = activeUser.uid,
                                         isSuspended = true
                                     )

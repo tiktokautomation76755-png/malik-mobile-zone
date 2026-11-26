@@ -1,10 +1,12 @@
 package com.example
 
+import com.example.data.model.AppReleaseInfo
 import com.example.data.model.CompatibilityTier
 import com.example.data.model.CustomerRecord
 import com.example.data.model.EnrollmentMethod
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentVerificationStatus
 import com.example.data.remote.DcaExternalGateway
 import com.example.data.remote.DcaRemoteResult
@@ -296,14 +298,18 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `BusinessContactConfig preserves verified default owner and wallet info`() {
+    fun `BusinessContactConfig initializes with neutral empty shop contact and wallet defaults`() {
         val defaults = com.example.data.model.BusinessContactConfig()
-        assertEquals("Shoaib Jameel", defaults.ownerName)
-        assertEquals("03340727275", defaults.ownerPhone)
-        assertEquals("Muhammad Jameel", defaults.jazzCashTitle)
-        assertEquals("03017431791", defaults.jazzCashNumber)
-        assertEquals("Shoaib Jameel", defaults.easyPaisaTitle)
-        assertEquals("03157947021", defaults.easyPaisaNumber)
+        assertEquals("", defaults.shopName)
+        assertEquals("", defaults.ownerName)
+        assertEquals("", defaults.ownerPhone)
+        assertEquals("", defaults.jazzCashTitle)
+        assertEquals("", defaults.jazzCashNumber)
+        assertEquals("", defaults.easyPaisaTitle)
+        assertEquals("", defaults.easyPaisaNumber)
+        assertEquals("", defaults.bankName)
+        assertEquals("", defaults.bankIban)
+        assertFalse(defaults.biometricLockEnabled)
     }
 
     @Test
@@ -410,5 +416,209 @@ class ExampleUnitTest {
         assertEquals("923340727275", com.example.ui.components.normalizePakistanWhatsAppNumber("+92 334 0727275"))
         assertEquals("923157947021", com.example.ui.components.normalizePakistanWhatsAppNumber("3157947021"))
         assertEquals("923017431791", com.example.ui.components.normalizePakistanWhatsAppNumber("923017431791"))
+    }
+
+    @Test
+    fun `normalizePakistanE164Phone, isValidPakistanMobile, and toLocal03Phone handle all formats accurately`() {
+        assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("03001234567"))
+        assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("+92 300 1234567"))
+        assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("3001234567"))
+        assertEquals("+923001234567", InstallmentCalculator.normalizePakistanE164Phone("00923001234567"))
+
+        assertTrue(InstallmentCalculator.isValidPakistanMobile("03001234567"))
+        assertTrue(InstallmentCalculator.isValidPakistanMobile("+923340727275"))
+        assertFalse(InstallmentCalculator.isValidPakistanMobile("+92300123"))
+        assertFalse(InstallmentCalculator.isValidPakistanMobile("02112345678"))
+
+        assertEquals("03001234567", InstallmentCalculator.toLocal03Phone("+923001234567"))
+    }
+
+    @Test
+    fun `LocalPolicySnapshot enforces isLocked boolean unless ownership is RELEASED`() {
+        val now = 1_770_000_000_000L
+        val lockedByBoolean = LocalPolicySnapshot(
+            customerId = "cust_2",
+            remainingBalancePkr = 25_000L,
+            nextPaymentDateEpochMs = now + 5L * 24L * 60L * 60L * 1000L,
+            deviceLockStatus = com.example.data.model.DeviceLockStatus.UNLOCKED.name,
+            isLocked = true
+        )
+        assertTrue(lockedByBoolean.shouldEnforceLock(now))
+
+        val releasedOverrides = lockedByBoolean.copy(
+            deviceLockStatus = com.example.data.model.DeviceLockStatus.RELEASED.name
+        )
+        assertFalse(releasedOverrides.shouldEnforceLock(now))
+    }
+
+    @Test
+    fun `AppReleaseInfo checks remote versionCode and valid URL before prompting OTA update`() {
+        val validUpdate = AppReleaseInfo(
+            versionCode = 3,
+            versionName = "1.2.0",
+            apkUrl = "https://github.com/example/releases/download/v1.2.0/app-release.apk",
+            releaseNotes = "Bug fixes",
+            forceUpdate = false
+        )
+        assertTrue(validUpdate.isUpdateAvailable(currentVersionCode = 2))
+        assertFalse(validUpdate.isUpdateAvailable(currentVersionCode = 3))
+        assertFalse(validUpdate.isUpdateAvailable(currentVersionCode = 4))
+
+        val invalidUrl = validUpdate.copy(apkUrl = "ftp://invalid.example.com/app.apk")
+        assertFalse(invalidUrl.isUpdateAvailable(currentVersionCode = 1))
+
+        val blankUrl = validUpdate.copy(apkUrl = "   ")
+        assertFalse(blankUrl.isUpdateAvailable(currentVersionCode = 1))
+    }
+
+    @Test
+    fun `Guarantor formatGuarantorContact and parseGuarantorContact round-trip cleanly`() {
+        val packed = InstallmentCalculator.formatGuarantorContact("Usman Malik", "0300-7654321")
+        assertEquals("Usman Malik | 0300-7654321", packed)
+        val (parsedName, parsedPhone) = InstallmentCalculator.parseGuarantorContact(packed)
+        assertEquals("Usman Malik", parsedName)
+        assertEquals("0300-7654321", parsedPhone)
+
+        assertEquals(null, InstallmentCalculator.formatGuarantorContact("  ", ""))
+        assertEquals("Ali Raza Test", InstallmentCalculator.formatGuarantorContact("Ali Raza | Test", ""))
+    }
+
+    @Test
+    fun `isInstallmentDueToday matches same-day due timestamps and excludes completed or archived`() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 26, 14, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nowMs = cal.timeInMillis
+        val dueTodayMorning = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 10)
+            set(java.util.Calendar.MINUTE, 0)
+        }.timeInMillis
+
+        val dueCustomer = CustomerRecord(
+            remainingBalancePkr = 25_000L,
+            nextPaymentDateEpochMs = dueTodayMorning,
+            financingStatus = FinancingStatus.ACTIVE.name,
+            archived = false
+        )
+        assertTrue(InstallmentCalculator.isInstallmentDueToday(dueCustomer, nowMs))
+        assertFalse(InstallmentCalculator.isInstallmentDueToday(dueCustomer.copy(archived = true), nowMs))
+        assertFalse(InstallmentCalculator.isInstallmentDueToday(dueCustomer.copy(remainingBalancePkr = 0L), nowMs))
+        assertFalse(
+            InstallmentCalculator.isInstallmentDueToday(
+                dueCustomer.copy(nextPaymentDateEpochMs = dueTodayMorning + 2L * 24L * 60L * 60L * 1000L),
+                nowMs
+            )
+        )
+    }
+
+    @Test
+    fun `formatWhatsAppPaymentReceipt formats shop, customer, mobile, amounts, due date, and receipt ID`() {
+        val dueDateCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 5, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val summary = PaymentReceiptSummary(
+            shopName = "Malik Mobile Zone",
+            customerName = "Bilal Ahmed",
+            customerPhone = "+923001234567",
+            mobileDevice = "Samsung Galaxy A55",
+            paidAmountPkr = 12_500L,
+            remainingBalancePkr = 37_500L,
+            nextDueEpochMs = dueDateCal.timeInMillis,
+            receiptNumber = "RCPT-998877"
+        )
+        val text = InstallmentCalculator.formatWhatsAppPaymentReceipt(summary)
+        assertTrue(text.contains("Malik Mobile Zone"))
+        assertTrue(text.contains("RCPT-998877"))
+        assertTrue(text.contains("Bilal Ahmed"))
+        assertTrue(text.contains("Samsung Galaxy A55"))
+        assertTrue(text.contains("PKR 12,500"))
+        assertTrue(text.contains("PKR 37,500"))
+        assertTrue(text.contains("05 Dec 2026"))
+
+        val settled = InstallmentCalculator.formatWhatsAppPaymentReceipt(
+            summary.copy(remainingBalancePkr = 0L)
+        )
+        assertTrue(settled.contains("Paid in Full (Settled)"))
+    }
+
+    @Test
+    fun `applyVerifiedPaymentMath with partial payment reduces balance without advancing installment count until settled`() {
+        val now = 1_770_000_000_000L
+        val partial = InstallmentCalculator.applyVerifiedPaymentMath(
+            totalPricePkr = 100_000L,
+            downPaymentPkr = 20_000L,
+            currentTotalPaidPkr = 20_000L,
+            currentRemainingBalancePkr = 80_000L,
+            currentPaidInstallments = 0L,
+            totalInstallments = 4L,
+            dueDayOfMonth = 5L,
+            currentNextPaymentDateEpochMs = now,
+            paymentAmountPkr = 5_000L,
+            nowEpochMs = now,
+            isPartialPayment = true
+        )
+        assertEquals(25_000L, partial["totalPaidPkr"])
+        assertEquals(75_000L, partial["remainingBalancePkr"])
+        assertEquals(0L, partial["paidInstallments"])
+        assertEquals(now, partial["nextPaymentDateEpochMs"])
+        assertEquals(FinancingStatus.ACTIVE.name, partial["financingStatus"])
+    }
+
+    @Test
+    fun `formatWhatsAppReminder formats UPCOMING_DUE, OVERDUE_WARNING, and LOCK_NOTICE accurately`() {
+        val customer = CustomerRecord(
+            customerCode = "SMF-2026-1010",
+            fullName = "Zain Ali",
+            mobileBrand = "Vivo",
+            mobileModel = "V30",
+            monthlyInstallmentPkr = 12_000L,
+            remainingBalancePkr = 48_000L,
+            nextPaymentDateEpochMs = 1_772_000_000_000L
+        )
+        val upcoming = InstallmentCalculator.formatWhatsAppReminder(
+            com.example.data.model.WhatsAppReminderTemplate.UPCOMING_DUE,
+            "Crescent Mobiles",
+            customer
+        )
+        assertTrue(upcoming.contains("Crescent Mobiles"))
+        assertTrue(upcoming.contains("PKR 12,000"))
+
+        val overdue = InstallmentCalculator.formatWhatsAppReminder(
+            com.example.data.model.WhatsAppReminderTemplate.OVERDUE_WARNING,
+            "Crescent Mobiles",
+            customer
+        )
+        assertTrue(overdue.contains("OVERDUE REMINDER"))
+
+        val lockNotice = InstallmentCalculator.formatWhatsAppReminder(
+            com.example.data.model.WhatsAppReminderTemplate.LOCK_NOTICE,
+            "Crescent Mobiles",
+            customer
+        )
+        assertTrue(lockNotice.contains("FINAL LOCK NOTICE"))
+        assertTrue(lockNotice.contains("PKR 48,000"))
+    }
+
+    @Test
+    fun `computeShopFinancialSummary accurately computes gross profit and net profit after expenses`() {
+        val customers = listOf(
+            CustomerRecord(totalPricePkr = 100_000L, purchaseCostPkr = 80_000L, totalPaidPkr = 60_000L, remainingBalancePkr = 40_000L),
+            CustomerRecord(totalPricePkr = 50_000L, purchaseCostPkr = 35_000L, totalPaidPkr = 50_000L, remainingBalancePkr = 0L)
+        )
+        val expenses = listOf(
+            com.example.data.model.ExpenseRecord(amountPkr = 10_000L),
+            com.example.data.model.ExpenseRecord(amountPkr = 5_000L)
+        )
+        val summary = InstallmentCalculator.computeShopFinancialSummary(customers, expenses)
+        assertEquals(150_000L, summary.grossSalesPkr)
+        assertEquals(115_000L, summary.totalPurchaseCostPkr)
+        assertEquals(15_000L, summary.totalExpensesPkr)
+        assertEquals(35_000L, summary.grossProfitBeforeExpensesPkr)
+        assertEquals(20_000L, summary.netProfitPkr)
+        assertEquals(110_000L, summary.totalCollectedPkr)
+        assertEquals(40_000L, summary.totalOutstandingPkr)
     }
 }

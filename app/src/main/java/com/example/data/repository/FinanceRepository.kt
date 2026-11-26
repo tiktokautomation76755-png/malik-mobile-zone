@@ -1,10 +1,12 @@
 package com.example.data.repository
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import com.example.R
 import com.example.data.model.AdminUser
 import com.example.data.model.AppNotification
@@ -21,21 +23,33 @@ import com.example.data.model.DeviceConditionType
 import com.example.data.model.DeviceLockStatus
 import com.example.data.model.EnrollmentMethod
 import com.example.data.model.EnrollmentStatus
+import com.example.data.model.ExpenseRecord
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.InventoryItem
+import com.example.data.model.InventoryStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PaymentVerificationStatus
 import com.example.data.model.UserRole
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
+import com.example.util.ImageCompressor
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseException
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,363 +63,915 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+data class CustomerAccountCreationResult(
+    val customerId: String,
+    val customerUid: String,
+    val customerCode: String,
+    val email: String,
+    val password: String,
+    val phone: String = "",
+    val phoneVerified: Boolean = false,
+    val record: CustomerRecord
+)
 
 class FinanceRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    primaryDb: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val fallbackDb: FirebaseFirestore? = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
 ) {
+    @Volatile
+    private var db: FirebaseFirestore = primaryDb
+
+    @Volatile
+    private var cachedOwnerScopeAdminUid: String? = null
+
+    @Volatile
+    private var cachedOwnerScopeValue: String? = null
+
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        primaryDb = createPrimaryFirestore(context.applicationContext),
+        auth = Firebase.auth,
+        fallbackDb = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
     )
 
     companion object {
         const val BOOTSTRAPPED_ADMIN_EMAIL = "malikshaheen76755@gmail.com"
+        const val PRIMARY_FIRESTORE_DB_ID = "ai-studio-android-malikmob-a950c929-dbb9-4892-ba21-542442acbb55"
+        const val DEFAULT_ADMIN_DISPLAY_NAME = "Shop Owner"
+        const val CUSTOMER_CREATOR_APP_NAME = "CustomerCreator"
         const val AGREEMENT_VERSION = "v1.0-PK"
 
-        suspend fun compressUriToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-            try {
-                val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
-                val original = input.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
+        fun createPrimaryFirestore(context: Context): FirebaseFirestore {
+            val configuredId = runCatching {
+                context.applicationContext.getString(R.string.firestore_database_id).trim()
+            }.getOrNull().orEmpty().ifBlank { PRIMARY_FIRESTORE_DB_ID }
+            return runCatching {
+                FirebaseFirestore.getInstance(configuredId)
+            }.recoverCatching {
+                FirebaseFirestore.getInstance(PRIMARY_FIRESTORE_DB_ID)
+            }.getOrElse {
+                FirebaseFirestore.getInstance()
+            }
+        }
 
-                val maxDim = 540
-                val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
-                val scaled = if (scale < 1f) {
-                    Bitmap.createScaledBitmap(
-                        original,
-                        (original.width * scale).toInt().coerceAtLeast(1),
-                        (original.height * scale).toInt().coerceAtLeast(1),
-                        true
-                    )
-                } else original
+        suspend fun compressUriToBase64(context: Context, uri: Uri): String? =
+            ImageCompressor.compressUriToBase64(context, uri).getOrNull()
+    }
 
-                var quality = 65
-                var encoded: String? = null
-                while (quality >= 25) {
-                    val baos = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-                    val candidate = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                    if (candidate.length <= 440_000) {
-                        encoded = candidate
-                        break
-                    }
-                    quality -= 15
-                }
-                if (scaled != original) {
-                    scaled.recycle()
-                }
-                encoded
-            } catch (_: Exception) {
-                null
+    private fun requireUserId(): String =
+        auth.currentUser?.uid ?: throw IllegalStateException("User must be signed in.")
+
+    private fun canFallback(error: Throwable): Boolean {
+        val fb = fallbackDb ?: return false
+        if (db === fb) return false
+        val fsEx = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (fsEx != null) {
+            return fsEx.code in setOf(
+                FirebaseFirestoreException.Code.NOT_FOUND,
+                FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.FAILED_PRECONDITION,
+                FirebaseFirestoreException.Code.INVALID_ARGUMENT
+            )
+        }
+        return error is IllegalStateException || error is IllegalArgumentException
+    }
+
+    private suspend fun <T> withDbFallback(block: suspend (FirebaseFirestore) -> T): T {
+        val current = db
+        return try {
+            block(current)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val fb = fallbackDb
+            if (fb != null && current !== fb && canFallback(e)) {
+                Log.w("FinanceRepository", "Primary Firestore DB unavailable (${e.message}); falling back to default Firestore DB.")
+                db = fb
+                block(fb)
+            } else {
+                throw e
             }
         }
     }
 
-    private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("User must be signed in with Google.")
+    private fun <T> observeWithFallback(buildFlow: (FirebaseFirestore) -> Flow<T>): Flow<T> = flow {
+        val current = db
+        try {
+            emitAll(buildFlow(current))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val fb = fallbackDb
+            if (fb != null && current !== fb && canFallback(e)) {
+                Log.w("FinanceRepository", "Primary Firestore listener failed (${e.message}); switching to default Firestore DB.")
+                db = fb
+                emitAll(buildFlow(fb))
+            } else {
+                throw e
+            }
+        }
+    }
 
-    suspend fun resolveUserRole(): Result<Pair<UserRole, CustomerRecord?>> {
+    private suspend fun resolveAdminOwnerScopeUid(targetDb: FirebaseFirestore = db): String {
+        val uid = requireUserId()
+        if (cachedOwnerScopeAdminUid == uid && !cachedOwnerScopeValue.isNullOrBlank()) {
+            return cachedOwnerScopeValue!!
+        }
+        val snap = runCatching { targetDb.collection("admins").document(uid).get().await() }.getOrNull()
+        val resolved = snap?.getString("ownerUid")?.takeIf { it.isNotBlank() } ?: uid
+        cachedOwnerScopeAdminUid = uid
+        cachedOwnerScopeValue = resolved
+        return resolved
+    }
+
+    private fun getOrCreateCustomerCreatorAuth(context: Context): FirebaseAuth {
+        val appContext = context.applicationContext
+        val primaryApp = FirebaseApp.getInstance()
+        val secondaryApp = FirebaseApp.getApps(appContext).firstOrNull { it.name == CUSTOMER_CREATOR_APP_NAME }
+            ?: FirebaseApp.initializeApp(appContext, primaryApp.options, CUSTOMER_CREATOR_APP_NAME)
+        return FirebaseAuth.getInstance(secondaryApp)
+    }
+
+    private fun buildContractCreateMap(
+        customer: CustomerRecord,
+        customerId: String,
+        createdByUid: String,
+        ownerUid: String
+    ): Map<String, Any> = mapOf(
+        "ownerUid" to ownerUid,
+        "customerId" to customerId,
+        "customerCode" to customer.customerCode,
+        "customerUid" to customer.customerUid,
+        "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+        "primaryPhone" to customer.primaryPhone.trim(),
+        "fullName" to customer.fullName.trim(),
+        "mobileBrand" to customer.mobileBrand.trim(),
+        "mobileModel" to customer.mobileModel.trim(),
+        "imei1" to customer.imei1.trim(),
+        "totalPricePkr" to customer.totalPricePkr,
+        "downPaymentPkr" to customer.downPaymentPkr,
+        "remainingBalancePkr" to customer.remainingBalancePkr,
+        "totalPaidPkr" to customer.totalPaidPkr,
+        "monthlyInstallmentPkr" to customer.monthlyInstallmentPkr,
+        "totalInstallments" to customer.totalInstallments,
+        "paidInstallments" to customer.paidInstallments,
+        "financingStatus" to customer.financingStatus,
+        "deviceLockStatus" to customer.deviceLockStatus,
+        "isLocked" to (customer.isLocked || customer.deviceLockStatus == DeviceLockStatus.LOCKED.name),
+        "phoneVerified" to customer.phoneVerified,
+        "createdByUid" to createdByUid,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    private suspend fun syncContractFields(customerId: String, updates: Map<String, Any>) {
+        if (customerId.isBlank() || updates.isEmpty()) return
+        runCatching {
+            db.collection("contracts").document(customerId).update(updates).await()
+        }
+    }
+
+    suspend fun upsertOwnerAdmin(
+        uid: String,
+        email: String,
+        displayName: String = DEFAULT_ADMIN_DISPLAY_NAME,
+        shopName: String = ""
+    ): Result<Unit> {
+        return try {
+            val cleanEmail = email.trim().lowercase(Locale.ROOT)
+            val cleanShop = shopName.trim().take(100)
+            val cleanName = displayName.trim().ifBlank { cleanShop.ifBlank { DEFAULT_ADMIN_DISPLAY_NAME } }.take(100)
+            withDbFallback { targetDb ->
+                val docRef = targetDb.collection("admins").document(uid)
+                val existing = runCatching { docRef.get().await() }.getOrNull()
+                if (existing != null && existing.exists()) {
+                    val resolvedShop = cleanShop.ifBlank {
+                        existing.getString("shopName")?.takeIf { it.isNotBlank() } ?: cleanName
+                    }
+                    docRef.set(
+                        mapOf(
+                            "uid" to uid,
+                            "ownerUid" to (existing.getString("ownerUid")?.takeIf { it.isNotBlank() } ?: uid),
+                            "email" to cleanEmail,
+                            "displayName" to (existing.getString("displayName")?.takeIf { it.isNotBlank() } ?: cleanName),
+                            "shopName" to resolvedShop,
+                            "role" to (existing.getString("role")?.takeIf { it.isNotBlank() } ?: "OWNER"),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                    cachedOwnerScopeAdminUid = uid
+                    cachedOwnerScopeValue = existing.getString("ownerUid")?.takeIf { it.isNotBlank() } ?: uid
+                } else {
+                    val resolvedShop = cleanShop.ifBlank { cleanName }
+                    docRef.set(
+                        mapOf(
+                            "uid" to uid,
+                            "ownerUid" to uid,
+                            "email" to cleanEmail,
+                            "displayName" to cleanName,
+                            "shopName" to resolvedShop,
+                            "role" to "OWNER",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                    cachedOwnerScopeAdminUid = uid
+                    cachedOwnerScopeValue = uid
+
+                    val settingsRef = targetDb.collection("business_settings").document(uid)
+                    val settingsSnap = runCatching { settingsRef.get().await() }.getOrNull()
+                    if (settingsSnap == null || !settingsSnap.exists()) {
+                        val defaults = BusinessContactConfig(
+                            ownerUid = uid,
+                            shopName = resolvedShop,
+                            ownerName = cleanName
+                        )
+                        runCatching {
+                            settingsRef.set(
+                                mapOf(
+                                    "ownerUid" to uid,
+                                    "shopName" to defaults.shopName,
+                                    "ownerName" to defaults.ownerName,
+                                    "ownerPhone" to defaults.ownerPhone,
+                                    "jazzCashTitle" to defaults.jazzCashTitle,
+                                    "jazzCashNumber" to defaults.jazzCashNumber,
+                                    "easyPaisaTitle" to defaults.easyPaisaTitle,
+                                    "easyPaisaNumber" to defaults.easyPaisaNumber,
+                                    "bankName" to defaults.bankName,
+                                    "bankAccountTitle" to defaults.bankAccountTitle,
+                                    "bankIban" to defaults.bankIban,
+                                    "biometricLockEnabled" to defaults.biometricLockEnabled,
+                                    "supportNote" to defaults.supportNote,
+                                    "updatedByUid" to uid,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FinanceRepository", "Non-blocking admin upsert warning for $uid: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveUserRole(
+        preferAdminPortal: Boolean = false,
+        shopNameOverride: String = ""
+    ): Result<Pair<UserRole, CustomerRecord?>> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
         val uid = user.uid
         val email = (user.email ?: "").trim().lowercase(Locale.ROOT)
+        val rawPhone = (user.phoneNumber ?: "").trim()
         return try {
-            if (user.isEmailVerified && email == BOOTSTRAPPED_ADMIN_EMAIL) {
-                ensureAdminRecord(uid, email, user.displayName ?: "Business Owner")
+            if (preferAdminPortal || email == BOOTSTRAPPED_ADMIN_EMAIL) {
+                val resolvedName = shopNameOverride.trim().ifBlank {
+                    user.displayName?.takeIf { it.isNotBlank() } ?: DEFAULT_ADMIN_DISPLAY_NAME
+                }
+                upsertOwnerAdmin(uid, email, resolvedName, shopNameOverride)
                 return Result.success(UserRole.ADMIN to null)
             }
-            val adminDoc = db.collection("admins").document(uid).get().await()
+
+            val adminDoc = withDbFallback { targetDb ->
+                targetDb.collection("admins").document(uid).get().await()
+            }
             if (adminDoc.exists()) {
+                cachedOwnerScopeAdminUid = uid
+                cachedOwnerScopeValue = adminDoc.getString("ownerUid")?.takeIf { it.isNotBlank() } ?: uid
                 return Result.success(UserRole.ADMIN to null)
             }
-            // Query customer linked by UID first
-            val byUid = db.collection("customers")
-                .whereEqualTo("customerUid", uid)
-                .get()
-                .await()
-                .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .firstOrNull()
+
+            // 1. Lookup by customerUid
+            val byUid = withDbFallback { targetDb ->
+                targetDb.collection("customers")
+                    .whereEqualTo("customerUid", uid)
+                    .get()
+                    .await()
+                    .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .firstOrNull()
+            }
             if (byUid != null) {
                 if (byUid.archived || !byUid.portalAccessEnabled) {
                     return Result.success(UserRole.PORTAL_SUSPENDED to byUid)
                 }
                 return Result.success(UserRole.CUSTOMER to byUid)
             }
-            // Query customer pre-registered by verified Google email
-            if (user.isEmailVerified && email.isNotBlank()) {
-                val byEmail = db.collection("customers")
-                    .whereEqualTo("customerEmail", email)
-                    .get()
-                    .await()
-                    .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .firstOrNull()
+
+            // 2. Lookup by customerEmail
+            if (email.isNotBlank()) {
+                val byEmail = withDbFallback { targetDb ->
+                    targetDb.collection("customers")
+                        .whereEqualTo("customerEmail", email)
+                        .get()
+                        .await()
+                        .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .firstOrNull()
+                }
                 if (byEmail != null) {
                     if (byEmail.archived || !byEmail.portalAccessEnabled) {
                         return Result.success(UserRole.PORTAL_SUSPENDED to byEmail)
                     }
                     if (byEmail.customerUid.isBlank()) {
-                        bindCustomerUid(byEmail.id, uid)
+                        runCatching { bindCustomerUid(byEmail.id, uid) }
                     }
                     return Result.success(UserRole.CUSTOMER to byEmail.copy(customerUid = uid))
                 }
             }
+
+            // 3. Lookup by primaryPhone (for +92 Phone OTP Customer Login)
+            if (rawPhone.isNotBlank()) {
+                val phoneCandidates = listOf(
+                    InstallmentCalculator.normalizePakistanE164Phone(rawPhone),
+                    InstallmentCalculator.toLocal03Phone(rawPhone)
+                ).filter { it.isNotBlank() }.distinct()
+                for (candidatePhone in phoneCandidates) {
+                    val byPhone = withDbFallback { targetDb ->
+                        targetDb.collection("customers")
+                            .whereEqualTo("primaryPhone", candidatePhone)
+                            .get()
+                            .await()
+                            .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .firstOrNull()
+                    }
+                    if (byPhone != null) {
+                        if (byPhone.archived || !byPhone.portalAccessEnabled) {
+                            return Result.success(UserRole.PORTAL_SUSPENDED to byPhone)
+                        }
+                        if (byPhone.customerUid.isBlank()) {
+                            runCatching { bindCustomerUid(byPhone.id, uid) }
+                        }
+                        return Result.success(UserRole.CUSTOMER to byPhone.copy(customerUid = uid))
+                    }
+                }
+            }
+
             Result.success(UserRole.UNLINKED_CUSTOMER to null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (preferAdminPortal) {
+                return Result.success(UserRole.ADMIN to null)
+            }
             handleFirestoreError(e, OperationType.GET, "admins/$uid")
             Result.failure(e)
         }
     }
 
-    private suspend fun ensureAdminRecord(uid: String, email: String, name: String) {
-        val docRef = db.collection("admins").document(uid)
-        val existing = docRef.get().await()
-        if (!existing.exists()) {
-            docRef.set(
+    private suspend fun bindCustomerUid(customerId: String, uid: String) {
+        withDbFallback { targetDb ->
+            targetDb.collection("customers").document(customerId).update(
                 mapOf(
-                    "uid" to uid,
-                    "email" to email,
-                    "displayName" to name.ifBlank { "Business Owner" }.take(100),
-                    "role" to "OWNER",
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "customerUid" to uid,
+                    "lastOnlineEpochMs" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
         }
     }
 
-    private suspend fun bindCustomerUid(customerId: String, uid: String) {
-        db.collection("customers").document(customerId).update(
-            mapOf(
-                "customerUid" to uid,
-                "lastOnlineEpochMs" to System.currentTimeMillis(),
-                "updatedAt" to FieldValue.serverTimestamp()
+    fun sendPhoneOtp(
+        activity: Activity,
+        useSecondaryApp: Boolean,
+        rawPhone: String,
+        onCodeSent: (verificationId: String, phoneE164: String) -> Unit,
+        onAutoVerified: (credential: PhoneAuthCredential, phoneE164: String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val phoneE164 = InstallmentCalculator.normalizePakistanE164Phone(rawPhone)
+        if (!InstallmentCalculator.isValidPakistanMobile(phoneE164)) {
+            onError("Enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
+            return
+        }
+        try {
+            val targetAuth = if (useSecondaryApp) getOrCreateCustomerCreatorAuth(activity) else auth
+            val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+                override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    onAutoVerified(credential, phoneE164)
+                }
+
+                override fun onVerificationFailed(e: FirebaseException) {
+                    onError(e.localizedMessage ?: "OTP verification failed. Check SMS quota & Phone Auth in Firebase.")
+                }
+
+                override fun onCodeSent(
+                    verificationId: String,
+                    token: PhoneAuthProvider.ForceResendingToken
+                ) {
+                    onCodeSent(verificationId, phoneE164)
+                }
+            }
+            val options = PhoneAuthOptions.newBuilder(targetAuth)
+                .setPhoneNumber(phoneE164)
+                .setTimeout(60L, TimeUnit.SECONDS)
+                .setActivity(activity)
+                .setCallbacks(callbacks)
+                .build()
+            PhoneAuthProvider.verifyPhoneNumber(options)
+        } catch (e: Exception) {
+            onError(e.localizedMessage ?: "Failed to initiate OTP verification.")
+        }
+    }
+
+    fun observeAllCustomers(): Flow<List<CustomerRecord>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("customers")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.saleDateEpochMs }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "customers")
+                        throw e
+                    }
             )
-        ).await()
-    }
-
-    fun observeAllCustomers(): Flow<List<CustomerRecord>> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("customers")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.saleDateEpochMs }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "customers")
-                    throw e
-                }
-        )
-    }
-
-    fun observeCustomerByUid(customerUid: String): Flow<CustomerRecord?> = flow {
-        require(customerUid.isNotBlank())
-        emitAll(
-            db.collection("customers")
-                .whereEqualTo("customerUid", customerUid)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .firstOrNull()
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "customers")
-                    throw e
-                }
-        )
-    }
-
-    fun observeAllPayments(): Flow<List<PaymentRecord>> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("payments")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.paidAtEpochMs }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "payments")
-                    throw e
-                }
-        )
-    }
-
-    fun observeCustomerPayments(customerUid: String): Flow<List<PaymentRecord>> = flow {
-        require(customerUid.isNotBlank())
-        val user = auth.currentUser
-        val verifiedEmail = if (user?.isEmailVerified == true) {
-            user.email?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
-        } else null
-
-        val query = if (verifiedEmail != null) {
-            db.collection("payments").whereEqualTo("customerEmail", verifiedEmail)
-        } else {
-            db.collection("payments").whereEqualTo("customerUid", customerUid)
         }
-
-        emitAll(
-            query
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.paidAtEpochMs }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "payments")
-                    throw e
-                }
-        )
     }
 
-    fun observeCustomerDocuments(customerId: String): Flow<List<CustomerDocument>> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("customers").document(customerId).collection("documents")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(CustomerDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "customers/$customerId/documents")
-                    throw e
-                }
-        )
-    }
-
-    fun observeDcaLogs(): Flow<List<DcaLog>> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("dca_logs")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(DcaLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "dca_logs")
-                    throw e
-                }
-        )
-    }
-
-    fun observeAuditLogs(): Flow<List<AuditLog>> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("audit_logs")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "audit_logs")
-                    throw e
-                }
-        )
-    }
-
-    fun observeAdminNotifications(): Flow<List<AppNotification>> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("notifications")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "notifications")
-                    throw e
-                }
-        )
-    }
-
-    fun observeCustomerNotifications(customerUid: String): Flow<List<AppNotification>> = flow {
-        require(customerUid.isNotBlank())
-        val user = auth.currentUser
-        val verifiedEmail = if (user?.isEmailVerified == true) {
-            user.email?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
-        } else null
-
-        val query = if (verifiedEmail != null) {
-            db.collection("notifications")
-                .whereEqualTo("recipientRole", "CUSTOMER")
-                .whereEqualTo("customerEmail", verifiedEmail)
-        } else {
-            db.collection("notifications")
-                .whereEqualTo("recipientRole", "CUSTOMER")
-                .whereEqualTo("customerUid", customerUid)
+    fun observeCustomerByUid(customerUid: String): Flow<CustomerRecord?> = observeWithFallback { targetDb ->
+        flow {
+            require(customerUid.isNotBlank())
+            emitAll(
+                targetDb.collection("customers")
+                    .whereEqualTo("customerUid", customerUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .firstOrNull()
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "customers")
+                        throw e
+                    }
+            )
         }
-
-        emitAll(
-            query
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "notifications")
-                    throw e
-                }
-        )
     }
 
-    fun observeDcaConfig(): Flow<DcaConfig?> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("dca_config").document("default")
-                .snapshots()
-                .map { snap ->
-                    if (snap.exists()) {
-                        snap.toObject(DcaConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    } else null
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.GET, "dca_config/default")
-                    throw e
-                }
-        )
+    fun observeAllPayments(): Flow<List<PaymentRecord>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("payments")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.paidAtEpochMs }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "payments")
+                        throw e
+                    }
+            )
+        }
     }
 
-    fun observeAdmins(): Flow<List<AdminUser>> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("admins")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(AdminUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.role != "OWNER" }
-                }
-                .catch { e ->
-                    handleFlowError(e, OperationType.LIST, "admins")
-                    throw e
-                }
-        )
+    fun observeCustomerPayments(customerUid: String): Flow<List<PaymentRecord>> = observeWithFallback { targetDb ->
+        flow {
+            require(customerUid.isNotBlank())
+            emitAll(
+                targetDb.collection("payments")
+                    .whereEqualTo("customerUid", customerUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.paidAtEpochMs }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "payments")
+                        throw e
+                    }
+            )
+        }
     }
 
-    fun observeBusinessContactConfig(): Flow<BusinessContactConfig> = flow {
-        requireUserId()
-        emitAll(
-            db.collection("business_settings").document("contact")
-                .snapshots()
-                .map { snap ->
-                    if (snap.exists()) {
-                        snap.toObject(BusinessContactConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?: BusinessContactConfig()
-                    } else {
-                        BusinessContactConfig()
+    fun observeCustomerDocuments(customerId: String): Flow<List<CustomerDocument>> = observeWithFallback { targetDb ->
+        flow {
+            requireUserId()
+            emitAll(
+                targetDb.collection("customers").document(customerId).collection("documents")
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(CustomerDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "customers/$customerId/documents")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeDcaLogs(): Flow<List<DcaLog>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("dca_logs")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(DcaLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "dca_logs")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeAuditLogs(): Flow<List<AuditLog>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("audit_logs")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "audit_logs")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeAdminNotifications(): Flow<List<AppNotification>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("notifications")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "notifications")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeCustomerNotifications(customerUid: String): Flow<List<AppNotification>> = observeWithFallback { targetDb ->
+        flow {
+            require(customerUid.isNotBlank())
+            emitAll(
+                targetDb.collection("notifications")
+                    .whereEqualTo("recipientRole", "CUSTOMER")
+                    .whereEqualTo("customerUid", customerUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "notifications")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeDcaConfig(): Flow<DcaConfig?> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("dca_config").document(scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        if (snap.exists()) {
+                            snap.toObject(DcaConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        } else null
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.GET, "dca_config/$scopeUid")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeAdmins(): Flow<List<AdminUser>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("admins")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(AdminUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedBy { it.role != "OWNER" }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "admins")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeBusinessContactConfig(): Flow<BusinessContactConfig> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("business_settings").document(scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        if (snap.exists()) {
+                            snap.toObject(BusinessContactConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?: BusinessContactConfig(ownerUid = scopeUid)
+                        } else {
+                            BusinessContactConfig(ownerUid = scopeUid)
+                        }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.GET, "business_settings/$scopeUid")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    fun observeCustomerShopContact(ownerUid: String): Flow<BusinessContactConfig> = observeWithFallback { targetDb ->
+        flow {
+            requireUserId()
+            val docId = ownerUid.trim().ifBlank { "contact" }
+            emitAll(
+                targetDb.collection("business_settings").document(docId)
+                    .snapshots()
+                    .map { snap ->
+                        if (snap.exists()) {
+                            snap.toObject(BusinessContactConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?: BusinessContactConfig(ownerUid = docId)
+                        } else {
+                            BusinessContactConfig(ownerUid = docId)
+                        }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.GET, "business_settings/$docId")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    suspend fun verifyOtpAndCreateCustomerAccount(
+        context: Context,
+        record: CustomerRecord,
+        loginPassword: String,
+        verificationId: String,
+        otpCode: String,
+        autoVerifiedCredential: PhoneAuthCredential? = null,
+        compressedDocs: Map<CustomerDocType, String> = emptyMap()
+    ): Result<CustomerAccountCreationResult> {
+        var path = "customers"
+        return try {
+            val adminUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
+            val cleanEmail = record.customerEmail.trim().lowercase(Locale.ROOT)
+            val phoneE164 = InstallmentCalculator.normalizePakistanE164Phone(record.primaryPhone)
+            require(InstallmentCalculator.isValidPakistanMobile(phoneE164)) {
+                "Enter a valid Pakistani mobile number (+92 3XX XXXXXXX)."
+            }
+            val secondaryAuth = getOrCreateCustomerCreatorAuth(context)
+
+            val newCustomerUid = try {
+                val phoneCredential = autoVerifiedCredential
+                    ?: PhoneAuthProvider.getCredential(verificationId.trim(), otpCode.trim())
+                val authResult = secondaryAuth.signInWithCredential(phoneCredential).await()
+                val phoneUser = authResult.user
+                    ?: throw IllegalStateException("Phone verification completed without a customer user.")
+                if (cleanEmail.isNotBlank() && loginPassword.length >= 6) {
+                    val emailCred = EmailAuthProvider.getCredential(cleanEmail, loginPassword)
+                    try {
+                        phoneUser.linkWithCredential(emailCred).await()
+                    } catch (linkErr: Exception) {
+                        val sameEmailAlreadyLinked = phoneUser.email.equals(cleanEmail, ignoreCase = true)
+                        if (!sameEmailAlreadyLinked) {
+                            if (linkErr is FirebaseAuthUserCollisionException) {
+                                throw IllegalStateException("Email $cleanEmail is already linked to another account. Use a unique customer email.")
+                            }
+                            throw linkErr
+                        }
                     }
                 }
-                .catch { e ->
-                    handleFlowError(e, OperationType.GET, "business_settings/contact")
-                    throw e
-                }
-        )
+                phoneUser.uid
+            } finally {
+                runCatching { secondaryAuth.signOut() }
+            }
+
+            val hasSig = compressedDocs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)
+            val nowMs = System.currentTimeMillis()
+            val enriched = record.copy(
+                id = newCustomerUid,
+                ownerUid = ownerUid,
+                customerUid = newCustomerUid,
+                customerEmail = cleanEmail,
+                primaryPhone = phoneE164,
+                phoneVerified = true,
+                deviceLockStatus = DeviceLockStatus.UNLOCKED.name,
+                isLocked = false,
+                portalAccessEnabled = true,
+                hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
+                hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
+                hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK),
+                hasSignature = hasSig,
+                agreementSigned = record.agreementSigned || hasSig,
+                agreementSignedEpochMs = if (hasSig && record.agreementSignedEpochMs == 0L) nowMs else record.agreementSignedEpochMs,
+                createdByUid = adminUid
+            )
+
+            path = "customers/$newCustomerUid"
+            withDbFallback { targetDb ->
+                targetDb.collection("customers").document(newCustomerUid)
+                    .set(enriched.toCreateMap(adminUid, ownerUid))
+                    .await()
+                targetDb.collection("contracts").document(newCustomerUid)
+                    .set(buildContractCreateMap(enriched, newCustomerUid, adminUid, ownerUid))
+                    .await()
+                saveCustomerDocumentsInternal(targetDb, newCustomerUid, enriched, compressedDocs)
+            }
+
+            runCatching {
+                logAuditInternal(
+                    entityType = "CUSTOMER",
+                    entityId = newCustomerUid,
+                    action = "CUSTOMER_ACCOUNT_CREATED",
+                    summary = "Verified OTP ($phoneE164) & created customer ${enriched.customerCode} (${enriched.fullName}) • ${enriched.mobileBrand} ${enriched.mobileModel}",
+                    actorUid = adminUid,
+                    ownerUid = ownerUid
+                )
+            }
+            runCatching {
+                createNotificationInternal(
+                    recipientRole = "ADMIN",
+                    customerId = newCustomerUid,
+                    customerUid = newCustomerUid,
+                    customerEmail = cleanEmail,
+                    category = "NEW_MOBILE_SALE",
+                    title = "Verified Account & Contract: ${enriched.customerCode}",
+                    message = "${enriched.fullName} ($phoneE164) • ${enriched.mobileBrand} ${enriched.mobileModel} • EMI ${InstallmentCalculator.formatPkr(enriched.monthlyInstallmentPkr)}",
+                    ownerUid = ownerUid
+                )
+            }
+
+            Result.success(
+                CustomerAccountCreationResult(
+                    customerId = newCustomerUid,
+                    customerUid = newCustomerUid,
+                    customerCode = enriched.customerCode,
+                    email = cleanEmail,
+                    password = loginPassword,
+                    phone = phoneE164,
+                    phoneVerified = true,
+                    record = enriched
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createCustomerWithAuthAndContract(
+        context: Context,
+        record: CustomerRecord,
+        loginPassword: String,
+        compressedDocs: Map<CustomerDocType, String> = emptyMap()
+    ): Result<CustomerAccountCreationResult> {
+        var path = "customers"
+        return try {
+            val adminUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
+            val cleanEmail = record.customerEmail.trim().lowercase(Locale.ROOT)
+            val secondaryAuth = getOrCreateCustomerCreatorAuth(context)
+
+            val newCustomerUid = try {
+                val created = secondaryAuth
+                    .createUserWithEmailAndPassword(cleanEmail, loginPassword)
+                    .await()
+                created.user?.uid ?: throw IllegalStateException("Customer login creation succeeded without a UID.")
+            } finally {
+                runCatching { secondaryAuth.signOut() }
+            }
+
+            val hasSig = compressedDocs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)
+            val nowMs = System.currentTimeMillis()
+            val enriched = record.copy(
+                id = newCustomerUid,
+                ownerUid = ownerUid,
+                customerUid = newCustomerUid,
+                customerEmail = cleanEmail,
+                isLocked = false,
+                hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
+                hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
+                hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK),
+                hasSignature = hasSig,
+                agreementSigned = record.agreementSigned || hasSig,
+                agreementSignedEpochMs = if (hasSig && record.agreementSignedEpochMs == 0L) nowMs else record.agreementSignedEpochMs,
+                createdByUid = adminUid
+            )
+
+            path = "customers/$newCustomerUid"
+            withDbFallback { targetDb ->
+                targetDb.collection("customers").document(newCustomerUid)
+                    .set(enriched.toCreateMap(adminUid, ownerUid))
+                    .await()
+                targetDb.collection("contracts").document(newCustomerUid)
+                    .set(buildContractCreateMap(enriched, newCustomerUid, adminUid, ownerUid))
+                    .await()
+                saveCustomerDocumentsInternal(targetDb, newCustomerUid, enriched, compressedDocs)
+            }
+
+            runCatching {
+                logAuditInternal(
+                    entityType = "CUSTOMER",
+                    entityId = newCustomerUid,
+                    action = "CUSTOMER_ACCOUNT_CREATED",
+                    summary = "Created customer login & contract ${enriched.customerCode} for ${enriched.fullName} ($cleanEmail) • ${enriched.mobileBrand} ${enriched.mobileModel}",
+                    actorUid = adminUid,
+                    ownerUid = ownerUid
+                )
+            }
+            runCatching {
+                createNotificationInternal(
+                    recipientRole = "ADMIN",
+                    customerId = newCustomerUid,
+                    customerUid = newCustomerUid,
+                    customerEmail = cleanEmail,
+                    category = "NEW_MOBILE_SALE",
+                    title = "New Account & Contract: ${enriched.customerCode}",
+                    message = "${enriched.fullName} • ${enriched.mobileBrand} ${enriched.mobileModel} • EMI ${InstallmentCalculator.formatPkr(enriched.monthlyInstallmentPkr)}",
+                    ownerUid = ownerUid
+                )
+            }
+
+            Result.success(
+                CustomerAccountCreationResult(
+                    customerId = newCustomerUid,
+                    customerUid = newCustomerUid,
+                    customerCode = enriched.customerCode,
+                    email = cleanEmail,
+                    password = loginPassword,
+                    phone = enriched.primaryPhone,
+                    phoneVerified = enriched.phoneVerified,
+                    record = enriched
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun saveCustomerDocumentsInternal(
+        targetDb: FirebaseFirestore,
+        customerId: String,
+        customer: CustomerRecord,
+        compressedDocs: Map<CustomerDocType, String>
+    ) {
+        compressedDocs.forEach { (docType, base64) ->
+            targetDb.collection("customers").document(customerId)
+                .collection("documents").document(docType.name)
+                .set(
+                    mapOf(
+                        "customerUid" to customer.customerUid,
+                        "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                        "docType" to docType.name,
+                        "base64Data" to base64,
+                        "sizeBytes" to base64.length.toLong(),
+                        "protectedRecord" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        }
     }
 
     suspend fun registerCustomer(
@@ -415,40 +981,36 @@ class FinanceRepository(
         var path = "customers"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
             val docRef = db.collection("customers").document()
             path = docRef.path
 
+            val hasSig = compressedDocs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)
+            val nowMs = System.currentTimeMillis()
             val enriched = customer.copy(
+                id = docRef.id,
+                ownerUid = ownerUid,
                 hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
                 hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
-                hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK)
+                hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK),
+                hasSignature = hasSig,
+                agreementSigned = customer.agreementSigned || hasSig,
+                agreementSignedEpochMs = if (hasSig && customer.agreementSignedEpochMs == 0L) nowMs else customer.agreementSignedEpochMs
             )
-            docRef.set(enriched.toCreateMap(adminUid)).await()
+            docRef.set(enriched.toCreateMap(adminUid, ownerUid)).await()
+            db.collection("contracts").document(docRef.id)
+                .set(buildContractCreateMap(enriched, docRef.id, adminUid, ownerUid))
+                .await()
 
-            compressedDocs.forEach { (docType, base64) ->
-                val docId = docType.name
-                db.collection("customers").document(docRef.id)
-                    .collection("documents").document(docId)
-                    .set(
-                        mapOf(
-                            "customerUid" to enriched.customerUid,
-                            "customerEmail" to enriched.customerEmail.lowercase(Locale.ROOT),
-                            "docType" to docType.name,
-                            "base64Data" to base64,
-                            "sizeBytes" to base64.length.toLong(),
-                            "protectedRecord" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-            }
+            saveCustomerDocumentsInternal(db, docRef.id, enriched, compressedDocs)
 
             logAuditInternal(
                 entityType = "CUSTOMER",
                 entityId = docRef.id,
                 action = "CUSTOMER_REGISTERED",
                 summary = "Registered ${enriched.fullName} (${enriched.customerCode}) - ${enriched.mobileBrand} ${enriched.mobileModel}",
-                actorUid = adminUid
+                actorUid = adminUid,
+                ownerUid = ownerUid
             )
             createNotificationInternal(
                 recipientRole = "ADMIN",
@@ -457,7 +1019,8 @@ class FinanceRepository(
                 customerEmail = enriched.customerEmail,
                 category = "NEW_MOBILE_SALE",
                 title = "New Customer & Sale: ${enriched.customerCode}",
-                message = "${enriched.fullName} registered for ${enriched.mobileBrand} ${enriched.mobileModel} (PKR ${enriched.totalPricePkr})."
+                message = "${enriched.fullName} registered for ${enriched.mobileBrand} ${enriched.mobileModel} (PKR ${enriched.totalPricePkr}).",
+                ownerUid = ownerUid
             )
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -480,13 +1043,14 @@ class FinanceRepository(
         val path = "customers/$customerId"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
             val custRef = db.collection("customers").document(customerId)
             val now = System.currentTimeMillis()
-            db.runTransaction { tx ->
+            val restoredStatus = db.runTransaction { tx ->
                 val snap = tx.get(custRef)
                 val existingCust = snap.toObject(CustomerRecord::class.java)
                     ?: throw IllegalStateException("Customer record $customerId not found.")
-                val restoredStatus = if (archived) {
+                val statusStr = if (archived) {
                     FinancingStatus.ARCHIVED.name
                 } else {
                     InstallmentCalculator.computeOverdueStatus(
@@ -500,13 +1064,31 @@ class FinanceRepository(
                     "address" to address.trim(),
                     "customerEmail" to customerEmail.trim().lowercase(Locale.ROOT),
                     "archived" to archived,
-                    "financingStatus" to restoredStatus,
+                    "financingStatus" to statusStr,
                     "secondaryPhone" to secondaryPhone?.trim().orEmpty(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 tx.update(custRef, payload)
+                statusStr
             }.await()
-            logAuditInternal("CUSTOMER", customerId, if (archived) "CUSTOMER_DEACTIVATED" else "CUSTOMER_ACTIVATED_UPDATED", "Updated profile for $fullName (archived=$archived)", adminUid)
+            syncContractFields(
+                customerId,
+                mapOf(
+                    "fullName" to fullName.trim(),
+                    "primaryPhone" to primaryPhone.trim(),
+                    "customerEmail" to customerEmail.trim().lowercase(Locale.ROOT),
+                    "financingStatus" to restoredStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            logAuditInternal(
+                "CUSTOMER",
+                customerId,
+                if (archived) "CUSTOMER_DEACTIVATED" else "CUSTOMER_ACTIVATED_UPDATED",
+                "Updated profile for $fullName (archived=$archived)",
+                adminUid,
+                ownerUid
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -531,6 +1113,7 @@ class FinanceRepository(
         val path = "customers/$customerId"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
             val payload = mutableMapOf<String, Any>(
                 "mobileBrand" to mobileBrand.trim(),
                 "mobileModel" to mobileModel.trim(),
@@ -547,12 +1130,22 @@ class FinanceRepository(
             payload["conditionNotes"] = cleanNotes
 
             db.collection("customers").document(customerId).update(payload).await()
+            syncContractFields(
+                customerId,
+                mapOf(
+                    "mobileBrand" to mobileBrand.trim(),
+                    "mobileModel" to mobileModel.trim(),
+                    "imei1" to imei1.trim(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             logAuditInternal(
                 entityType = "DEVICE",
                 entityId = customerId,
                 action = "DEVICE_IMEI_UPDATED",
                 summary = "Updated hardware to $mobileBrand $mobileModel (IMEI $imei1, Serial $serialNumber)",
-                actorUid = adminUid
+                actorUid = adminUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -574,9 +1167,10 @@ class FinanceRepository(
         val path = "customers/$customerId"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
             val custRef = db.collection("customers").document(customerId)
             val now = System.currentTimeMillis()
-            val summary = db.runTransaction { tx ->
+            val txOutcome = db.runTransaction { tx ->
                 val snap = tx.get(custRef)
                 val live = snap.toObject(CustomerRecord::class.java)
                     ?: throw IllegalStateException("Customer record $customerId not found.")
@@ -615,9 +1209,22 @@ class FinanceRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                "Updated ${live.customerCode} plan to PKR ${adjusted.monthlyInstallmentPkr}/mo x ${adjusted.totalInstallments} months (due day ${adjusted.dueDayOfMonth}, grace ${adjusted.gracePeriodDays}d)"
+                Triple(
+                    adjusted.totalInstallments,
+                    adjusted.monthlyInstallmentPkr,
+                    status.name to "Updated ${live.customerCode} plan to PKR ${adjusted.monthlyInstallmentPkr}/mo x ${adjusted.totalInstallments} months (due day ${adjusted.dueDayOfMonth}, grace ${adjusted.gracePeriodDays}d)"
+                )
             }.await()
-            logAuditInternal("INSTALLMENT_PLAN", customerId, "INSTALLMENT_PLAN_UPDATED", summary, adminUid)
+            syncContractFields(
+                customerId,
+                mapOf(
+                    "totalInstallments" to txOutcome.first,
+                    "monthlyInstallmentPkr" to txOutcome.second,
+                    "financingStatus" to txOutcome.third.first,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            logAuditInternal("INSTALLMENT_PLAN", customerId, "INSTALLMENT_PLAN_UPDATED", txOutcome.third.second, adminUid, ownerUid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -636,6 +1243,7 @@ class FinanceRepository(
         val path = "customers/$customerId"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
             val cleanEmail = newEmail.trim().lowercase(Locale.ROOT)
             val updates = mutableMapOf<String, Any>(
                 "customerEmail" to cleanEmail,
@@ -646,12 +1254,21 @@ class FinanceRepository(
                 updates["customerUid"] = ""
             }
             db.collection("customers").document(customerId).update(updates).await()
+            val contractUpdates = mutableMapOf<String, Any>(
+                "customerEmail" to cleanEmail,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (resetBoundUid) {
+                contractUpdates["customerUid"] = ""
+            }
+            syncContractFields(customerId, contractUpdates)
             logAuditInternal(
                 entityType = "CUSTOMER_LOGIN",
                 entityId = customerId,
                 action = "CUSTOMER_LOGIN_UPDATED",
                 summary = "Updated login email=$cleanEmail, portalAccess=$portalAccessEnabled, resetBoundUid=$resetBoundUid",
-                actorUid = adminUid
+                actorUid = adminUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -673,6 +1290,13 @@ class FinanceRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            syncContractFields(
+                customer.id,
+                mapOf(
+                    "financingStatus" to FinancingStatus.OVERDUE.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -688,18 +1312,24 @@ class FinanceRepository(
         method: PaymentMethod,
         referenceNumber: String,
         notes: String,
-        verifyImmediately: Boolean
+        verifyImmediately: Boolean,
+        receiptNoOverride: String? = null,
+        lateFeePkr: Long = 0L,
+        isPartialPayment: Boolean = false
     ): Result<String> {
         var path = "payments"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             if (amountPkr <= 0L) {
                 throw IllegalArgumentException("Payment amount must be greater than zero.")
             }
+            val safeLateFee = lateFeePkr.coerceAtLeast(0L)
             val payRef = db.collection("payments").document()
             val custRef = db.collection("customers").document(customer.id)
             path = payRef.path
-            val receiptNo = "RCPT-${System.currentTimeMillis().toString().takeLast(7)}"
+            val receiptNo = receiptNoOverride?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "RCPT-${System.currentTimeMillis().toString().takeLast(7)}"
             val status = if (verifyImmediately) PaymentVerificationStatus.VERIFIED else PaymentVerificationStatus.PENDING_VERIFICATION
             val now = System.currentTimeMillis()
 
@@ -722,17 +1352,21 @@ class FinanceRepository(
                         dueDayOfMonth = liveCust.dueDayOfMonth,
                         currentNextPaymentDateEpochMs = liveCust.nextPaymentDateEpochMs,
                         paymentAmountPkr = amountPkr,
-                        nowEpochMs = now
+                        nowEpochMs = now,
+                        isPartialPayment = isPartialPayment
                     )
                     tx.set(
                         payRef,
                         mapOf(
+                            "ownerUid" to ownerUid,
                             "customerId" to liveCust.id,
                             "customerCode" to liveCust.customerCode,
                             "customerName" to liveCust.fullName,
                             "customerUid" to liveCust.customerUid,
                             "customerEmail" to liveCust.customerEmail,
                             "amountPkr" to amountPkr,
+                            "lateFeePkr" to safeLateFee,
+                            "isPartialPayment" to isPartialPayment,
                             "paymentMethod" to method.name,
                             "referenceNumber" to referenceNumber.trim(),
                             "receiptNumber" to receiptNo,
@@ -747,7 +1381,7 @@ class FinanceRepository(
                         )
                     )
                     tx.update(custRef, balanceUpdates + ("updatedAt" to FieldValue.serverTimestamp()))
-                    liveCust to ((balanceUpdates["remainingBalancePkr"] as? Long) ?: 0L)
+                    Triple(liveCust, ((balanceUpdates["remainingBalancePkr"] as? Long) ?: 0L), balanceUpdates)
                 }.await()
             } else {
                 db.runTransaction { tx ->
@@ -761,12 +1395,15 @@ class FinanceRepository(
                     tx.set(
                         payRef,
                         mapOf(
+                            "ownerUid" to ownerUid,
                             "customerId" to liveCust.id,
                             "customerCode" to liveCust.customerCode,
                             "customerName" to liveCust.fullName,
                             "customerUid" to liveCust.customerUid,
                             "customerEmail" to liveCust.customerEmail,
                             "amountPkr" to amountPkr,
+                            "lateFeePkr" to safeLateFee,
+                            "isPartialPayment" to isPartialPayment,
                             "paymentMethod" to method.name,
                             "referenceNumber" to referenceNumber.trim(),
                             "receiptNumber" to receiptNo,
@@ -780,12 +1417,23 @@ class FinanceRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
-                    liveCust to liveCust.remainingBalancePkr
+                    Triple(liveCust, liveCust.remainingBalancePkr, emptyMap<String, Any>())
                 }.await()
             }
 
             if (verifyImmediately) {
-                notifyAfterVerifiedPayment(outcome.first, amountPkr, outcome.second, adminUid)
+                val updates = outcome.third
+                syncContractFields(
+                    customer.id,
+                    mapOf(
+                        "totalPaidPkr" to (updates["totalPaidPkr"] ?: outcome.first.totalPaidPkr),
+                        "remainingBalancePkr" to outcome.second,
+                        "paidInstallments" to (updates["paidInstallments"] ?: outcome.first.paidInstallments),
+                        "financingStatus" to (updates["financingStatus"] ?: outcome.first.financingStatus),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                notifyAfterVerifiedPayment(outcome.first, amountPkr, outcome.second, adminUid, ownerUid)
             } else {
                 createNotificationInternal(
                     recipientRole = "ADMIN",
@@ -794,7 +1442,8 @@ class FinanceRepository(
                     customerEmail = customer.customerEmail,
                     category = "PAYMENT_RECEIVED",
                     title = "Payment Pending Verification",
-                    message = "${customer.fullName} submitted PKR $amountPkr (${method.label}). Verify to update balance."
+                    message = "${customer.fullName} submitted PKR $amountPkr (${method.label}). Verify to update balance.",
+                    ownerUid = ownerUid
                 )
             }
 
@@ -803,7 +1452,8 @@ class FinanceRepository(
                 payRef.id,
                 "PAYMENT_RECORDED",
                 "Recorded PKR $amountPkr (${method.label}) for ${customer.customerCode}, receipt $receiptNo",
-                adminUid
+                adminUid,
+                ownerUid
             )
             Result.success(payRef.id)
         } catch (e: CancellationException) {
@@ -818,11 +1468,12 @@ class FinanceRepository(
         val path = "payments/${payment.id}"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             val payRef = db.collection("payments").document(payment.id)
             val custRef = db.collection("customers").document(customer.id)
             val now = System.currentTimeMillis()
 
-            val (liveCust, liveAmount, newRemaining) = db.runTransaction { tx ->
+            val (liveCust, liveAmount, txUpdates) = db.runTransaction { tx ->
                 val paySnap = tx.get(payRef)
                 val livePay = paySnap.toObject(PaymentRecord::class.java)
                     ?: throw IllegalStateException("Payment record ${payment.id} not found.")
@@ -848,7 +1499,8 @@ class FinanceRepository(
                     dueDayOfMonth = currentCust.dueDayOfMonth,
                     currentNextPaymentDateEpochMs = currentCust.nextPaymentDateEpochMs,
                     paymentAmountPkr = livePay.amountPkr,
-                    nowEpochMs = now
+                    nowEpochMs = now,
+                    isPartialPayment = livePay.isPartialPayment
                 )
                 tx.update(
                     payRef,
@@ -859,16 +1511,28 @@ class FinanceRepository(
                     )
                 )
                 tx.update(custRef, balanceUpdates + ("updatedAt" to FieldValue.serverTimestamp()))
-                Triple(currentCust, livePay.amountPkr, (balanceUpdates["remainingBalancePkr"] as? Long) ?: 0L)
+                Triple(currentCust, livePay.amountPkr, balanceUpdates)
             }.await()
 
-            notifyAfterVerifiedPayment(liveCust, liveAmount, newRemaining, adminUid)
+            val newRemaining = (txUpdates["remainingBalancePkr"] as? Long) ?: 0L
+            syncContractFields(
+                customer.id,
+                mapOf(
+                    "totalPaidPkr" to (txUpdates["totalPaidPkr"] ?: liveCust.totalPaidPkr),
+                    "remainingBalancePkr" to newRemaining,
+                    "paidInstallments" to (txUpdates["paidInstallments"] ?: liveCust.paidInstallments),
+                    "financingStatus" to (txUpdates["financingStatus"] ?: liveCust.financingStatus),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            notifyAfterVerifiedPayment(liveCust, liveAmount, newRemaining, adminUid, ownerUid)
             logAuditInternal(
                 "PAYMENT",
                 payment.id,
                 "PAYMENT_VERIFIED",
                 "Verified payment ${payment.receiptNumber} of PKR $liveAmount",
-                adminUid
+                adminUid,
+                ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -888,6 +1552,7 @@ class FinanceRepository(
         val path = "payments/${payment.id}"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             if (correctedAmountPkr <= 0L) {
                 throw IllegalArgumentException("Corrected amount must be greater than zero.")
             }
@@ -895,7 +1560,7 @@ class FinanceRepository(
             val custRef = db.collection("customers").document(customer.id)
             val now = System.currentTimeMillis()
 
-            val previousAmount = db.runTransaction { tx ->
+            val (previousAmount, contractUpdateMap) = db.runTransaction { tx ->
                 val paySnap = tx.get(payRef)
                 val livePay = paySnap.toObject(PaymentRecord::class.java)
                     ?: throw IllegalStateException("Payment record ${payment.id} not found.")
@@ -942,15 +1607,23 @@ class FinanceRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                livePay.amountPkr
+                livePay.amountPkr to mapOf(
+                    "totalPaidPkr" to newPaid,
+                    "remainingBalancePkr" to newRemaining,
+                    "paidInstallments" to newPaidInst,
+                    "financingStatus" to recomputedStatus.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             }.await()
 
+            syncContractFields(customer.id, contractUpdateMap)
             logAuditInternal(
                 "PAYMENT",
                 payment.id,
                 "PAYMENT_CORRECTED",
                 "Corrected ${payment.receiptNumber} from PKR $previousAmount to PKR $correctedAmountPkr. Reason: $correctionReason",
-                adminUid
+                adminUid,
+                ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -965,7 +1638,8 @@ class FinanceRepository(
         customer: CustomerRecord,
         amountPkr: Long,
         newRemaining: Long,
-        adminUid: String
+        adminUid: String,
+        ownerUid: String
     ) {
         val isCompleted = newRemaining == 0L
         if (customer.customerUid.isNotBlank() || customer.customerEmail.isNotBlank()) {
@@ -980,7 +1654,8 @@ class FinanceRepository(
                     "All installments for ${customer.mobileBrand} ${customer.mobileModel} are paid. Device ready for release."
                 } else {
                     "Received PKR $amountPkr. Remaining balance: PKR $newRemaining."
-                }
+                },
+                ownerUid = ownerUid
             )
         }
         if (isCompleted) {
@@ -991,7 +1666,8 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = "FINANCING_COMPLETED",
                 title = "Ready to Release: ${customer.customerCode}",
-                message = "${customer.fullName} completed all installments. You may now release the device from management."
+                message = "${customer.fullName} completed all installments. You may now release the device from management.",
+                ownerUid = ownerUid
             )
         }
         logAuditInternal(
@@ -999,7 +1675,8 @@ class FinanceRepository(
             customer.id,
             "BALANCE_UPDATED",
             "Balance updated to PKR $newRemaining after verified payment of PKR $amountPkr",
-            adminUid
+            adminUid,
+            ownerUid
         )
     }
 
@@ -1017,8 +1694,11 @@ class FinanceRepository(
         val path = "customers/${customer.id}"
         return try {
             val actorUid = requireUserId()
+            val effectiveOwnerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
+            val isLockedNow = (newLockStatus == DeviceLockStatus.LOCKED)
             val updateMap = mutableMapOf<String, Any>(
                 "deviceLockStatus" to newLockStatus.name,
+                "isLocked" to isLockedNow,
                 "enrollmentStatus" to newEnrollmentStatus.name,
                 "uninstallProtected" to uninstallProtected,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1027,10 +1707,19 @@ class FinanceRepository(
                 updateMap["externalDeviceId"] = externalDeviceId
             }
             db.collection("customers").document(customer.id).update(updateMap).await()
+            syncContractFields(
+                customer.id,
+                mapOf(
+                    "deviceLockStatus" to newLockStatus.name,
+                    "isLocked" to isLockedNow,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
 
             val logRef = db.collection("dca_logs").document()
             logRef.set(
                 mapOf(
+                    "ownerUid" to effectiveOwnerUid,
                     "customerId" to customer.id,
                     "customerCode" to customer.customerCode,
                     "customerUid" to customer.customerUid,
@@ -1058,7 +1747,8 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = category,
                 title = "Device Status: ${newLockStatus.label}",
-                message = details.take(350)
+                message = details.take(350),
+                ownerUid = effectiveOwnerUid
             )
             createNotificationInternal(
                 recipientRole = "ADMIN",
@@ -1067,7 +1757,8 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = category,
                 title = "${customer.customerCode} — ${newLockStatus.label}",
-                message = details.take(350)
+                message = details.take(350),
+                ownerUid = effectiveOwnerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1135,7 +1826,8 @@ class FinanceRepository(
                     customerEmail = customer.customerEmail,
                     category = "DEVICE_LOCATION_UPDATE",
                     title = "Location Updated: ${customer.customerCode}",
-                    message = "${customer.fullName}'s device shared GPS (${String.format(Locale.US, "%.4f, %.4f", latitude, longitude)})."
+                    message = "${customer.fullName}'s device shared GPS (${String.format(Locale.US, "%.4f, %.4f", latitude, longitude)}).",
+                    ownerUid = customer.ownerUid
                 )
             }
             Result.success(Unit)
@@ -1154,10 +1846,12 @@ class FinanceRepository(
         graceDays: Long,
         autoLockDays: Long
     ): Result<Unit> {
-        val path = "dca_config/default"
+        var path = "dca_config"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("dca_config").document("default")
+            val ownerUid = resolveAdminOwnerScopeUid()
+            path = "dca_config/$ownerUid"
+            val docRef = db.collection("dca_config").document(ownerUid)
             val exists = docRef.get().await().exists()
             if (exists) {
                 docRef.update(
@@ -1174,6 +1868,7 @@ class FinanceRepository(
             } else {
                 docRef.set(
                     mapOf(
+                        "ownerUid" to ownerUid,
                         "selectedProvider" to selectedProvider.name,
                         "baseUrl" to baseUrl.trim(),
                         "webhookUrl" to webhookUrl.trim(),
@@ -1197,6 +1892,7 @@ class FinanceRepository(
     suspend fun sendPaymentReminderNotification(customer: CustomerRecord): Result<Unit> {
         return try {
             requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             createNotificationInternal(
                 recipientRole = "CUSTOMER",
                 customerId = customer.id,
@@ -1204,7 +1900,8 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = if (customer.financingStatus == FinancingStatus.OVERDUE.name) "OVERDUE_REMINDER" else "PAYMENT_REMINDER",
                 title = "Installment Reminder (${customer.customerCode})",
-                message = "Your monthly installment of PKR ${customer.monthlyInstallmentPkr} for ${customer.mobileBrand} ${customer.mobileModel} is due. Please clear dues to avoid device restrictions."
+                message = "Your monthly installment of PKR ${customer.monthlyInstallmentPkr} for ${customer.mobileBrand} ${customer.mobileModel} is due. Please clear dues to avoid device restrictions.",
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1232,7 +1929,8 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = "DISPUTE_REVIEW",
                 title = "${customer.customerCode}: $safeSubject".take(120),
-                message = "$receiptPrefix${customer.fullName}: ${reason.trim()}".take(400)
+                message = "$receiptPrefix${customer.fullName}: ${reason.trim()}".take(400),
+                ownerUid = customer.ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1251,6 +1949,7 @@ class FinanceRepository(
         val path = "notifications/${notification.id}"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = notification.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             val cleanDecision = decisionLabel.trim().ifBlank { "Reviewed" }
             val cleanNote = resolutionNote.trim()
             db.collection("notifications").document(notification.id).update(
@@ -1268,14 +1967,16 @@ class FinanceRepository(
                 customerEmail = notification.customerEmail,
                 category = "DISPUTE_RESOLVED",
                 title = "Review Update: $cleanDecision".take(120),
-                message = cleanNote.take(400)
+                message = cleanNote.take(400),
+                ownerUid = ownerUid
             )
             logAuditInternal(
                 entityType = "DISPUTE",
                 entityId = notification.id,
                 action = "DISPUTE_REVIEWED",
                 summary = "$cleanDecision for ${notification.customerEmail}: $cleanNote",
-                actorUid = adminUid
+                actorUid = adminUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1335,6 +2036,7 @@ class FinanceRepository(
     ): Result<Unit> {
         return try {
             val adminUid = requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             val cleanTitle = title.trim().take(120)
             val cleanMsg = message.trim().take(400)
             createNotificationInternal(
@@ -1344,14 +2046,16 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = category.trim().ifBlank { "ADMIN_NOTICE" },
                 title = cleanTitle,
-                message = cleanMsg
+                message = cleanMsg,
+                ownerUid = ownerUid
             )
             logAuditInternal(
                 entityType = "NOTIFICATION",
                 entityId = customer.id,
                 action = "NOTIFICATION_SENT",
                 summary = "Sent notice '$cleanTitle' to ${customer.fullName} (${customer.customerCode})",
-                actorUid = adminUid
+                actorUid = adminUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1363,19 +2067,25 @@ class FinanceRepository(
     }
 
     suspend fun saveBusinessContactConfig(config: BusinessContactConfig): Result<Unit> {
-        val path = "business_settings/contact"
+        var path = "business_settings"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("business_settings").document("contact")
+            val ownerUid = resolveAdminOwnerScopeUid()
+            path = "business_settings/$ownerUid"
+            val docRef = db.collection("business_settings").document(ownerUid)
             val snap = docRef.get().await()
             val existingPinHash = snap.getString("masterPinHash").orEmpty()
-            val shopName = config.shopName.trim().ifBlank { "Malik Mobile Zone" }
+            val shopName = config.shopName.trim().ifBlank { "Smart Mobile Finance" }
             val ownerName = config.ownerName.trim()
             val ownerPhone = config.ownerPhone.trim()
             val jazzCashTitle = config.jazzCashTitle.trim()
             val jazzCashNumber = config.jazzCashNumber.trim()
             val easyPaisaTitle = config.easyPaisaTitle.trim()
             val easyPaisaNumber = config.easyPaisaNumber.trim()
+            val bankName = config.bankName.trim()
+            val bankAccountTitle = config.bankAccountTitle.trim()
+            val bankIban = config.bankIban.trim()
+            val biometricLockEnabled = config.biometricLockEnabled
             val supportNote = config.supportNote.trim()
             val pinHashToSave = config.masterPinHash.trim().ifBlank { existingPinHash }
 
@@ -1389,6 +2099,10 @@ class FinanceRepository(
                         "jazzCashNumber" to jazzCashNumber,
                         "easyPaisaTitle" to easyPaisaTitle,
                         "easyPaisaNumber" to easyPaisaNumber,
+                        "bankName" to bankName,
+                        "bankAccountTitle" to bankAccountTitle,
+                        "bankIban" to bankIban,
+                        "biometricLockEnabled" to biometricLockEnabled,
                         "supportNote" to supportNote,
                         "masterPinHash" to pinHashToSave,
                         "updatedByUid" to uid,
@@ -1398,6 +2112,7 @@ class FinanceRepository(
             } else {
                 docRef.set(
                     mapOf(
+                        "ownerUid" to ownerUid,
                         "shopName" to shopName,
                         "ownerName" to ownerName,
                         "ownerPhone" to ownerPhone,
@@ -1405,6 +2120,10 @@ class FinanceRepository(
                         "jazzCashNumber" to jazzCashNumber,
                         "easyPaisaTitle" to easyPaisaTitle,
                         "easyPaisaNumber" to easyPaisaNumber,
+                        "bankName" to bankName,
+                        "bankAccountTitle" to bankAccountTitle,
+                        "bankIban" to bankIban,
+                        "biometricLockEnabled" to biometricLockEnabled,
                         "supportNote" to supportNote,
                         "masterPinHash" to pinHashToSave,
                         "updatedByUid" to uid,
@@ -1415,10 +2134,11 @@ class FinanceRepository(
             }
             logAuditInternal(
                 entityType = "BUSINESS_SETTINGS",
-                entityId = "contact",
+                entityId = ownerUid,
                 action = "CONTACT_SETTINGS_UPDATED",
-                summary = "Updated official Contact Us ($shopName / $ownerName / $ownerPhone) & JazzCash/Easypaisa accounts",
-                actorUid = uid
+                summary = "Updated official Contact Us ($shopName / $ownerName / $ownerPhone) & payment accounts",
+                actorUid = uid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1430,12 +2150,14 @@ class FinanceRepository(
     }
 
     suspend fun saveAdminMasterPinHash(pinHash: String): Result<Unit> {
-        val path = "business_settings/contact"
+        var path = "business_settings"
         return try {
             val uid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
+            path = "business_settings/$ownerUid"
             val cleanHash = pinHash.trim()
             require(cleanHash.contains('$')) { "Invalid Master PIN hash format." }
-            val docRef = db.collection("business_settings").document("contact")
+            val docRef = db.collection("business_settings").document(ownerUid)
             val snap = docRef.get().await()
             if (snap.exists()) {
                 docRef.update(
@@ -1446,9 +2168,10 @@ class FinanceRepository(
                     )
                 ).await()
             } else {
-                val defaults = BusinessContactConfig(masterPinHash = cleanHash)
+                val defaults = BusinessContactConfig(ownerUid = ownerUid, masterPinHash = cleanHash)
                 docRef.set(
                     mapOf(
+                        "ownerUid" to ownerUid,
                         "shopName" to defaults.shopName,
                         "ownerName" to defaults.ownerName,
                         "ownerPhone" to defaults.ownerPhone,
@@ -1456,6 +2179,10 @@ class FinanceRepository(
                         "jazzCashNumber" to defaults.jazzCashNumber,
                         "easyPaisaTitle" to defaults.easyPaisaTitle,
                         "easyPaisaNumber" to defaults.easyPaisaNumber,
+                        "bankName" to defaults.bankName,
+                        "bankAccountTitle" to defaults.bankAccountTitle,
+                        "bankIban" to defaults.bankIban,
+                        "biometricLockEnabled" to defaults.biometricLockEnabled,
                         "supportNote" to defaults.supportNote,
                         "masterPinHash" to cleanHash,
                         "updatedByUid" to uid,
@@ -1466,10 +2193,11 @@ class FinanceRepository(
             }
             logAuditInternal(
                 entityType = "BUSINESS_SETTINGS",
-                entityId = "contact",
+                entityId = ownerUid,
                 action = "MASTER_PIN_UPDATED",
                 summary = "Admin updated DPC Master Security PIN hash",
-                actorUid = uid
+                actorUid = uid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1488,6 +2216,7 @@ class FinanceRepository(
         val path = "customers/${customer.id}/documents/${docType.name}"
         return try {
             val adminUid = requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             val docRef = db.collection("customers")
                 .document(customer.id)
                 .collection("documents")
@@ -1521,19 +2250,24 @@ class FinanceRepository(
                 CustomerDocType.CUSTOMER_PHOTO -> "hasPhoto"
                 CustomerDocType.CNIC_FRONT -> "hasCnicFront"
                 CustomerDocType.CNIC_BACK -> "hasCnicBack"
+                CustomerDocType.CUSTOMER_SIGNATURE -> "hasSignature"
+                CustomerDocType.PAYMENT_PROOF -> null
             }
-            db.collection("customers").document(customer.id).update(
-                mapOf(
-                    flagField to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            if (flagField != null) {
+                db.collection("customers").document(customer.id).update(
+                    mapOf(
+                        flagField to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             logAuditInternal(
                 entityType = "KYC_DOCUMENT",
                 entityId = customer.id,
                 action = "KYC_DOCUMENT_UPLOADED",
                 summary = "Uploaded ${docType.label} for ${customer.fullName} (${customer.customerCode})",
-                actorUid = adminUid
+                actorUid = adminUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1576,8 +2310,11 @@ class FinanceRepository(
 
     suspend fun fetchAllCustomersOnce(): Result<List<CustomerRecord>> {
         return try {
-            requireUserId()
-            val list = db.collection("customers").get().await()
+            val scopeUid = resolveAdminOwnerScopeUid()
+            val list = db.collection("customers")
+                .whereEqualTo("ownerUid", scopeUid)
+                .get()
+                .await()
                 .toObjects(CustomerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             Result.success(list)
         } catch (e: CancellationException) {
@@ -1605,21 +2342,23 @@ class FinanceRepository(
         }
     }
 
-    suspend fun fetchBusinessContactConfigOnce(): Result<BusinessContactConfig> {
+    suspend fun fetchBusinessContactConfigOnce(ownerUidOverride: String? = null): Result<BusinessContactConfig> {
+        var docId = "contact"
         return try {
-            requireUserId()
-            val snap = db.collection("business_settings").document("contact").get().await()
+            val uid = requireUserId()
+            docId = ownerUidOverride?.trim()?.takeIf { it.isNotBlank() } ?: resolveAdminOwnerScopeUid()
+            val snap = db.collection("business_settings").document(docId).get().await()
             val cfg = if (snap.exists()) {
                 snap.toObject(BusinessContactConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: BusinessContactConfig()
+                    ?: BusinessContactConfig(ownerUid = docId)
             } else {
-                BusinessContactConfig()
+                BusinessContactConfig(ownerUid = docId.ifBlank { uid })
             }
             Result.success(cfg)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, "business_settings/contact")
+            handleFirestoreError(e, OperationType.GET, "business_settings/$docId")
             Result.failure(e)
         }
     }
@@ -1632,6 +2371,7 @@ class FinanceRepository(
     ): Result<Unit> {
         return try {
             requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             createNotificationInternal(
                 recipientRole = "ADMIN",
                 customerId = customer.id,
@@ -1639,7 +2379,8 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = category,
                 title = title,
-                message = message
+                message = message,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1654,6 +2395,7 @@ class FinanceRepository(
         val path = "admins/$targetUid"
         return try {
             val actorUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
             val docRef = db.collection("admins").document(targetUid)
             val snap = docRef.get().await()
             val cleanName = displayName.trim().take(100)
@@ -1668,8 +2410,10 @@ class FinanceRepository(
                 docRef.set(
                     mapOf(
                         "uid" to targetUid,
+                        "ownerUid" to ownerUid,
                         "email" to email.trim().lowercase(Locale.ROOT),
                         "displayName" to cleanName,
+                        "shopName" to cleanName,
                         "role" to "OWNER",
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1681,7 +2425,8 @@ class FinanceRepository(
                 entityId = targetUid,
                 action = "ADMIN_PROFILE_UPDATED",
                 summary = "Updated Admin profile display name to '$cleanName'",
-                actorUid = actorUid
+                actorUid = actorUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1702,6 +2447,7 @@ class FinanceRepository(
         val path = "admins/$cleanUid"
         return try {
             val actorUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
             val cleanEmail = email.trim().lowercase(Locale.ROOT)
             val cleanName = displayName.trim().take(100)
             val safeRole = if (role == "OWNER") "OWNER" else "STAFF"
@@ -1720,8 +2466,10 @@ class FinanceRepository(
                 docRef.set(
                     mapOf(
                         "uid" to cleanUid,
+                        "ownerUid" to ownerUid,
                         "email" to cleanEmail,
                         "displayName" to cleanName,
+                        "shopName" to "",
                         "role" to safeRole,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1733,7 +2481,8 @@ class FinanceRepository(
                 entityId = cleanUid,
                 action = "ADMIN_ACCESS_UPDATED",
                 summary = "Set admin permissions for $cleanEmail ($cleanUid) as $safeRole",
-                actorUid = actorUid
+                actorUid = actorUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1748,13 +2497,15 @@ class FinanceRepository(
         val path = "admins/${targetAdmin.uid}"
         return try {
             val actorUid = requireUserId()
+            val ownerUid = targetAdmin.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
             db.collection("admins").document(targetAdmin.uid).delete().await()
             logAuditInternal(
                 entityType = "ADMIN_ACCESS",
                 entityId = targetAdmin.uid,
                 action = "ADMIN_ACCESS_REVOKED",
                 summary = "Revoked Admin access for ${targetAdmin.email} (${targetAdmin.uid})",
-                actorUid = actorUid
+                actorUid = actorUid,
+                ownerUid = ownerUid
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1770,10 +2521,13 @@ class FinanceRepository(
         entityId: String,
         action: String,
         summary: String,
-        actorUid: String
+        actorUid: String,
+        ownerUid: String = ""
     ) {
+        val resolvedOwner = ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
         db.collection("audit_logs").document().set(
             mapOf(
+                "ownerUid" to resolvedOwner,
                 "entityType" to entityType,
                 "entityId" to entityId,
                 "action" to action,
@@ -1791,10 +2545,13 @@ class FinanceRepository(
         customerEmail: String,
         category: String,
         title: String,
-        message: String
+        message: String,
+        ownerUid: String = ""
     ) {
+        val resolvedOwner = ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
         db.collection("notifications").document().set(
             mapOf(
+                "ownerUid" to resolvedOwner,
                 "recipientRole" to recipientRole,
                 "customerId" to customerId,
                 "customerUid" to customerUid,
@@ -1811,6 +2568,399 @@ class FinanceRepository(
 
     suspend fun compressImageUriToBase64(context: Context, uri: Uri): String? =
         compressUriToBase64(context, uri)
+
+    suspend fun submitCustomerPaymentProof(
+        customer: CustomerRecord,
+        amountPkr: Long,
+        method: PaymentMethod,
+        referenceNumber: String,
+        notes: String,
+        proofBase64: String?
+    ): Result<String> {
+        var path = "payments"
+        return try {
+            val uid = requireUserId()
+            require(amountPkr > 0L) { "Payment amount must be greater than zero." }
+            require(amountPkr <= customer.remainingBalancePkr) {
+                "Amount cannot exceed remaining balance (PKR ${customer.remainingBalancePkr})."
+            }
+            val now = System.currentTimeMillis()
+            val receiptNo = "PROOF-${now.toString().takeLast(7)}"
+            val payRef = db.collection("payments").document()
+            path = payRef.path
+            val isPartial = customer.monthlyInstallmentPkr > 0L &&
+                amountPkr < customer.monthlyInstallmentPkr.coerceAtMost(customer.remainingBalancePkr)
+            val nextInstNum = (customer.paidInstallments + 1).coerceAtMost(customer.totalInstallments)
+
+            payRef.set(
+                mapOf(
+                    "ownerUid" to customer.ownerUid,
+                    "customerId" to customer.id,
+                    "customerCode" to customer.customerCode,
+                    "customerName" to customer.fullName,
+                    "customerUid" to uid,
+                    "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                    "amountPkr" to amountPkr,
+                    "lateFeePkr" to 0L,
+                    "isPartialPayment" to isPartial,
+                    "paymentMethod" to method.name,
+                    "referenceNumber" to referenceNumber.trim(),
+                    "receiptNumber" to receiptNo,
+                    "installmentNumber" to nextInstNum,
+                    "verificationStatus" to PaymentVerificationStatus.PENDING_VERIFICATION.name,
+                    "notes" to notes.trim().ifBlank { "Customer submitted proof" },
+                    "recordedByUid" to uid,
+                    "verifiedByUid" to "",
+                    "paidAtEpochMs" to now,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (!proofBase64.isNullOrBlank()) {
+                val docRef = db.collection("customers").document(customer.id)
+                    .collection("documents").document(CustomerDocType.PAYMENT_PROOF.name)
+                val docSnap = docRef.get().await()
+                if (docSnap.exists()) {
+                    docRef.update(
+                        mapOf(
+                            "customerUid" to uid,
+                            "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                            "base64Data" to proofBase64,
+                            "sizeBytes" to proofBase64.length.toLong(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        mapOf(
+                            "customerUid" to uid,
+                            "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                            "docType" to CustomerDocType.PAYMENT_PROOF.name,
+                            "base64Data" to proofBase64,
+                            "sizeBytes" to proofBase64.length.toLong(),
+                            "protectedRecord" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            runCatching {
+                createNotificationInternal(
+                    recipientRole = "ADMIN",
+                    customerId = customer.id,
+                    customerUid = uid,
+                    customerEmail = customer.customerEmail,
+                    category = "PAYMENT_PROOF_UPLOADED",
+                    title = "Payment Proof: ${customer.customerCode}",
+                    message = "${customer.fullName} submitted PKR $amountPkr (${method.label}) ref ${referenceNumber.trim()}. Review & verify.",
+                    ownerUid = customer.ownerUid
+                )
+            }
+            Result.success(payRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun signAgreementWithSignature(customer: CustomerRecord, signatureBase64: String): Result<Unit> {
+        val path = "customers/${customer.id}"
+        return try {
+            val uid = requireUserId()
+            val sigDocRef = db.collection("customers").document(customer.id)
+                .collection("documents").document(CustomerDocType.CUSTOMER_SIGNATURE.name)
+            val snap = sigDocRef.get().await()
+            if (snap.exists()) {
+                sigDocRef.update(
+                    mapOf(
+                        "customerUid" to uid,
+                        "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                        "base64Data" to signatureBase64,
+                        "sizeBytes" to signatureBase64.length.toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                sigDocRef.set(
+                    mapOf(
+                        "customerUid" to uid,
+                        "customerEmail" to customer.customerEmail.trim().lowercase(Locale.ROOT),
+                        "docType" to CustomerDocType.CUSTOMER_SIGNATURE.name,
+                        "base64Data" to signatureBase64,
+                        "sizeBytes" to signatureBase64.length.toLong(),
+                        "protectedRecord" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            db.collection("customers").document(customer.id).update(
+                mapOf(
+                    "agreementSigned" to true,
+                    "hasSignature" to true,
+                    "agreementVersion" to AGREEMENT_VERSION,
+                    "agreementSignedEpochMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reportCustomerTamperAttempt(customerId: String, reason: String): Result<Unit> {
+        val path = "customers/$customerId"
+        return try {
+            val uid = requireUserId()
+            val cleanReason = reason.trim().ifBlank { "Security tamper attempt detected" }.take(240)
+            val now = System.currentTimeMillis()
+            db.collection("customers").document(customerId).update(
+                mapOf(
+                    "tamperAlert" to true,
+                    "tamperReason" to cleanReason,
+                    "tamperEpochMs" to now,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val custSnap = runCatching { db.collection("customers").document(customerId).get().await() }.getOrNull()
+            val cust = custSnap?.toObject(CustomerRecord::class.java)
+            if (cust != null && cust.ownerUid.isNotBlank()) {
+                runCatching {
+                    createNotificationInternal(
+                        recipientRole = "ADMIN",
+                        customerId = cust.id,
+                        customerUid = uid,
+                        customerEmail = cust.customerEmail,
+                        category = "TAMPER_ALERT",
+                        title = "Tamper Alert: ${cust.customerCode}",
+                        message = "${cust.fullName} (${cust.mobileBrand} ${cust.mobileModel}): $cleanReason",
+                        ownerUid = cust.ownerUid
+                    )
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearCustomerTamperAlert(customer: CustomerRecord): Result<Unit> {
+        val path = "customers/${customer.id}"
+        return try {
+            val adminUid = requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
+            db.collection("customers").document(customer.id).update(
+                mapOf(
+                    "tamperAlert" to false,
+                    "tamperReason" to "",
+                    "tamperEpochMs" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            logAuditInternal(
+                entityType = "SECURITY",
+                entityId = customer.id,
+                action = "TAMPER_ALERT_CLEARED",
+                summary = "Cleared tamper alert for ${customer.customerCode} (${customer.fullName})",
+                actorUid = adminUid,
+                ownerUid = ownerUid
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeInventory(): Flow<List<InventoryItem>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("inventory")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(InventoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "inventory")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    suspend fun addInventoryItem(
+        brand: String,
+        model: String,
+        imei1: String,
+        purchaseCostPkr: Long,
+        sellingPricePkr: Long,
+        conditionType: DeviceConditionType
+    ): Result<String> {
+        var path = "inventory"
+        return try {
+            val actorUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
+            val docRef = db.collection("inventory").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "ownerUid" to ownerUid,
+                    "brand" to brand.trim(),
+                    "model" to model.trim(),
+                    "imei1" to imei1.trim(),
+                    "purchaseCostPkr" to purchaseCostPkr.coerceAtLeast(0L),
+                    "sellingPricePkr" to sellingPricePkr.coerceAtLeast(0L),
+                    "conditionType" to conditionType.name,
+                    "status" to InventoryStatus.IN_STOCK.name,
+                    "soldCustomerId" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            logAuditInternal(
+                entityType = "INVENTORY",
+                entityId = docRef.id,
+                action = "INVENTORY_ADDED",
+                summary = "Added ${brand.trim()} ${model.trim()} (IMEI ${imei1.trim()}) • Cost PKR $purchaseCostPkr",
+                actorUid = actorUid,
+                ownerUid = ownerUid
+            )
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markInventoryItemSold(itemId: String, customerId: String = ""): Result<Unit> {
+        val path = "inventory/$itemId"
+        return try {
+            requireUserId()
+            db.collection("inventory").document(itemId).update(
+                mapOf(
+                    "status" to InventoryStatus.SOLD.name,
+                    "soldCustomerId" to customerId.trim(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInventoryItem(itemId: String): Result<Unit> {
+        val path = "inventory/$itemId"
+        return try {
+            requireUserId()
+            db.collection("inventory").document(itemId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeExpenses(): Flow<List<ExpenseRecord>> = observeWithFallback { targetDb ->
+        flow {
+            val scopeUid = resolveAdminOwnerScopeUid(targetDb)
+            emitAll(
+                targetDb.collection("expenses")
+                    .whereEqualTo("ownerUid", scopeUid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(ExpenseRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.spentAtEpochMs }
+                    }
+                    .catch { e ->
+                        handleFlowError(e, OperationType.LIST, "expenses")
+                        throw e
+                    }
+            )
+        }
+    }
+
+    suspend fun addExpenseRecord(
+        title: String,
+        category: String,
+        amountPkr: Long,
+        notes: String,
+        spentAtEpochMs: Long = System.currentTimeMillis()
+    ): Result<String> {
+        var path = "expenses"
+        return try {
+            val actorUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
+            require(amountPkr > 0L) { "Expense amount must be greater than zero." }
+            val docRef = db.collection("expenses").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "ownerUid" to ownerUid,
+                    "title" to title.trim(),
+                    "category" to category.trim().ifBlank { "Misc" },
+                    "amountPkr" to amountPkr,
+                    "notes" to notes.trim(),
+                    "spentAtEpochMs" to spentAtEpochMs,
+                    "recordedByUid" to actorUid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            logAuditInternal(
+                entityType = "EXPENSE",
+                entityId = docRef.id,
+                action = "EXPENSE_ADDED",
+                summary = "Recorded expense '${title.trim()}' (${category.trim()}) PKR $amountPkr",
+                actorUid = actorUid,
+                ownerUid = ownerUid
+            )
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteExpenseRecord(expenseId: String): Result<Unit> {
+        val path = "expenses/$expenseId"
+        return try {
+            requireUserId()
+            db.collection("expenses").document(expenseId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 
     private fun handleFlowError(error: Throwable, op: OperationType, path: String) {
         val firestoreError = generateSequence(error) { it.cause }

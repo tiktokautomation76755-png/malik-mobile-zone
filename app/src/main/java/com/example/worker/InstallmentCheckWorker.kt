@@ -49,26 +49,25 @@ class InstallmentCheckWorker(
                 null
             }
 
-            // Refresh contact settings / Master PIN hash when online
-            if (currentUser != null && repository != null) {
-                repository.fetchBusinessContactConfigOnce()
-                    .onSuccess { policyStore.syncBusinessContact(it) }
-            }
-
             val snapshot = policyStore.readSnapshot()
             val now = System.currentTimeMillis()
 
             when (snapshot.userRole) {
                 UserRole.CUSTOMER.name -> {
+                    var resolvedOwnerUid: String? = null
                     if (currentUser != null && repository != null) {
                         repository.fetchCustomerOnceByUid(currentUser.uid)
                             .onSuccess { customer ->
                                 if (customer != null) {
                                     policyStore.syncCustomerRecord(customer)
+                                    resolvedOwnerUid = customer.ownerUid
                                 }
                             }
+                        repository.fetchBusinessContactConfigOnce(resolvedOwnerUid)
+                            .onSuccess { policyStore.syncBusinessContact(it) }
                     }
                     val updatedSnapshot = policyStore.readSnapshot()
+                    com.example.dca.LockMonitorService.startIfNeeded(context)
                     if (!updatedSnapshot.gpsConsentGranted ||
                         updatedSnapshot.deviceLockStatus == DeviceLockStatus.RELEASED.name
                     ) {
@@ -85,14 +84,15 @@ class InstallmentCheckWorker(
                         if (dpcManager.isDeviceOwnerApp()) {
                             dpcManager.enforceStrictDeviceOwnerPolicies()
                         }
+                        val effectiveShop = updatedSnapshot.shopName.ifBlank { "Smart Mobile Finance" }
                         dpcManager.applyLockNow(
-                            "${updatedSnapshot.shopName}: Overdue installment " +
-                                "${InstallmentCalculator.formatPkr(overdueAmount)}. Call ${updatedSnapshot.adminPhone}."
+                            "$effectiveShop: Overdue installment " +
+                                "${InstallmentCalculator.formatPkr(overdueAmount)}. ${updatedSnapshot.adminPhone}"
                         )
 
                         NotificationHelper.showCustomerLockNotification(
                             context = context,
-                            shopName = updatedSnapshot.shopName,
+                            shopName = effectiveShop,
                             overdueAmountPkr = overdueAmount,
                             adminPhone = updatedSnapshot.adminPhone
                         )
@@ -111,6 +111,8 @@ class InstallmentCheckWorker(
 
                 UserRole.ADMIN.name -> {
                     if (currentUser != null && repository != null) {
+                        repository.fetchBusinessContactConfigOnce()
+                            .onSuccess { policyStore.syncBusinessContact(it) }
                         repository.fetchAllCustomersOnce().onSuccess { customers ->
                             processAdminInstallmentAlerts(
                                 context = context,

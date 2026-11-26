@@ -2,23 +2,26 @@
   "entities": {
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Authorized business owner or staff administrator record.",
+      "description": "Authorized shop owner or staff administrator record.",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
+        "ownerUid": { "type": "string" },
         "email": { "type": "string" },
         "displayName": { "type": "string" },
+        "shopName": { "type": "string" },
         "role": { "type": "string", "enum": ["OWNER", "STAFF"] },
         "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
       },
-      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+      "required": ["uid", "ownerUid", "email", "displayName", "shopName", "role", "createdAt", "updatedAt"]
     },
     "CustomerRecord": {
       "title": "CustomerRecord",
-      "description": "Financed customer profile, mobile hardware metadata, installment plan, DCA status, and GPS telemetry.",
+      "description": "Financed customer profile, mobile hardware metadata, installment plan, DCA status, and GPS telemetry scoped to a Shop Owner.",
       "type": "object",
       "properties": {
+        "ownerUid": { "type": "string" },
         "customerCode": { "type": "string" },
         "fullName": { "type": "string" },
         "fatherName": { "type": "string" },
@@ -29,6 +32,7 @@
         "emergencyContact": { "type": "string" },
         "customerEmail": { "type": "string" },
         "customerUid": { "type": "string" },
+        "phoneVerified": { "type": "boolean" },
         "mobileBrand": { "type": "string" },
         "mobileModel": { "type": "string" },
         "imei1": { "type": "string" },
@@ -36,6 +40,7 @@
         "serialNumber": { "type": "string" },
         "deviceConditionType": { "type": "string", "enum": ["NEW", "USED"] },
         "conditionNotes": { "type": "string" },
+        "purchaseCostPkr": { "type": "integer" },
         "totalPricePkr": { "type": "integer" },
         "downPaymentPkr": { "type": "integer" },
         "remainingBalancePkr": { "type": "integer" },
@@ -54,6 +59,7 @@
         "enrollmentMethod": { "type": "string", "enum": ["ANDROID_ENTERPRISE_QR", "ZERO_TOUCH", "KNOX_GUARD", "OEM_DPC", "UNSUPPORTED"] },
         "enrollmentStatus": { "type": "string", "enum": ["PENDING", "QR_GENERATED", "ENROLLED", "RELEASED"] },
         "deviceLockStatus": { "type": "string", "enum": ["UNLOCKED", "LOCKED", "PENDING_LOCK", "PENDING_UNLOCK", "RELEASED"] },
+        "isLocked": { "type": "boolean" },
         "dcaProvider": { "type": "string", "enum": ["ANDROID_DPC_LOCAL", "NUOVOPAY", "TRUSTONIC", "KNOX_GUARD"] },
         "externalDeviceId": { "type": "string" },
         "lastOnlineEpochMs": { "type": "integer" },
@@ -70,6 +76,10 @@
         "hasPhoto": { "type": "boolean" },
         "hasCnicFront": { "type": "boolean" },
         "hasCnicBack": { "type": "boolean" },
+        "hasSignature": { "type": "boolean" },
+        "tamperAlert": { "type": "boolean" },
+        "tamperReason": { "type": "string" },
+        "tamperEpochMs": { "type": "integer" },
         "portalAccessEnabled": { "type": "boolean" },
         "archived": { "type": "boolean" },
         "createdByUid": { "type": "string" },
@@ -77,16 +87,54 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "customerCode", "fullName", "fatherName", "primaryPhone", "cnicNumber", "address",
-        "customerEmail", "customerUid", "mobileBrand", "mobileModel", "imei1", "serialNumber",
+        "ownerUid", "customerCode", "fullName", "fatherName", "primaryPhone", "cnicNumber", "address",
+        "customerEmail", "customerUid", "phoneVerified", "mobileBrand", "mobileModel", "imei1", "serialNumber",
         "deviceConditionType", "totalPricePkr", "downPaymentPkr", "remainingBalancePkr",
         "totalPaidPkr", "monthlyInstallmentPkr", "totalInstallments", "paidInstallments",
         "dueDayOfMonth", "gracePeriodDays", "overdueAmountPkr", "saleDateEpochMs",
         "nextPaymentDateEpochMs", "finalPaymentDateEpochMs", "financingStatus",
-        "compatibilityTier", "enrollmentMethod", "enrollmentStatus", "deviceLockStatus",
+        "compatibilityTier", "enrollmentMethod", "enrollmentStatus", "deviceLockStatus", "isLocked",
         "dcaProvider", "lastOnlineEpochMs", "uninstallProtected", "agreementSigned",
         "agreementVersion", "agreementSignedEpochMs", "gpsConsentGranted",
         "gpsSharingActive", "archived", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "ContractRecord": {
+      "title": "ContractRecord",
+      "description": "Device financing contract linked 1:1 with a financed customer and isolated by ownerUid.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerCode": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "primaryPhone": { "type": "string" },
+        "fullName": { "type": "string" },
+        "mobileBrand": { "type": "string" },
+        "mobileModel": { "type": "string" },
+        "imei1": { "type": "string" },
+        "totalPricePkr": { "type": "integer" },
+        "downPaymentPkr": { "type": "integer" },
+        "remainingBalancePkr": { "type": "integer" },
+        "totalPaidPkr": { "type": "integer" },
+        "monthlyInstallmentPkr": { "type": "integer" },
+        "totalInstallments": { "type": "integer" },
+        "paidInstallments": { "type": "integer" },
+        "financingStatus": { "type": "string", "enum": ["ACTIVE", "OVERDUE", "COMPLETED", "ARCHIVED"] },
+        "deviceLockStatus": { "type": "string", "enum": ["UNLOCKED", "LOCKED", "PENDING_LOCK", "PENDING_UNLOCK", "RELEASED"] },
+        "isLocked": { "type": "boolean" },
+        "phoneVerified": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "customerId", "customerCode", "customerUid", "customerEmail", "primaryPhone",
+        "fullName", "mobileBrand", "mobileModel", "imei1", "totalPricePkr", "downPaymentPkr",
+        "remainingBalancePkr", "totalPaidPkr", "monthlyInstallmentPkr", "totalInstallments",
+        "paidInstallments", "financingStatus", "deviceLockStatus", "isLocked", "phoneVerified",
+        "createdByUid", "createdAt", "updatedAt"
       ]
     },
     "CustomerDocument": {
@@ -96,7 +144,7 @@
       "properties": {
         "customerUid": { "type": "string" },
         "customerEmail": { "type": "string" },
-        "docType": { "type": "string", "enum": ["CUSTOMER_PHOTO", "CNIC_FRONT", "CNIC_BACK"] },
+        "docType": { "type": "string", "enum": ["CUSTOMER_PHOTO", "CNIC_FRONT", "CNIC_BACK", "CUSTOMER_SIGNATURE", "PAYMENT_PROOF"] },
         "base64Data": { "type": "string" },
         "sizeBytes": { "type": "integer" },
         "protectedRecord": { "type": "boolean" },
@@ -110,12 +158,15 @@
       "description": "Installment payment and receipt record.",
       "type": "object",
       "properties": {
+        "ownerUid": { "type": "string" },
         "customerId": { "type": "string" },
         "customerCode": { "type": "string" },
         "customerName": { "type": "string" },
         "customerUid": { "type": "string" },
         "customerEmail": { "type": "string" },
         "amountPkr": { "type": "integer" },
+        "lateFeePkr": { "type": "integer" },
+        "isPartialPayment": { "type": "boolean" },
         "paymentMethod": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "DIGITAL_WALLET"] },
         "referenceNumber": { "type": "string" },
         "receiptNumber": { "type": "string" },
@@ -129,7 +180,7 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "customerId", "customerCode", "customerName", "customerUid", "customerEmail",
+        "ownerUid", "customerId", "customerCode", "customerName", "customerUid", "customerEmail",
         "amountPkr", "paymentMethod", "referenceNumber", "receiptNumber",
         "installmentNumber", "verificationStatus", "notes", "recordedByUid",
         "verifiedByUid", "paidAtEpochMs", "createdAt", "updatedAt"
@@ -140,6 +191,7 @@
       "description": "Immutable financial and administrative audit trail entry.",
       "type": "object",
       "properties": {
+        "ownerUid": { "type": "string" },
         "entityType": { "type": "string" },
         "entityId": { "type": "string" },
         "action": { "type": "string" },
@@ -147,13 +199,14 @@
         "actorUid": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["entityType", "entityId", "action", "summary", "actorUid", "createdAt"]
+      "required": ["ownerUid", "entityType", "entityId", "action", "summary", "actorUid", "createdAt"]
     },
     "DcaLog": {
       "title": "DcaLog",
       "description": "Device Control Application enrollment, lock/unlock, and MDM API log.",
       "type": "object",
       "properties": {
+        "ownerUid": { "type": "string" },
         "customerId": { "type": "string" },
         "customerCode": { "type": "string" },
         "customerUid": { "type": "string" },
@@ -166,13 +219,14 @@
         "performedByUid": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["customerId", "customerCode", "customerUid", "customerEmail", "imei1", "action", "provider", "status", "details", "performedByUid", "createdAt"]
+      "required": ["ownerUid", "customerId", "customerCode", "customerUid", "customerEmail", "imei1", "action", "provider", "status", "details", "performedByUid", "createdAt"]
     },
     "AppNotification": {
       "title": "AppNotification",
       "description": "Admin and Customer installment/device alert record.",
       "type": "object",
       "properties": {
+        "ownerUid": { "type": "string" },
         "recipientRole": { "type": "string", "enum": ["ADMIN", "CUSTOMER"] },
         "customerId": { "type": "string" },
         "customerUid": { "type": "string" },
@@ -184,13 +238,14 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["recipientRole", "customerId", "customerUid", "customerEmail", "category", "title", "message", "readStatus", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "recipientRole", "customerId", "customerUid", "customerEmail", "category", "title", "message", "readStatus", "createdAt", "updatedAt"]
     },
     "DcaConfig": {
       "title": "DcaConfig",
-      "description": "Non-secret DCA/MDM provider configuration and grace policy defaults.",
+      "description": "Non-secret DCA/MDM provider configuration and grace policy defaults per shop owner.",
       "type": "object",
       "properties": {
+        "ownerUid": { "type": "string" },
         "selectedProvider": { "type": "string", "enum": ["ANDROID_DPC_LOCAL", "NUOVOPAY", "TRUSTONIC", "KNOX_GUARD"] },
         "baseUrl": { "type": "string" },
         "webhookUrl": { "type": "string" },
@@ -200,13 +255,14 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["selectedProvider", "baseUrl", "webhookUrl", "defaultGracePeriodDays", "autoLockAfterGraceDays", "updatedByUid", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "selectedProvider", "baseUrl", "webhookUrl", "defaultGracePeriodDays", "autoLockAfterGraceDays", "updatedByUid", "createdAt", "updatedAt"]
     },
     "BusinessContactConfig": {
       "title": "BusinessContactConfig",
-      "description": "Admin-managed official Contact Us phone and installment payment wallet accounts.",
+      "description": "Shop-owner managed Contact Us phone and installment payment wallet accounts.",
       "type": "object",
       "properties": {
+        "ownerUid": { "type": "string" },
         "shopName": { "type": "string" },
         "ownerName": { "type": "string" },
         "ownerPhone": { "type": "string" },
@@ -214,6 +270,10 @@
         "jazzCashNumber": { "type": "string" },
         "easyPaisaTitle": { "type": "string" },
         "easyPaisaNumber": { "type": "string" },
+        "bankName": { "type": "string" },
+        "bankAccountTitle": { "type": "string" },
+        "bankIban": { "type": "string" },
+        "biometricLockEnabled": { "type": "boolean" },
         "supportNote": { "type": "string" },
         "masterPinHash": { "type": "string" },
         "updatedByUid": { "type": "string" },
@@ -221,20 +281,80 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "ownerName", "ownerPhone", "jazzCashTitle", "jazzCashNumber",
+        "ownerUid", "ownerName", "ownerPhone", "jazzCashTitle", "jazzCashNumber",
         "easyPaisaTitle", "easyPaisaNumber", "supportNote", "updatedByUid",
         "createdAt", "updatedAt"
       ]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Shop mobile stock item tracked by IMEI and purchase/selling pricing per shop owner.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "brand": { "type": "string" },
+        "model": { "type": "string" },
+        "imei1": { "type": "string" },
+        "purchaseCostPkr": { "type": "integer" },
+        "sellingPricePkr": { "type": "integer" },
+        "conditionType": { "type": "string", "enum": ["NEW", "USED"] },
+        "status": { "type": "string", "enum": ["IN_STOCK", "SOLD"] },
+        "soldCustomerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "brand", "model", "imei1", "purchaseCostPkr", "sellingPricePkr",
+        "conditionType", "status", "soldCustomerId", "createdAt", "updatedAt"
+      ]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Shop operating expense entry isolated by ownerUid for net profit tracking.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "amountPkr": { "type": "integer" },
+        "notes": { "type": "string" },
+        "spentAtEpochMs": { "type": "integer" },
+        "recordedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "title", "category", "amountPkr", "notes",
+        "spentAtEpochMs", "recordedByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "AppReleaseConfig": {
+      "title": "AppReleaseConfig",
+      "description": "In-app OTA update metadata published by shop owners.",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "integer" },
+        "versionName": { "type": "string" },
+        "apkUrl": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "forceUpdate": { "type": "boolean" },
+        "updatedAtEpochMs": { "type": "integer" }
+      },
+      "required": ["versionCode", "versionName", "apkUrl", "releaseNotes", "forceUpdate", "updatedAtEpochMs"]
     }
   },
   "firestore": {
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Authorized business administrators."
+      "description": "Authorized shop owners and staff administrators."
     },
     "/customers/{customerId}": {
       "schema": { "$ref": "#/entities/CustomerRecord" },
       "description": "Financed customer accounts, hardware info, installment status, DCA status, and GPS location."
+    },
+    "/contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/ContractRecord" },
+      "description": "Financed mobile installment contract records isolated by ownerUid."
     },
     "/customers/{customerId}/documents/{docId}": {
       "schema": { "$ref": "#/entities/CustomerDocument" },
@@ -258,11 +378,23 @@
     },
     "/dca_config/{configId}": {
       "schema": { "$ref": "#/entities/DcaConfig" },
-      "description": "Admin DCA/MDM provider settings."
+      "description": "Shop-owner DCA/MDM provider settings."
     },
     "/business_settings/{settingId}": {
       "schema": { "$ref": "#/entities/BusinessContactConfig" },
-      "description": "Official Contact Us & payment wallet account settings."
+      "description": "Shop-owner Contact Us, bank/IBAN, biometric, & payment wallet settings."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Mobile stock inventory items scoped to shop owner."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Shop operating expenses scoped to shop owner."
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/AppReleaseConfig" },
+      "description": "In-app OTA release configuration."
     }
   }
 }

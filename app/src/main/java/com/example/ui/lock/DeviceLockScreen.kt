@@ -139,17 +139,7 @@ class DeviceLockActivity : ComponentActivity() {
 
                 // Observe live Firestore customer & business settings so payment/unlock auto-releases LockTask
                 val uid = Firebase.auth.currentUser?.uid
-                LaunchedEffect(uid) {
-                    if (!uid.isNullOrBlank()) {
-                        val repo = FinanceRepository(context.applicationContext)
-                        repo.observeBusinessContactConfig()
-                            .catch { /* keep cached offline values */ }
-                            .collect { cfg ->
-                                policyStore.syncBusinessContact(cfg)
-                                snapshot = policyStore.readSnapshot()
-                            }
-                    }
-                }
+                var customerOwnerUid by remember { mutableStateOf("") }
                 LaunchedEffect(uid) {
                     if (!uid.isNullOrBlank()) {
                         val repo = FinanceRepository(context.applicationContext)
@@ -157,6 +147,7 @@ class DeviceLockActivity : ComponentActivity() {
                             .catch { /* keep cached offline values */ }
                             .collect { customer ->
                                 if (customer != null) {
+                                    customerOwnerUid = customer.ownerUid
                                     policyStore.syncCustomerRecord(customer)
                                     val updated = policyStore.readSnapshot()
                                     snapshot = updated
@@ -164,6 +155,17 @@ class DeviceLockActivity : ComponentActivity() {
                                         releaseLockTaskAndFinish()
                                     }
                                 }
+                            }
+                    }
+                }
+                LaunchedEffect(customerOwnerUid) {
+                    if (customerOwnerUid.isNotBlank()) {
+                        val repo = FinanceRepository(context.applicationContext)
+                        repo.observeCustomerShopContact(customerOwnerUid)
+                            .catch { /* keep cached offline values */ }
+                            .collect { cfg ->
+                                policyStore.syncBusinessContact(cfg)
+                                snapshot = policyStore.readSnapshot()
                             }
                     }
                 }
@@ -236,13 +238,13 @@ fun DeviceLockOverlay(
 
     val overdueAmount = snapshot.computeEffectiveOverdueAmount()
     val shopDisplay = buildString {
-        append(snapshot.shopName.ifBlank { "Malik Mobile Zone" })
+        append(snapshot.shopName.ifBlank { "Smart Mobile Finance" })
         if (snapshot.adminOwnerName.isNotBlank()) {
             append(" • ")
             append(snapshot.adminOwnerName)
         }
     }
-    val adminPhone = snapshot.adminPhone.ifBlank { "03340727275" }
+    val adminPhone = snapshot.adminPhone.trim()
 
     val pulseTransition = rememberInfiniteTransition(label = "lock_pulse")
     val lockScale by pulseTransition.animateFloat(
@@ -369,7 +371,7 @@ fun DeviceLockOverlay(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Admin Phone: $adminPhone",
+                            text = if (adminPhone.isNotBlank()) "Admin Phone: $adminPhone" else "Contact your shop owner to restore device access",
                             style = MaterialTheme.typography.bodyLarge.copy(
                                 fontFamily = MonoFontFamily,
                                 fontFeatureSettings = "tnum"
@@ -391,33 +393,35 @@ fun DeviceLockOverlay(
                     }
                 }
 
-                Button(
-                    onClick = {
-                        haptic.heavyAction()
-                        val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$adminPhone")).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        launchActivitySafely(context, dialIntent) { err ->
-                            actionFeedback = err
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CrispMint,
-                        contentColor = Color(0xFF022C22)
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .subtlePressScale()
-                        .testTag("lock_call_admin_btn")
-                ) {
-                    Icon(Icons.Default.Call, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${stringResource(R.string.lock_screen_call_admin)} ($adminPhone)",
-                        fontWeight = FontWeight.Bold
-                    )
+                if (adminPhone.isNotBlank()) {
+                    Button(
+                        onClick = {
+                            haptic.heavyAction()
+                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$adminPhone")).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            launchActivitySafely(context, dialIntent) { err ->
+                                actionFeedback = err
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CrispMint,
+                            contentColor = Color(0xFF022C22)
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .subtlePressScale()
+                            .testTag("lock_call_admin_btn")
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${stringResource(R.string.lock_screen_call_admin)} ($adminPhone)",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 TextButton(

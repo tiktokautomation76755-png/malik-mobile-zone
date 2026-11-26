@@ -70,25 +70,31 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
 import com.example.data.model.BusinessContactConfig
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.EmeraldSecondary
+import com.example.ui.theme.BlackTitaniumGradient
+import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.ChampagneGoldBright
 import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.GoldBorderStrong
+import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.RoyalMidnightBlack
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.ThemeToggleIconButton
 import com.example.ui.theme.subtlePressScale
 import kotlinx.coroutines.delay
 
 object BusinessContactInfo {
-    const val OWNER_NAME = "Shoaib Jameel"
-    const val OWNER_PHONE = "03340727275"
+    const val OWNER_NAME = ""
+    const val OWNER_PHONE = ""
 
     const val JAZZCASH_PROVIDER = "JazzCash"
-    const val JAZZCASH_TITLE = "Muhammad Jameel"
-    const val JAZZCASH_NUMBER = "03017431791"
+    const val JAZZCASH_TITLE = ""
+    const val JAZZCASH_NUMBER = ""
 
     const val EASYPAISA_PROVIDER = "Easypaisa"
-    const val EASYPAISA_TITLE = "Shoaib Jameel"
-    const val EASYPAISA_NUMBER = "03157947021"
+    const val EASYPAISA_TITLE = ""
+    const val EASYPAISA_NUMBER = ""
 
     fun buildDialOwnerIntent(phone: String = OWNER_PHONE): Intent =
         Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
@@ -102,6 +108,7 @@ object BusinessContactInfo {
 
 private val JazzCashCrimson = Color(0xFFB71C1C)
 private val EasypaisaEmerald = Color(0xFF008F4C)
+private val BankNavyGold = Color(0xFF1E3A8A)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -178,281 +185,326 @@ fun ContactAndPaymentScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                // Hero Banner
-                item {
-                    AnimatedVisibility(
-                        visible = visible,
-                        enter = fadeIn(tween(260)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 6 }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(EmeraldPrimary, EmeraldSecondary)
-                                    )
-                                )
-                                .padding(20.dp)
+                    // Hero Banner
+                    item(key = "contact_hero_banner", contentType = "hero") {
+                        AnimatedVisibility(
+                            visible = visible,
+                            enter = fadeIn(tween(260)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 6 }
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Surface(
-                                    color = GoldAccent,
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "OFFICIAL BUSINESS SUPPORT & PAYMENTS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF231800),
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Smart Mobile Finance",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Contact the business owner directly or send your monthly installment using our verified JazzCash and Easypaisa accounts.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFD5F2E5)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Owner Information Card
-                item {
-                    AnimatedVisibility(
-                        visible = visible,
-                        enter = fadeIn(tween(320)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 5 }
-                    ) {
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(1.dp, GoldBorderStrong),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = "Business Owner",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Business Owner Contact",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = contactConfig.ownerName.ifBlank { BusinessContactInfo.OWNER_NAME },
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    StatusPill("Verified", StatusVerifiedGreen)
-                                }
-
-                                HorizontalDivider()
-
-                                val activeOwnerPhone = contactConfig.ownerPhone.ifBlank { BusinessContactInfo.OWNER_PHONE }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(14.dp),
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            launchActivitySafely(
-                                                context,
-                                                BusinessContactInfo.buildDialOwnerIntent(activeOwnerPhone)
-                                            ) { onShowConfirmation(it) }
-                                        }
-                                        .subtlePressScale()
-                                        .testTag("contact_owner_number_row")
+                                        .background(BlackTitaniumGradient)
+                                        .padding(20.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = "Direct Mobile Number (Tap to Call)",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = activeOwnerPhone,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Button(
-                                            onClick = {
-                                                launchActivitySafely(
-                                                    context,
-                                                    BusinessContactInfo.buildDialOwnerIntent(activeOwnerPhone)
-                                                ) { onShowConfirmation(it) }
-                                            },
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .subtlePressScale()
-                                                .testTag("contact_owner_call_btn"),
-                                            shape = RoundedCornerShape(12.dp)
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            color = ChampagneGold,
+                                            shape = RoundedCornerShape(8.dp)
                                         ) {
-                                            Icon(Icons.Default.Call, contentDescription = "Call Owner", modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Call Now")
+                                            Text(
+                                                text = "OFFICIAL SHOP SUPPORT & PAYMENTS",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = RoyalMidnightBlack,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
                                         }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = contactConfig.shopName.ifBlank { "Smart Mobile Finance" },
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Contact your shop owner directly or send your installment using the verified mobile wallet or bank accounts configured for your shop.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = ChampagneGoldBright
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // Section Title for Official Payment Wallets
-                item {
-                    Text(
-                        text = "Official Installment Payment Accounts",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // JazzCash & Easypaisa Separate Cards (Responsive Row on Tablet / Stacked on Phone)
-                item {
-                    val activeJazzTitle = contactConfig.jazzCashTitle.ifBlank { BusinessContactInfo.JAZZCASH_TITLE }
-                    val activeJazzNumber = contactConfig.jazzCashNumber.ifBlank { BusinessContactInfo.JAZZCASH_NUMBER }
-                    val activeEasyTitle = contactConfig.easyPaisaTitle.ifBlank { BusinessContactInfo.EASYPAISA_TITLE }
-                    val activeEasyNumber = contactConfig.easyPaisaNumber.ifBlank { BusinessContactInfo.EASYPAISA_NUMBER }
-
-                    val onCopyJazzCash = {
-                        BusinessContactInfo.copyAccountNumber(
-                            context = context,
-                            label = "JazzCash Account Number",
-                            number = activeJazzNumber
-                        )
-                        val msg = "JazzCash account number copied: $activeJazzNumber"
-                        copiedBanner = msg
-                        onShowConfirmation(msg)
-                    }
-                    val onCopyEasypaisa = {
-                        BusinessContactInfo.copyAccountNumber(
-                            context = context,
-                            label = "Easypaisa Account Number",
-                            number = activeEasyNumber
-                        )
-                        val msg = "Easypaisa account number copied: $activeEasyNumber"
-                        copiedBanner = msg
-                        onShowConfirmation(msg)
-                    }
-
-                    if (isWide) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    // Owner Information Card
+                    item(key = "contact_owner_card", contentType = "owner_card") {
+                        AnimatedVisibility(
+                            visible = visible,
+                            enter = fadeIn(tween(320)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 5 }
                         ) {
-                            DigitalWalletPaymentCard(
-                                providerName = BusinessContactInfo.JAZZCASH_PROVIDER,
-                                accountTitle = activeJazzTitle,
-                                accountNumber = activeJazzNumber,
-                                accentColor = JazzCashCrimson,
-                                icon = Icons.Default.AccountBalanceWallet,
-                                copyButtonTag = "copy_jazzcash_btn",
-                                cardTag = "jazzcash_payment_card",
-                                onCopy = onCopyJazzCash,
-                                modifier = Modifier.weight(1f)
-                            )
-                            DigitalWalletPaymentCard(
-                                providerName = BusinessContactInfo.EASYPAISA_PROVIDER,
-                                accountTitle = activeEasyTitle,
-                                accountNumber = activeEasyNumber,
-                                accentColor = EasypaisaEmerald,
-                                icon = Icons.Default.MobileFriendly,
-                                copyButtonTag = "copy_easypaisa_btn",
-                                cardTag = "easypaisa_payment_card",
-                                onCopy = onCopyEasypaisa,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            DigitalWalletPaymentCard(
-                                providerName = BusinessContactInfo.JAZZCASH_PROVIDER,
-                                accountTitle = activeJazzTitle,
-                                accountNumber = activeJazzNumber,
-                                accentColor = JazzCashCrimson,
-                                icon = Icons.Default.AccountBalanceWallet,
-                                copyButtonTag = "copy_jazzcash_btn",
-                                cardTag = "jazzcash_payment_card",
-                                onCopy = onCopyJazzCash
-                            )
-                            DigitalWalletPaymentCard(
-                                providerName = BusinessContactInfo.EASYPAISA_PROVIDER,
-                                accountTitle = activeEasyTitle,
-                                accountNumber = activeEasyNumber,
-                                accentColor = EasypaisaEmerald,
-                                icon = Icons.Default.MobileFriendly,
-                                copyButtonTag = "copy_easypaisa_btn",
-                                cardTag = "easypaisa_payment_card",
-                                onCopy = onCopyEasypaisa
-                            )
-                        }
-                    }
-                }
+                            LuxuryGlassCard(cornerRadius = 20.dp) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = "Business Owner",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Shop Owner Contact",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = contactConfig.ownerName.ifBlank { "Shop Owner" },
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        StatusPill(
+                                            label = if (contactConfig.ownerPhone.isNotBlank()) "Verified" else "Setup Needed",
+                                            color = if (contactConfig.ownerPhone.isNotBlank()) StatusVerifiedGreen else ChampagneGold
+                                        )
+                                    }
 
-                // Helpful Payment Verification Note
-                item {
-                    val activePhone = contactConfig.ownerPhone.ifBlank { BusinessContactInfo.OWNER_PHONE }
-                    val note = contactConfig.supportNote.ifBlank {
-                        "After transferring an installment to JazzCash or Easypaisa, please share the transaction reference / TID with the shop owner ($activePhone) for immediate receipt verification."
+                                    HorizontalDivider()
+
+                                    val activeOwnerPhone = contactConfig.ownerPhone.trim()
+                                    if (activeOwnerPhone.isNotEmpty()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    launchActivitySafely(
+                                                        context,
+                                                        BusinessContactInfo.buildDialOwnerIntent(activeOwnerPhone)
+                                                    ) { onShowConfirmation(it) }
+                                                }
+                                                .subtlePressScale()
+                                                .testTag("contact_owner_number_row")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Direct Mobile Number (Tap to Call)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = activeOwnerPhone,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        launchActivitySafely(
+                                                            context,
+                                                            BusinessContactInfo.buildDialOwnerIntent(activeOwnerPhone)
+                                                        ) { onShowConfirmation(it) }
+                                                    },
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .subtlePressScale()
+                                                        .testTag("contact_owner_call_btn"),
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Call, contentDescription = "Call Owner", modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Call Now")
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Shop phone number has not been configured by the shop owner yet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "$note (Owner Contact: $activePhone)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                    // Section Title for Official Payment Wallets
+                    item(key = "contact_wallets_header", contentType = "section_header") {
+                        Text(
+                            text = "Official Installment Payment Accounts",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // JazzCash & Easypaisa Separate Cards
+                    item(key = "contact_wallets_cards", contentType = "wallet_cards") {
+                        val activeJazzTitle = contactConfig.jazzCashTitle.trim()
+                        val activeJazzNumber = contactConfig.jazzCashNumber.trim()
+                        val activeEasyTitle = contactConfig.easyPaisaTitle.trim()
+                        val activeEasyNumber = contactConfig.easyPaisaNumber.trim()
+
+                        val onCopyJazzCash = {
+                            if (activeJazzNumber.isNotBlank()) {
+                                BusinessContactInfo.copyAccountNumber(
+                                    context = context,
+                                    label = "JazzCash Account Number",
+                                    number = activeJazzNumber
+                                )
+                                val msg = "JazzCash account number copied: $activeJazzNumber"
+                                copiedBanner = msg
+                                onShowConfirmation(msg)
+                            }
+                        }
+                        val onCopyEasypaisa = {
+                            if (activeEasyNumber.isNotBlank()) {
+                                BusinessContactInfo.copyAccountNumber(
+                                    context = context,
+                                    label = "Easypaisa Account Number",
+                                    number = activeEasyNumber
+                                )
+                                val msg = "Easypaisa account number copied: $activeEasyNumber"
+                                copiedBanner = msg
+                                onShowConfirmation(msg)
+                            }
+                        }
+
+                        if (isWide) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                DigitalWalletPaymentCard(
+                                    providerName = BusinessContactInfo.JAZZCASH_PROVIDER,
+                                    accountTitle = activeJazzTitle,
+                                    accountNumber = activeJazzNumber,
+                                    accentColor = JazzCashCrimson,
+                                    icon = Icons.Default.AccountBalanceWallet,
+                                    copyButtonTag = "copy_jazzcash_btn",
+                                    cardTag = "jazzcash_payment_card",
+                                    onCopy = onCopyJazzCash,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                DigitalWalletPaymentCard(
+                                    providerName = BusinessContactInfo.EASYPAISA_PROVIDER,
+                                    accountTitle = activeEasyTitle,
+                                    accountNumber = activeEasyNumber,
+                                    accentColor = EasypaisaEmerald,
+                                    icon = Icons.Default.MobileFriendly,
+                                    copyButtonTag = "copy_easypaisa_btn",
+                                    cardTag = "easypaisa_payment_card",
+                                    onCopy = onCopyEasypaisa,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                DigitalWalletPaymentCard(
+                                    providerName = BusinessContactInfo.JAZZCASH_PROVIDER,
+                                    accountTitle = activeJazzTitle,
+                                    accountNumber = activeJazzNumber,
+                                    accentColor = JazzCashCrimson,
+                                    icon = Icons.Default.AccountBalanceWallet,
+                                    copyButtonTag = "copy_jazzcash_btn",
+                                    cardTag = "jazzcash_payment_card",
+                                    onCopy = onCopyJazzCash
+                                )
+                                DigitalWalletPaymentCard(
+                                    providerName = BusinessContactInfo.EASYPAISA_PROVIDER,
+                                    accountTitle = activeEasyTitle,
+                                    accountNumber = activeEasyNumber,
+                                    accentColor = EasypaisaEmerald,
+                                    icon = Icons.Default.MobileFriendly,
+                                    copyButtonTag = "copy_easypaisa_btn",
+                                    cardTag = "easypaisa_payment_card",
+                                    onCopy = onCopyEasypaisa
+                                )
+                            }
+                        }
+                    }
+
+                    // Bank / IBAN Account Card
+                    if (contactConfig.bankName.isNotBlank() || contactConfig.bankIban.isNotBlank()) {
+                        item(key = "contact_bank_card", contentType = "bank_card") {
+                            val iban = contactConfig.bankIban.trim()
+                            DigitalWalletPaymentCard(
+                                providerName = contactConfig.bankName.ifBlank { "Bank Transfer / IBAN" },
+                                accountTitle = contactConfig.bankAccountTitle.ifBlank { contactConfig.ownerName },
+                                accountNumber = iban,
+                                accentColor = BankNavyGold,
+                                icon = Icons.Default.AccountBalanceWallet,
+                                copyButtonTag = "copy_bank_btn",
+                                cardTag = "bank_payment_card",
+                                badgeLabel = "Bank / IBAN",
+                                copyLabel = "Copy Account / IBAN",
+                                onCopy = {
+                                    if (iban.isNotBlank()) {
+                                        BusinessContactInfo.copyAccountNumber(
+                                            context = context,
+                                            label = "Bank Account / IBAN",
+                                            number = iban
+                                        )
+                                        val msg = "Bank account / IBAN copied: $iban"
+                                        copiedBanner = msg
+                                        onShowConfirmation(msg)
+                                    }
+                                }
                             )
                         }
                     }
+
+                    // Helpful Payment Verification Note
+                    item(key = "contact_verification_note", contentType = "info_banner") {
+                        val activePhone = contactConfig.ownerPhone.trim()
+                        val note = contactConfig.supportNote.ifBlank {
+                            "After transferring an installment, upload your payment receipt screenshot inside the Payments tab for quick owner verification."
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = if (activePhone.isNotBlank()) "$note (Owner Contact: $activePhone)" else note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
-            }
             }
         }
     }
@@ -471,6 +523,7 @@ fun ContactAndPaymentScreen(
                         }
                     },
                     actions = {
+                        ThemeToggleIconButton()
                         if (onEditContactInfo != null) {
                             IconButton(
                                 onClick = onEditContactInfo,
@@ -501,8 +554,11 @@ private fun DigitalWalletPaymentCard(
     copyButtonTag: String,
     cardTag: String,
     onCopy: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    badgeLabel: String = "Mobile Wallet",
+    copyLabel: String = "Copy $providerName Number"
 ) {
+    val hasNumber = accountNumber.isNotBlank()
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -512,7 +568,6 @@ private fun DigitalWalletPaymentCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column {
-            // Colored header band
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -544,7 +599,7 @@ private fun DigitalWalletPaymentCard(
                         color = accentColor
                     )
                 }
-                StatusPill("Mobile Wallet", accentColor)
+                StatusPill(badgeLabel, accentColor)
             }
 
             Column(
@@ -558,7 +613,7 @@ private fun DigitalWalletPaymentCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = accountTitle,
+                        text = accountTitle.ifBlank { "Not configured" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -571,15 +626,16 @@ private fun DigitalWalletPaymentCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = accountNumber,
+                        text = accountNumber.ifBlank { "Not configured by shop owner" },
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (hasNumber) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 FilledTonalButton(
                     onClick = onCopy,
+                    enabled = hasNumber,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -591,9 +647,9 @@ private fun DigitalWalletPaymentCard(
                     ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy $providerName number", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.ContentCopy, contentDescription = copyLabel, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Copy $providerName Number", fontWeight = FontWeight.SemiBold)
+                    Text(copyLabel, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

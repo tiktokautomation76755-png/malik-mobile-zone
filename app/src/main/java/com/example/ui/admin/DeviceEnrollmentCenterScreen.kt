@@ -70,6 +70,7 @@ import com.example.dca.QrProvisioningGenerator
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateTime
 import com.example.ui.components.statusColorFor
+import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.rememberAppHaptic
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -125,8 +126,8 @@ fun DeviceEnrollmentCenterScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        item(key = "dca_header_card", contentType = "header_card") {
+            LuxuryGlassCard(cornerRadius = 18.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -144,10 +145,14 @@ fun DeviceEnrollmentCenterScreen(
             }
         }
 
-        item {
-            val dcaTabs = listOf("QR" to "QR Setup", "COMPAT" to "Check Model", "PROVIDERS" to "DCA API", "LOGS" to "Logs")
+        item(key = "dca_tabs_row", contentType = "tab_row") {
+            val dcaTabs = remember { listOf("QR" to "QR Setup", "COMPAT" to "Check Model", "PROVIDERS" to "DCA API", "LOGS" to "Logs") }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(dcaTabs) { (key, label) ->
+                items(
+                    items = dcaTabs,
+                    key = { (key, _) -> key },
+                    contentType = { "dca_tab_chip" }
+                ) { (key, label) ->
                     FilterChip(
                         selected = activeTab == key,
                         onClick = { activeTab = key },
@@ -160,8 +165,8 @@ fun DeviceEnrollmentCenterScreen(
 
         when (activeTab) {
             "QR" -> {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                item(key = "dca_qr_generator_card", contentType = "qr_generator") {
+                    LuxuryGlassCard(cornerRadius = 18.dp) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Factory-Reset Android Enterprise QR Provisioning", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
@@ -284,8 +289,12 @@ fun DeviceEnrollmentCenterScreen(
                         }
                     }
                 }
-                items(customers, key = { it.id }) { cust ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                items(
+                    items = customers,
+                    key = { "dca_cust_${it.id}" },
+                    contentType = { "dca_customer_card" }
+                ) { cust ->
+                    LuxuryGlassCard(cornerRadius = 16.dp) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("${cust.customerCode} • ${cust.mobileBrand} ${cust.mobileModel}", fontWeight = FontWeight.Bold)
@@ -335,13 +344,13 @@ fun DeviceEnrollmentCenterScreen(
             }
 
             "COMPAT" -> {
-                item {
+                item(key = "dca_compat_checker_card", contentType = "compat_checker") {
                     val assessment = DeviceCompatibilityChecker.evaluate(
                         compatBrand,
                         compatModel,
                         compatAndroidText.toIntOrNull() ?: 14
                     )
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    LuxuryGlassCard(cornerRadius = 18.dp) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Honest OEM & Android Enterprise Compatibility Check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             ExposedDropdownMenuBox(expanded = brandMenuExpanded, onExpandedChange = { brandMenuExpanded = !brandMenuExpanded }) {
@@ -387,8 +396,8 @@ fun DeviceEnrollmentCenterScreen(
             }
 
             "PROVIDERS" -> {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                item(key = "dca_provider_config_card", contentType = "provider_config") {
+                    LuxuryGlassCard(cornerRadius = 18.dp) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Active DCA / MDM Provider Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             val hasConfiguredKey = BuildConfig.DCA_API_KEY.isNotBlank() && BuildConfig.DCA_API_KEY != "YOUR_DCA_API_KEY"
@@ -437,8 +446,12 @@ fun DeviceEnrollmentCenterScreen(
                         }
                     }
                 }
-                items(DcaProviderDirectory.providers) { profile ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                items(
+                    items = DcaProviderDirectory.providers,
+                    key = { it.name },
+                    contentType = { "provider_profile" }
+                ) { profile ->
+                    LuxuryGlassCard(cornerRadius = 16.dp) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(profile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text("Pakistan: ${profile.pakistanAvailability}", style = MaterialTheme.typography.bodyMedium)
@@ -456,10 +469,16 @@ fun DeviceEnrollmentCenterScreen(
             "LOGS" -> {
                 val logs = (dcaLogsState as? UiState.Success)?.data ?: emptyList()
                 if (logs.isEmpty()) {
-                    item { Text("No DCA commands logged yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item(key = "dca_logs_empty", contentType = "empty_state") {
+                        Text("No DCA commands logged yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 } else {
-                    items(logs, key = { it.id }) { log ->
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    items(
+                        items = logs,
+                        key = { it.id },
+                        contentType = { "dca_log_card" }
+                    ) { log ->
+                        LuxuryGlassCard(cornerRadius = 16.dp) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("${log.customerCode} • ${log.action}", fontWeight = FontWeight.Bold)

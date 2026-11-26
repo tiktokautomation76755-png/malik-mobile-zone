@@ -1,5 +1,6 @@
 package com.example.ui.admin
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.DeviceConditionType
 import com.example.data.model.InstallmentCalculator
 import com.example.dca.DeviceCompatibilityChecker
+import com.example.ui.components.SignaturePadCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateShort
 import com.example.ui.components.statusColorFor
@@ -90,7 +92,35 @@ fun CustomerRegistrationScreen(
         photoUri: Uri?,
         cnicFrontUri: Uri?,
         cnicBackUri: Uri?
-    ) -> Unit
+    ) -> Unit,
+    onSubmitWithExtras: ((
+        fullName: String,
+        fatherName: String,
+        primaryPhone: String,
+        secondaryPhone: String?,
+        cnicNumber: String,
+        address: String,
+        emergencyContact: String?,
+        customerEmail: String,
+        mobileBrand: String,
+        mobileModel: String,
+        androidVersion: Int,
+        imei1: String,
+        imei2: String?,
+        serialNumber: String,
+        conditionType: DeviceConditionType,
+        conditionNotes: String?,
+        totalPricePkr: Long,
+        downPaymentPkr: Long,
+        durationMonths: Int,
+        dueDayOfMonth: Int,
+        gracePeriodDays: Int,
+        photoUri: Uri?,
+        cnicFrontUri: Uri?,
+        cnicBackUri: Uri?,
+        purchaseCostPkr: Long,
+        signatureBitmap: Bitmap?
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var fullName by remember { mutableStateOf("") }
@@ -112,6 +142,7 @@ fun CustomerRegistrationScreen(
     var conditionType by remember { mutableStateOf(DeviceConditionType.NEW) }
     var conditionNotes by remember { mutableStateOf("") }
 
+    var purchaseCostText by remember { mutableStateOf("") }
     var totalPriceText by remember { mutableStateOf("85000") }
     var downPaymentText by remember { mutableStateOf("25000") }
     var durationText by remember { mutableStateOf("6") }
@@ -121,6 +152,8 @@ fun CustomerRegistrationScreen(
     var photoUri by remember { mutableStateOf<Uri?>(null) }
     var cnicFrontUri by remember { mutableStateOf<Uri?>(null) }
     var cnicBackUri by remember { mutableStateOf<Uri?>(null) }
+    var signatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var showSignaturePad by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -237,6 +270,26 @@ fun CustomerRegistrationScreen(
                     Icon(Icons.Default.Badge, contentDescription = null)
                     Text(if (cnicBackUri != null) " CNIC B ✓" else " CNIC Back", maxLines = 1, softWrap = false)
                 }
+                OutlinedButton(
+                    onClick = { showSignaturePad = !showSignaturePad },
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(
+                        text = if (signatureBitmap != null) "Signature ✓" else "Add Signature",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            if (showSignaturePad) {
+                SignaturePadCard(
+                    title = "Customer Agreement Signature (Optional)",
+                    onConfirmSignature = { bmp ->
+                        signatureBitmap = bmp
+                        showSignaturePad = false
+                    }
+                )
             }
 
             Spacer(Modifier.height(6.dp))
@@ -346,6 +399,13 @@ fun CustomerRegistrationScreen(
                     modifier = Modifier.weight(1f).testTag("reg_down_payment")
                 )
             }
+            OutlinedTextField(
+                value = purchaseCostText,
+                onValueChange = { purchaseCostText = it.filter(Char::isDigit) },
+                label = { Text("Shop Purchase Cost (PKR, Optional for Profit)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().testTag("reg_purchase_cost")
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = durationText,
@@ -404,15 +464,29 @@ fun CustomerRegistrationScreen(
                         validationError = err
                     } else {
                         validationError = null
-                        onSubmit(
-                            fullName, fatherName, primaryPhone, secondaryPhone.ifBlank { null },
-                            cnicNumber, address, emergencyContact.ifBlank { null }, customerEmail,
-                            mobileBrand, mobileModel, androidVer, imei1, imei2.ifBlank { null },
-                            serialNumber, conditionType, conditionNotes.ifBlank { null },
-                            totalPrice, downPayment, duration, dueDay,
-                            (graceDaysText.toIntOrNull() ?: 3).coerceIn(0, 30),
-                            photoUri, cnicFrontUri, cnicBackUri
-                        )
+                        val grace = (graceDaysText.toIntOrNull() ?: 3).coerceIn(0, 30)
+                        val purchaseCost = purchaseCostText.toLongOrNull() ?: 0L
+                        val ext = onSubmitWithExtras
+                        if (ext != null) {
+                            ext(
+                                fullName, fatherName, primaryPhone, secondaryPhone.ifBlank { null },
+                                cnicNumber, address, emergencyContact.ifBlank { null }, customerEmail,
+                                mobileBrand, mobileModel, androidVer, imei1, imei2.ifBlank { null },
+                                serialNumber, conditionType, conditionNotes.ifBlank { null },
+                                totalPrice, downPayment, duration, dueDay, grace,
+                                photoUri, cnicFrontUri, cnicBackUri,
+                                purchaseCost, signatureBitmap
+                            )
+                        } else {
+                            onSubmit(
+                                fullName, fatherName, primaryPhone, secondaryPhone.ifBlank { null },
+                                cnicNumber, address, emergencyContact.ifBlank { null }, customerEmail,
+                                mobileBrand, mobileModel, androidVer, imei1, imei2.ifBlank { null },
+                                serialNumber, conditionType, conditionNotes.ifBlank { null },
+                                totalPrice, downPayment, duration, dueDay, grace,
+                                photoUri, cnicFrontUri, cnicBackUri
+                            )
+                        }
                     }
                 },
                 enabled = !isBusy,

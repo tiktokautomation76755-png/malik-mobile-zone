@@ -30,6 +30,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             val policyStore = DpcLocalPolicyStore(appContext)
             val snapshot = policyStore.readSnapshot()
             if (snapshot.userRole == UserRole.CUSTOMER.name) {
+                com.example.dca.LockMonitorService.startIfNeeded(appContext)
                 val locationManager = LocationTrackingManager(appContext)
                 if (snapshot.gpsConsentGranted &&
                     snapshot.deviceLockStatus != DeviceLockStatus.RELEASED.name &&

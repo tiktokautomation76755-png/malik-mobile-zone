@@ -10,10 +10,27 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContactPhone
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocationOn
@@ -21,6 +38,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,10 +49,13 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -45,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -58,9 +80,38 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.data.model.InstallmentCalculator
+import com.example.dca.DpcLocalPolicyStore
+import com.example.dca.MasterPinCrypto
 import com.example.ui.components.ContactAndPaymentScreen
 import com.example.ui.components.ExitConfirmationDialog
+import com.example.ui.components.buildWhatsAppIntent
+import com.example.ui.components.launchActivitySafely
 import com.example.ui.theme.AppMotion
+import com.example.ui.theme.BlackTitaniumGradient
+import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.ChampagneGoldBright
+import com.example.ui.theme.CrispOffWhite
+import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.LuxuryEmerald
+import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.LuxuryGoldButton
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.RoyalMidnightBlack
+import com.example.ui.theme.SlateMutedText
+import com.example.ui.theme.ThemeToggleIconButton
+import com.example.update.InAppUpdateManager
+import com.example.update.ReleaseManagerDialog
+import com.example.util.BiometricAuthHelper
 import kotlinx.coroutines.launch
 
 private const val ROUTE_DASHBOARD = "admin_dashboard"
@@ -74,6 +125,8 @@ private const val ROUTE_REPORTS = "admin_reports"
 private const val ROUTE_NOTIFICATIONS = "admin_notifications"
 private const val ROUTE_CONTACT_US = "admin_contact_us"
 private const val ROUTE_ADMIN_SETTINGS = "admin_settings"
+private const val ROUTE_INVENTORY = "admin_inventory"
+private const val ROUTE_EXPENSES = "admin_expenses"
 
 private data class AdminNavItem(
     val route: String,
@@ -111,14 +164,26 @@ fun AdminShell(
     val dcaConfig by viewModel.dcaConfigState.collectAsStateWithLifecycle()
     val adminsState by viewModel.adminsState.collectAsStateWithLifecycle()
     val businessContact by viewModel.businessContactState.collectAsStateWithLifecycle()
+    val inventoryState by viewModel.inventoryState.collectAsStateWithLifecycle()
+    val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val selectedCustomerDocs by viewModel.selectedCustomerDocs.collectAsStateWithLifecycle()
     val actionBanner by viewModel.actionBanner.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+    val createdCustomerCredentials by viewModel.createdCustomerCredentials.collectAsStateWithLifecycle()
+    val customerOtpState by viewModel.customerOtpState.collectAsStateWithLifecycle()
+    val latestPaymentReceipt by viewModel.latestPaymentReceipt.collectAsStateWithLifecycle()
+
+    val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
+    val biometricEnabled = policyStore.isBiometricOwnerLockEnabled() || businessContact.biometricLockEnabled
+    var vaultUnlocked by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showExitDialog by remember { mutableStateOf(false) }
+    var showQuickCreateCustomerSheet by remember { mutableStateOf(false) }
+    var showReleaseManagerDialog by remember { mutableStateOf(false) }
+    var showEmiCalculatorDialog by remember { mutableStateOf(false) }
     var paymentsTabRequest by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = currentRoute == ROUTE_DASHBOARD) {
@@ -163,6 +228,17 @@ fun AdminShell(
         ROUTE_NOTIFICATIONS
     )
 
+    val isVaultLocked = biometricEnabled && !vaultUnlocked
+    if (isVaultLocked) {
+        OwnerBiometricVaultOverlay(
+            shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
+            masterPinHash = businessContact.masterPinHash,
+            onUnlocked = { vaultUnlocked = true },
+            onSignOut = onSignOut
+        )
+        return
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -174,7 +250,7 @@ fun AdminShell(
                     TopAppBar(
                         title = {
                             Text(
-                                text = businessContact.shopName.ifBlank { "Malik Mobile Zone" },
+                                text = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -184,6 +260,7 @@ fun AdminShell(
                             containerColor = MaterialTheme.colorScheme.surface
                         ),
                         actions = {
+                            ThemeToggleIconButton()
                             IconButton(
                                 onClick = { navController.navigate(ROUTE_CONTACT_US) { launchSingleTop = true } },
                                 modifier = Modifier.testTag("topbar_contact_btn")
@@ -294,6 +371,10 @@ fun AdminShell(
                                 storageStats = storageStats,
                                 metricsCalculator = viewModel::computeMetrics,
                                 onOpenRegisterCustomer = { navController.navigate(ROUTE_REGISTER_CUSTOMER) },
+                                onOpenQuickCreateCustomer = {
+                                    viewModel.clearCreatedCustomerCredentials()
+                                    showQuickCreateCustomerSheet = true
+                                },
                                 onOpenEnrollmentCenter = { navController.navigate(ROUTE_DCA_CENTER) },
                                 onOpenReports = { navController.navigate(ROUTE_REPORTS) },
                                 onOpenNotifications = { navController.navigate(ROUTE_NOTIFICATIONS) },
@@ -309,7 +390,12 @@ fun AdminShell(
                                         viewModel.executeRemoteUnlock(cust, "One-tap Admin Dashboard unlock")
                                     }
                                 },
-                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                                onOpenReleaseManager = { showReleaseManagerDialog = true },
+                                expensesState = expensesState,
+                                onOpenInventory = { navController.navigate(ROUTE_INVENTORY) { launchSingleTop = true } },
+                                onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) { launchSingleTop = true } },
+                                onOpenEmiCalculator = { showEmiCalculatorDialog = true }
                             )
                         }
                         composable(ROUTE_CUSTOMERS) {
@@ -354,6 +440,45 @@ fun AdminShell(
                                         photoUri = photoUri,
                                         cnicFrontUri = cnicFrontUri,
                                         cnicBackUri = cnicBackUri,
+                                        onRegistered = { newId ->
+                                            navController.popBackStack()
+                                            navController.navigate("$ROUTE_CUSTOMER_DETAIL/$newId")
+                                        }
+                                    )
+                                },
+                                onSubmitWithExtras = { fullName, fatherName, primaryPhone, secondaryPhone, cnicNumber,
+                                                       address, emergencyContact, customerEmail, mobileBrand, mobileModel,
+                                                       androidVer, imei1, imei2, serial, condType, condNotes, totalPrice,
+                                                       downPayment, durationMonths, dueDay, graceDays, photoUri, cnicFrontUri,
+                                                       cnicBackUri, purchaseCostPkr, signatureBitmap ->
+                                    viewModel.registerNewCustomer(
+                                        context = context,
+                                        fullName = fullName,
+                                        fatherName = fatherName,
+                                        primaryPhone = primaryPhone,
+                                        secondaryPhone = secondaryPhone,
+                                        cnicNumber = cnicNumber,
+                                        address = address,
+                                        emergencyContact = emergencyContact,
+                                        customerEmail = customerEmail,
+                                        mobileBrand = mobileBrand,
+                                        mobileModel = mobileModel,
+                                        androidVersion = androidVer,
+                                        imei1 = imei1,
+                                        imei2 = imei2,
+                                        serialNumber = serial,
+                                        conditionType = condType,
+                                        conditionNotes = condNotes,
+                                        totalPricePkr = totalPrice,
+                                        downPaymentPkr = downPayment,
+                                        durationMonths = durationMonths,
+                                        dueDayOfMonth = dueDay,
+                                        gracePeriodDays = graceDays,
+                                        photoUri = photoUri,
+                                        cnicFrontUri = cnicFrontUri,
+                                        cnicBackUri = cnicBackUri,
+                                        purchaseCostPkr = purchaseCostPkr,
+                                        signatureBitmap = signatureBitmap,
                                         onRegistered = { newId ->
                                             navController.popBackStack()
                                             navController.navigate("$ROUTE_CUSTOMER_DETAIL/$newId")
@@ -427,7 +552,12 @@ fun AdminShell(
                                     },
                                     onActionMessage = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    }
+                                    },
+                                    shopName = businessContact.shopName,
+                                    onRecordPaymentDetailed = { amt, method, ref, notes, verify, lateFee, isPartial ->
+                                        viewModel.recordPayment(customer, amt, method, ref, notes, verify, lateFee, isPartial)
+                                    },
+                                    onClearTamperAlert = { viewModel.clearTamperAlert(customer) }
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize().padding(24.dp)) {
@@ -446,7 +576,9 @@ fun AdminShell(
                                 onCorrectPayment = viewModel::correctPayment,
                                 requestedTab = paymentsTabRequest,
                                 onConsumeRequestedTab = { paymentsTabRequest = null },
-                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                                shopName = businessContact.shopName,
+                                onRecordPaymentDetailed = viewModel::recordPayment
                             )
                         }
                         composable(ROUTE_DCA_CENTER) {
@@ -480,7 +612,33 @@ fun AdminShell(
                                 onCleanCache = { custs, pays -> viewModel.cleanTempCacheOnly(context, custs, pays) },
                                 onExportPdf = { custs, pays -> viewModel.exportPdfReport(context, custs, pays) },
                                 onExportExcel = { custs, pays -> viewModel.exportExcelReport(context, custs, pays) },
-                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                                onExportKhataCsv = { custs, pays ->
+                                    viewModel.exportKhataCsv(
+                                        context,
+                                        custs,
+                                        pays,
+                                        (expensesState as? UiState.Success)?.data ?: emptyList()
+                                    )
+                                }
+                            )
+                        }
+                        composable(ROUTE_INVENTORY) {
+                            InventoryManagerScreen(
+                                inventoryState = inventoryState,
+                                isBusy = isBusy,
+                                onAddInventoryItem = viewModel::addInventoryItem,
+                                onMarkSold = viewModel::markInventorySold,
+                                onDeleteItem = viewModel::deleteInventoryItem
+                            )
+                        }
+                        composable(ROUTE_EXPENSES) {
+                            ExpensesAndProfitScreen(
+                                customersState = customersState,
+                                expensesState = expensesState,
+                                isBusy = isBusy,
+                                onAddExpense = viewModel::addExpense,
+                                onDeleteExpense = viewModel::deleteExpense
                             )
                         }
                         composable(ROUTE_NOTIFICATIONS) {
@@ -537,6 +695,285 @@ fun AdminShell(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showQuickCreateCustomerSheet) {
+        QuickCreateCustomerSheet(
+            isBusy = isBusy,
+            otpState = customerOtpState,
+            createdResult = createdCustomerCredentials,
+            onDismiss = {
+                showQuickCreateCustomerSheet = false
+                viewModel.clearCreatedCustomerCredentials()
+                viewModel.resetCustomerOtpState()
+            },
+            onSendOtp = { activity, rawPhone ->
+                viewModel.sendCustomerOtp(activity, rawPhone)
+            },
+            onVerifyAndCreate = { fullName, phone, otpCode, email, password, mobileBrandModel, imei, totalPricePkr, downPaymentPkr, durationMonths, cnicNumber, guarantorName, guarantorPhone, gracePeriodDays, purchaseCostPkr, photoUri, cnicFrontUri, cnicBackUri, signatureBitmap ->
+                viewModel.verifyOtpAndCreateCustomerAccount(
+                    context = context,
+                    fullName = fullName,
+                    phone = phone,
+                    otpCode = otpCode,
+                    email = email,
+                    password = password,
+                    mobileBrandModel = mobileBrandModel,
+                    imei = imei,
+                    totalPricePkr = totalPricePkr,
+                    downPaymentPkr = downPaymentPkr,
+                    durationMonths = durationMonths,
+                    cnicNumber = cnicNumber,
+                    guarantorName = guarantorName,
+                    guarantorPhone = guarantorPhone,
+                    gracePeriodDays = gracePeriodDays,
+                    purchaseCostPkr = purchaseCostPkr,
+                    photoUri = photoUri,
+                    cnicFrontUri = cnicFrontUri,
+                    cnicBackUri = cnicBackUri,
+                    signatureBitmap = signatureBitmap
+                )
+            },
+            onCreateAnother = {
+                viewModel.clearCreatedCustomerCredentials()
+                viewModel.resetCustomerOtpState()
+            }
+        )
+    }
+
+    if (showReleaseManagerDialog) {
+        val draft = remember(showReleaseManagerDialog) {
+            InAppUpdateManager(context.applicationContext).getLocalReleaseDraft()
+        }
+        ReleaseManagerDialog(
+            initialRelease = draft,
+            isBusy = isBusy,
+            onDismiss = { showReleaseManagerDialog = false },
+            onPublishRelease = { info ->
+                viewModel.publishAppRelease(context, info) {
+                    showReleaseManagerDialog = false
+                }
+            }
+        )
+    }
+
+    latestPaymentReceipt?.let { receipt ->
+        val receiptText = remember(receipt) {
+            InstallmentCalculator.formatWhatsAppPaymentReceipt(receipt)
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.clearLatestPaymentReceipt() },
+            containerColor = Color(0xFF111521),
+            titleContentColor = ChampagneGoldBright,
+            textContentColor = CrispOffWhite,
+            modifier = Modifier.testTag("whatsapp_payment_receipt_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "Payment Verified",
+                    tint = LuxuryEmerald,
+                    modifier = Modifier.size(34.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Digital Receipt Ready",
+                    fontWeight = FontWeight.Bold,
+                    color = ChampagneGoldBright
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = RoyalMidnightBlack,
+                        border = BorderStroke(1.dp, GoldHairlineBorder)
+                    ) {
+                        Text(
+                            text = receiptText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                            color = CrispOffWhite,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(BlackTitaniumGradient)
+                                .padding(14.dp)
+                        )
+                    }
+                    LuxuryGoldButton(
+                        onClick = {
+                            launchActivitySafely(
+                                context,
+                                buildWhatsAppIntent(receipt.customerPhone, receiptText)
+                            ) { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("send_whatsapp_receipt_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Send WhatsApp Receipt", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Payment Receipt", receiptText))
+                            Toast.makeText(context, "Receipt copied to clipboard.", Toast.LENGTH_SHORT).show()
+                        },
+                        border = BorderStroke(1.dp, GoldHairlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("copy_whatsapp_receipt_btn")
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = ChampagneGoldBright, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Copy Receipt Text", color = ChampagneGoldBright)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.clearLatestPaymentReceipt() },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Done", color = SlateMutedText)
+                }
+            }
+        )
+    }
+
+    if (showEmiCalculatorDialog) {
+        EmiCalculatorDialog(onDismiss = { showEmiCalculatorDialog = false })
+    }
+}
+
+@Composable
+private fun OwnerBiometricVaultOverlay(
+    shopName: String,
+    masterPinHash: String,
+    onUnlocked: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
+    var showPinEntry by remember { mutableStateOf(false) }
+    var pinInput by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf<String?>(null) }
+
+    fun triggerBiometric() {
+        authError = null
+        BiometricAuthHelper.authenticateOwner(
+            context = context,
+            title = "$shopName Security Lock",
+            subtitle = "Verify fingerprint or biometric to unlock Shop Owner Portal",
+            onSuccess = onUnlocked,
+            onUsePinFallback = { showPinEntry = true },
+            onError = { msg -> authError = msg }
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        triggerBiometric()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(RoyalMidnightBlack)
+            .padding(24.dp)
+            .testTag("owner_biometric_vault_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        LuxuryGlassCard(cornerRadius = 22.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Owner Vault Locked",
+                    tint = ChampagneGold,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = "Shop Owner Vault Locked",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Authenticate with your device biometric or Master PIN to access $shopName.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Button(
+                    onClick = { triggerBiometric() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("vault_biometric_btn")
+                ) {
+                    Icon(Icons.Default.Fingerprint, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Unlock with Biometrics")
+                }
+
+                if (showPinEntry || !BiometricAuthHelper.isBiometricAvailable(context)) {
+                    val hasCloudOrLocalPin = masterPinHash.isNotBlank() || policyStore.readSnapshot().hasMasterPinConfigured()
+                    if (hasCloudOrLocalPin) {
+                        OutlinedTextField(
+                            value = pinInput,
+                            onValueChange = {
+                                pinInput = it.filter(Char::isDigit).take(12)
+                                authError = null
+                            },
+                            label = { Text("Admin Master PIN") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("vault_pin_input")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val ok = (masterPinHash.isNotBlank() && MasterPinCrypto.verifyPin(pinInput, masterPinHash)) ||
+                                    policyStore.verifyStoredMasterPin(pinInput)
+                                if (ok) onUnlocked() else authError = "Incorrect Master PIN."
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("vault_pin_unlock_btn")
+                        ) {
+                            Text("Unlock with Master PIN")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onUnlocked,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Continue (Set Master PIN in Settings)")
+                        }
+                    }
+                } else {
+                    TextButton(
+                        onClick = { showPinEntry = true },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Use Master PIN Instead")
+                    }
+                }
+
+                authError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+
+                TextButton(onClick = onSignOut, modifier = Modifier.height(48.dp)) {
+                    Text("Sign Out")
                 }
             }
         }

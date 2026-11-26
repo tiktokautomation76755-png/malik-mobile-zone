@@ -25,16 +25,19 @@ data class LocalPolicySnapshot(
     val gracePeriodDays: Long = 3L,
     val overdueAmountPkr: Long = 0L,
     val deviceLockStatus: String = DeviceLockStatus.UNLOCKED.name,
+    val isLocked: Boolean = false,
     val financingStatus: String = FinancingStatus.ACTIVE.name,
     val uninstallProtected: Boolean = false,
     val gpsConsentGranted: Boolean = false,
     val gpsSharingActive: Boolean = false,
     val localAutoLocked: Boolean = false,
     val adminBypassUntilEpochMs: Long = 0L,
-    val shopName: String = "Malik Mobile Zone",
-    val adminOwnerName: String = "Shoaib Jameel",
-    val adminPhone: String = "03340727275",
-    val masterPinHash: String = ""
+    val shopName: String = "",
+    val adminOwnerName: String = "",
+    val adminPhone: String = "",
+    val masterPinHash: String = "",
+    val lastTamperReason: String = "",
+    val lastTamperEpochMs: Long = 0L
 ) {
     fun hasMasterPinConfigured(): Boolean = masterPinHash.isNotBlank() && masterPinHash.contains('$')
 
@@ -50,7 +53,7 @@ data class LocalPolicySnapshot(
     fun shouldEnforceLock(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
         if (deviceLockStatus == DeviceLockStatus.RELEASED.name) return false
         if (isBypassActive(nowEpochMs)) return false
-        if (deviceLockStatus == DeviceLockStatus.LOCKED.name) return true
+        if (isLocked || deviceLockStatus == DeviceLockStatus.LOCKED.name) return true
         if (localAutoLocked && remainingBalancePkr > 0L) return true
         if (customerId.isNotBlank() &&
             remainingBalancePkr > 0L &&
@@ -113,16 +116,19 @@ class DpcLocalPolicyStore(context: Context) {
             gracePeriodDays = prefs.getLong(KEY_GRACE_DAYS, 3L),
             overdueAmountPkr = prefs.getLong(KEY_OVERDUE_AMT, 0L),
             deviceLockStatus = prefs.getString(KEY_LOCK_STATUS, DeviceLockStatus.UNLOCKED.name).orEmpty(),
+            isLocked = prefs.getBoolean(KEY_IS_LOCKED, false),
             financingStatus = prefs.getString(KEY_FINANCING_STATUS, FinancingStatus.ACTIVE.name).orEmpty(),
             uninstallProtected = prefs.getBoolean(KEY_UNINSTALL_PROTECTED, false),
             gpsConsentGranted = prefs.getBoolean(KEY_GPS_CONSENT, false),
             gpsSharingActive = prefs.getBoolean(KEY_GPS_ACTIVE, false),
             localAutoLocked = prefs.getBoolean(KEY_LOCAL_AUTO_LOCKED, false),
             adminBypassUntilEpochMs = prefs.getLong(KEY_ADMIN_BYPASS_UNTIL, 0L),
-            shopName = prefs.getString(KEY_SHOP_NAME, "Malik Mobile Zone").orEmpty().ifBlank { "Malik Mobile Zone" },
-            adminOwnerName = prefs.getString(KEY_ADMIN_OWNER_NAME, "Shoaib Jameel").orEmpty().ifBlank { "Shoaib Jameel" },
-            adminPhone = prefs.getString(KEY_ADMIN_PHONE, "03340727275").orEmpty().ifBlank { "03340727275" },
-            masterPinHash = prefs.getString(KEY_MASTER_PIN_HASH, "").orEmpty()
+            shopName = prefs.getString(KEY_SHOP_NAME, "").orEmpty(),
+            adminOwnerName = prefs.getString(KEY_ADMIN_OWNER_NAME, "").orEmpty(),
+            adminPhone = prefs.getString(KEY_ADMIN_PHONE, "").orEmpty(),
+            masterPinHash = prefs.getString(KEY_MASTER_PIN_HASH, "").orEmpty(),
+            lastTamperReason = prefs.getString(KEY_LAST_TAMPER_REASON, "").orEmpty(),
+            lastTamperEpochMs = prefs.getLong(KEY_LAST_TAMPER_MS, 0L)
         )
     }
 
@@ -149,15 +155,17 @@ class DpcLocalPolicyStore(context: Context) {
             putLong(KEY_NEXT_DUE, customer.nextPaymentDateEpochMs)
             putLong(KEY_GRACE_DAYS, customer.gracePeriodDays)
             putLong(KEY_OVERDUE_AMT, maxOf(customer.overdueAmountPkr, computedOverdue))
-            putString(KEY_LOCK_STATUS, customer.deviceLockStatus)
+            val effectiveLocked = customer.isLocked || customer.deviceLockStatus == DeviceLockStatus.LOCKED.name
+            putString(KEY_LOCK_STATUS, if (effectiveLocked) DeviceLockStatus.LOCKED.name else customer.deviceLockStatus)
+            putBoolean(KEY_IS_LOCKED, effectiveLocked)
             putString(KEY_FINANCING_STATUS, computedStatus.name)
             putBoolean(KEY_UNINSTALL_PROTECTED, customer.uninstallProtected)
             putBoolean(KEY_GPS_CONSENT, customer.gpsConsentGranted)
             putBoolean(KEY_GPS_ACTIVE, customer.gpsSharingActive)
-            if (shouldClearLocalAutoLock) {
+            if (shouldClearLocalAutoLock && !effectiveLocked) {
                 putBoolean(KEY_LOCAL_AUTO_LOCKED, false)
             }
-            if (customer.deviceLockStatus == DeviceLockStatus.LOCKED.name) {
+            if (effectiveLocked) {
                 // Admin lock overrides earlier temporary bypass
                 putLong(KEY_ADMIN_BYPASS_UNTIL, 0L)
             }
@@ -166,9 +174,10 @@ class DpcLocalPolicyStore(context: Context) {
 
     fun syncBusinessContact(config: BusinessContactConfig) {
         prefs.edit().apply {
-            if (config.shopName.isNotBlank()) putString(KEY_SHOP_NAME, config.shopName.trim())
-            if (config.ownerName.isNotBlank()) putString(KEY_ADMIN_OWNER_NAME, config.ownerName.trim())
-            if (config.ownerPhone.isNotBlank()) putString(KEY_ADMIN_PHONE, config.ownerPhone.trim())
+            putString(KEY_SHOP_NAME, config.shopName.trim())
+            putString(KEY_ADMIN_OWNER_NAME, config.ownerName.trim())
+            putString(KEY_ADMIN_PHONE, config.ownerPhone.trim())
+            putBoolean(KEY_BIOMETRIC_OWNER_LOCK, config.biometricLockEnabled)
             if (config.masterPinHash.isNotBlank()) putString(KEY_MASTER_PIN_HASH, config.masterPinHash.trim())
         }.apply()
     }
@@ -216,6 +225,19 @@ class DpcLocalPolicyStore(context: Context) {
             .apply()
     }
 
+    fun recordTamperDetection(reason: String, epochMs: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putString(KEY_LAST_TAMPER_REASON, reason.take(180))
+            .putLong(KEY_LAST_TAMPER_MS, epochMs)
+            .apply()
+    }
+
+    fun isBiometricOwnerLockEnabled(): Boolean = prefs.getBoolean(KEY_BIOMETRIC_OWNER_LOCK, false)
+
+    fun setBiometricOwnerLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BIOMETRIC_OWNER_LOCK, enabled).apply()
+    }
+
     fun markAlertSentToday(dedupeKey: String): Boolean {
         val todayStamp = android.text.format.DateFormat.format("yyyyMMdd", System.currentTimeMillis()).toString()
         val storedDay = prefs.getString(KEY_NOTIF_DAY, "")
@@ -248,6 +270,7 @@ class DpcLocalPolicyStore(context: Context) {
         private const val KEY_GRACE_DAYS = "grace_period_days"
         private const val KEY_OVERDUE_AMT = "overdue_amount_pkr"
         private const val KEY_LOCK_STATUS = "device_lock_status"
+        private const val KEY_IS_LOCKED = "is_locked"
         private const val KEY_FINANCING_STATUS = "financing_status"
         private const val KEY_UNINSTALL_PROTECTED = "uninstall_protected"
         private const val KEY_GPS_CONSENT = "gps_consent_granted"
@@ -260,5 +283,8 @@ class DpcLocalPolicyStore(context: Context) {
         private const val KEY_MASTER_PIN_HASH = "master_pin_hash"
         private const val KEY_NOTIF_DAY = "notif_day"
         private const val KEY_NOTIF_KEYS = "notif_keys"
+        private const val KEY_LAST_TAMPER_REASON = "last_tamper_reason"
+        private const val KEY_LAST_TAMPER_MS = "last_tamper_ms"
+        private const val KEY_BIOMETRIC_OWNER_LOCK = "biometric_owner_lock"
     }
 }

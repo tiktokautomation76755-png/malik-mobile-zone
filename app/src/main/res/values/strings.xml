@@ -12,7 +12,6 @@
     <string name="lock_screen_warning">This financed device has been locked due to an overdue installment past the grace period. Contact the shop administrator to pay your installment and restore full access.</string>
     <string name="lock_screen_call_admin">Call Admin</string>
     <string name="gps_service_channel_name">Device Protection GPS</string>
-    <string name="gps_service_notification_title">Malik Mobile Zone Protection Active</string>
+    <string name="gps_service_notification_title">Smart Mobile Finance Protection Active</string>
     <string name="gps_service_notification_body">Consent-based installment GPS protection is running.</string>
-    <string name="firebase_web_client_id" translatable="false">882106990885-94obv35cmolvmii4h9nvm0ofqh11qis6.apps.googleusercontent.com</string>
 </resources>

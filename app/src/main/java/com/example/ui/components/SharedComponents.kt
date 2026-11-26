@@ -161,13 +161,21 @@ fun launchActivitySafely(
     onUnavailable: ((String) -> Unit)? = null
 ): Boolean {
     return try {
-        context.startActivity(intent)
+        val safeIntent = if (context !is android.app.Activity) {
+            Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            intent
+        }
+        context.startActivity(safeIntent)
         true
     } catch (_: ActivityNotFoundException) {
         onUnavailable?.invoke("No compatible app is installed on this device to open this action.")
         false
     } catch (_: SecurityException) {
         onUnavailable?.invoke("Permission denied launching external application.")
+        false
+    } catch (_: Exception) {
+        onUnavailable?.invoke("Unable to open this external action on this device.")
         false
     }
 }
@@ -181,16 +189,18 @@ fun KpiStatCard(
     accentColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    Surface(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outline
+        )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -211,7 +221,7 @@ fun KpiStatCard(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.14f)),
+                        .background(accentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

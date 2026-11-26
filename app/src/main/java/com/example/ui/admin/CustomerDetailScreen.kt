@@ -36,7 +36,9 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,8 +85,10 @@ import com.example.data.model.DeviceLockStatus
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PaymentVerificationStatus
+import com.example.data.model.WhatsAppReminderTemplate
 import com.example.export.ReportExporter
 import com.example.location.LocationTrackingManager
 import com.example.ui.components.Base64ImagePreview
@@ -145,7 +149,10 @@ fun CustomerDetailScreen(
         portalAccessEnabled: Boolean
     ) -> Unit = { _, _, _ -> },
     onUploadKycDoc: (CustomerDocType, Uri) -> Unit = { _, _ -> },
-    onActionMessage: (String) -> Unit = {}
+    onActionMessage: (String) -> Unit = {},
+    shopName: String = "Smart Mobile Finance",
+    onRecordPaymentDetailed: ((Long, PaymentMethod, String, String, Boolean, Long, Boolean) -> Unit)? = null,
+    onClearTamperAlert: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = rememberAppHaptic()
@@ -159,6 +166,7 @@ fun CustomerDetailScreen(
     var showEditPlanDialog by remember { mutableStateOf(false) }
     var showManageLoginDialog by remember { mutableStateOf(false) }
     var showDeactivateConfirmDialog by remember { mutableStateOf(false) }
+    var showWhatsAppTemplateDialog by remember { mutableStateOf(false) }
     var showCorrectDialog by remember { mutableStateOf<PaymentRecord?>(null) }
     var previewKycDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingKycDocType by remember { mutableStateOf(CustomerDocType.CUSTOMER_PHOTO) }
@@ -205,6 +213,39 @@ fun CustomerDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (customer.tamperAlert) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = StatusCrimsonAlert.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth().testTag("detail_tamper_banner")
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Security, contentDescription = null, tint = StatusCrimsonAlert)
+                            Text("Security Tamper Alert", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = StatusCrimsonAlert)
+                        }
+                        Text(
+                            text = customer.tamperReason.ifBlank { "Attempted disabling Device Admin or modifying app settings." },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (customer.tamperEpochMs > 0L) {
+                            Text(
+                                text = "Detected: ${formatDateTime(customer.tamperEpochMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onClearTamperAlert,
+                            enabled = !isBusy,
+                            modifier = Modifier.height(48.dp).testTag("detail_clear_tamper_btn")
+                        ) {
+                            Text("Acknowledge & Clear Alert")
+                        }
+                    }
+                }
+            }
+
             // Summary Header Card (Customer & Mobile Hardware)
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -236,6 +277,20 @@ fun CustomerDetailScreen(
                             (customer.secondaryPhone?.takeIf { it.isNotBlank() }?.let { " / $it" } ?: ""),
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    val (guarantorName, guarantorPhone) = remember(customer.emergencyContact) {
+                        InstallmentCalculator.parseGuarantorContact(customer.emergencyContact)
+                    }
+                    if (guarantorName.isNotBlank() || guarantorPhone.isNotBlank()) {
+                        val guarantorLabel = listOf(guarantorName, guarantorPhone)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                        Text(
+                            text = "Guarantor (Zamin): $guarantorLabel",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -254,10 +309,9 @@ fun CustomerDetailScreen(
                         OutlinedButton(
                             onClick = {
                                 haptic.tap()
-                                val msg = "Assalam-o-Alaikum ${customer.fullName}, regarding your mobile financing account (${customer.customerCode}) with remaining balance ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}."
-                                launchActivitySafely(context, buildWhatsAppIntent(customer.primaryPhone, msg), onActionMessage)
+                                showWhatsAppTemplateDialog = true
                             },
-                            modifier = Modifier.height(48.dp)
+                            modifier = Modifier.height(48.dp).testTag("detail_whatsapp_template_btn")
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -340,6 +394,54 @@ fun CustomerDetailScreen(
                         Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Reschedule / Edit Installment Plan")
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                ReportExporter.exportInstallmentAgreementPdf(
+                                    context = context,
+                                    shopName = shopName,
+                                    customer = customer,
+                                    documents = documents
+                                ).onSuccess { file ->
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Agreement PDF"), onActionMessage)
+                                }.onFailure { err ->
+                                    onActionMessage(err.localizedMessage ?: "Failed generating agreement PDF.")
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("detail_agreement_pdf_btn")
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Agreement PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                ReportExporter.exportNocClearancePdf(
+                                    context = context,
+                                    shopName = shopName,
+                                    customer = customer
+                                ).onSuccess { file ->
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share NOC Clearance PDF"), onActionMessage)
+                                }.onFailure { err ->
+                                    onActionMessage(err.localizedMessage ?: "Failed generating NOC PDF.")
+                                }
+                            },
+                            enabled = customer.remainingBalancePkr == 0L,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("detail_noc_pdf_btn")
+                        ) {
+                            Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("NOC PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -587,6 +689,33 @@ fun CustomerDetailScreen(
                                         Spacer(Modifier.width(4.dp))
                                         Text("Receipt", maxLines = 1)
                                     }
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptic.tap()
+                                            val receiptText = InstallmentCalculator.formatWhatsAppPaymentReceipt(
+                                                PaymentReceiptSummary(
+                                                    shopName = shopName,
+                                                    customerName = customer.fullName,
+                                                    customerPhone = customer.primaryPhone,
+                                                    mobileDevice = "${customer.mobileBrand} ${customer.mobileModel}".trim(),
+                                                    paidAmountPkr = p.amountPkr,
+                                                    remainingBalancePkr = customer.remainingBalancePkr,
+                                                    nextDueEpochMs = customer.nextPaymentDateEpochMs,
+                                                    receiptNumber = p.receiptNumber
+                                                )
+                                            )
+                                            launchActivitySafely(
+                                                context,
+                                                buildWhatsAppIntent(customer.primaryPhone, receiptText),
+                                                onActionMessage
+                                            )
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("WhatsApp", maxLines = 1)
+                                    }
                                 }
                             }
                         }
@@ -630,6 +759,78 @@ fun CustomerDetailScreen(
             onConfirm = { amt, method, ref, notes, verify ->
                 showPaymentDialog = false
                 onRecordPayment(amt, method, ref, notes, verify)
+            },
+            onConfirmDetailed = { amt, method, ref, notes, verify, lateFee, isPartial ->
+                showPaymentDialog = false
+                if (onRecordPaymentDetailed != null) {
+                    onRecordPaymentDetailed(amt, method, ref, notes, verify, lateFee, isPartial)
+                } else {
+                    onRecordPayment(amt, method, ref, notes, verify)
+                }
+            }
+        )
+    }
+
+    if (showWhatsAppTemplateDialog) {
+        var selectedTemplate by remember { mutableStateOf(WhatsAppReminderTemplate.UPCOMING_DUE) }
+        var draftMessage by remember {
+            mutableStateOf(
+                InstallmentCalculator.formatWhatsAppReminder(
+                    WhatsAppReminderTemplate.UPCOMING_DUE,
+                    shopName,
+                    customer
+                )
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showWhatsAppTemplateDialog = false },
+            modifier = Modifier.testTag("whatsapp_template_dialog"),
+            title = { Text("WhatsApp Reminder Templates") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        WhatsAppReminderTemplate.entries.forEach { tpl ->
+                            FilterChip(
+                                selected = selectedTemplate == tpl,
+                                onClick = {
+                                    selectedTemplate = tpl
+                                    draftMessage = InstallmentCalculator.formatWhatsAppReminder(tpl, shopName, customer)
+                                },
+                                label = { Text(tpl.label) },
+                                modifier = Modifier.testTag("wa_tpl_${tpl.name.lowercase()}")
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = draftMessage,
+                        onValueChange = { draftMessage = it },
+                        label = { Text("Message Preview") },
+                        minLines = 4,
+                        modifier = Modifier.fillMaxWidth().testTag("wa_template_message_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showWhatsAppTemplateDialog = false
+                        launchActivitySafely(
+                            context,
+                            buildWhatsAppIntent(customer.primaryPhone, draftMessage),
+                            onActionMessage
+                        )
+                    },
+                    modifier = Modifier.testTag("send_whatsapp_template_btn")
+                ) { Text("Send WhatsApp") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWhatsAppTemplateDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -1171,9 +1372,12 @@ fun RecordPaymentDialog(
     defaultAmount: Long,
     onDismiss: () -> Unit,
     onConfirm: (Long, PaymentMethod, String, String, Boolean) -> Unit,
-    maxAmountPkr: Long? = null
+    maxAmountPkr: Long? = null,
+    onConfirmDetailed: ((Long, PaymentMethod, String, String, Boolean, Long, Boolean) -> Unit)? = null
 ) {
     var amountText by remember { mutableStateOf(defaultAmount.toString()) }
+    var lateFeeText by remember { mutableStateOf("0") }
+    var isPartialPayment by remember { mutableStateOf(false) }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var reference by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -1184,7 +1388,10 @@ fun RecordPaymentDialog(
         onDismissRequest = onDismiss,
         title = { Text("Record Installment Payment") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = {
@@ -1195,6 +1402,26 @@ fun RecordPaymentDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = lateFeeText,
+                    onValueChange = { lateFeeText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Late Fee / Penalty (PKR, Optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("payment_late_fee_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = isPartialPayment,
+                        onCheckedChange = { isPartialPayment = it },
+                        modifier = Modifier.testTag("payment_partial_checkbox")
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Partial Payment (reduces balance without advancing due date)", style = MaterialTheme.typography.bodySmall)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PaymentMethod.entries.forEach { m ->
                         FilterChip(
@@ -1218,10 +1445,12 @@ fun RecordPaymentDialog(
         confirmButton = {
             Button(onClick = {
                 val amt = amountText.toLongOrNull() ?: 0L
+                val lateFee = lateFeeText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                 when {
                     amt <= 0L -> errorMsg = "Enter a payment amount greater than zero."
                     maxAmountPkr != null && amt > maxAmountPkr ->
                         errorMsg = "Amount cannot exceed remaining balance (${InstallmentCalculator.formatPkr(maxAmountPkr)})."
+                    onConfirmDetailed != null -> onConfirmDetailed(amt, method, reference, notes, verifyNow, lateFee, isPartialPayment)
                     else -> onConfirm(amt, method, reference, notes, verifyNow)
                 }
             }) { Text("Save Payment") }

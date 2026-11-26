@@ -22,52 +22,80 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isEmailVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'malikshaheen76755@gmail.com';
     }
 
-    function isBootstrappedAdmin() {
-      return isEmailVerified() && request.auth.token.email == 'malikshaheen76755@gmail.com';
+    function hasAdminDoc() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isBootstrappedAdmin() || hasAdminDoc();
     }
 
     function isOwnerAdmin() {
       return isBootstrappedAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        hasAdminDoc() &&
         get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'OWNER'
       );
+    }
+
+    function currentOwnerUid() {
+      return hasAdminDoc()
+        ? (get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('ownerUid', '') != ''
+            ? get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('ownerUid', '')
+            : request.auth.uid)
+        : (isBootstrappedAdmin() ? request.auth.uid : '');
+    }
+
+    function isSameOwner(data) {
+      return isAdmin() &&
+             'ownerUid' in data &&
+             data.ownerUid is string &&
+             data.ownerUid != '' &&
+             data.ownerUid == currentOwnerUid();
     }
 
     function isCustomerOwner(data) {
       return isSignedIn() && (
         data.customerUid == request.auth.uid ||
-        (isEmailVerified() && data.customerEmail is string && data.customerEmail != '' && data.customerEmail == request.auth.token.email)
+        ('email' in request.auth.token &&
+         request.auth.token.email is string &&
+         data.customerEmail is string &&
+         data.customerEmail != '' &&
+         data.customerEmail == request.auth.token.email) ||
+        ('phone_number' in request.auth.token &&
+         request.auth.token.phone_number is string &&
+         'primaryPhone' in data &&
+         data.primaryPhone is string &&
+         data.primaryPhone != '' &&
+         data.primaryPhone == request.auth.token.phone_number)
       );
     }
 
     function isValidAdminUser(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 100)) &&
              data.role in ['OWNER', 'STAFF'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidCustomerIdentity(data) {
-      return data.customerCode is string && data.customerCode.size() >= 3 &&
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.customerCode is string && data.customerCode.size() >= 3 &&
              data.fullName is string && data.fullName.size() >= 2 &&
-             data.fatherName is string && data.fatherName.size() >= 2 &&
+             data.fatherName is string && data.fatherName.size() >= 1 &&
              data.primaryPhone is string && data.primaryPhone.size() >= 7 &&
-             data.cnicNumber is string && data.cnicNumber.size() >= 13 &&
-             data.address is string && data.address.size() >= 4 &&
+             data.cnicNumber is string && data.cnicNumber.size() >= 4 &&
+             data.address is string && data.address.size() >= 2 &&
              data.customerEmail is string && data.customerUid is string;
     }
 
@@ -113,6 +141,7 @@ service cloud.firestore {
              (!('emergencyContact' in data) || data.emergencyContact is string) &&
              (!('imei2' in data) || data.imei2 is string) &&
              (!('conditionNotes' in data) || data.conditionNotes is string) &&
+             (!('purchaseCostPkr' in data) || (data.purchaseCostPkr is int && data.purchaseCostPkr >= 0)) &&
              (!('externalDeviceId' in data) || data.externalDeviceId is string) &&
              (!('lastLatitude' in data) || data.lastLatitude is number) &&
              (!('lastLongitude' in data) || data.lastLongitude is number) &&
@@ -121,24 +150,31 @@ service cloud.firestore {
              (!('hasPhoto' in data) || data.hasPhoto is bool) &&
              (!('hasCnicFront' in data) || data.hasCnicFront is bool) &&
              (!('hasCnicBack' in data) || data.hasCnicBack is bool) &&
-             (!('portalAccessEnabled' in data) || data.portalAccessEnabled is bool);
+             (!('hasSignature' in data) || data.hasSignature is bool) &&
+             (!('tamperAlert' in data) || data.tamperAlert is bool) &&
+             (!('tamperReason' in data) || (data.tamperReason is string && data.tamperReason.size() <= 300)) &&
+             (!('tamperEpochMs' in data) || (data.tamperEpochMs is int && data.tamperEpochMs >= 0)) &&
+             (!('portalAccessEnabled' in data) || data.portalAccessEnabled is bool) &&
+             (!('phoneVerified' in data) || data.phoneVerified is bool) &&
+             (!('isLocked' in data) || data.isLocked is bool);
     }
 
     function isValidCustomer(data) {
       return data.keys().hasOnly([
-               'customerCode', 'fullName', 'fatherName', 'primaryPhone', 'secondaryPhone',
-               'cnicNumber', 'address', 'emergencyContact', 'customerEmail', 'customerUid',
+               'ownerUid', 'customerCode', 'fullName', 'fatherName', 'primaryPhone', 'secondaryPhone',
+               'cnicNumber', 'address', 'emergencyContact', 'customerEmail', 'customerUid', 'phoneVerified',
                'mobileBrand', 'mobileModel', 'imei1', 'imei2', 'serialNumber',
-               'deviceConditionType', 'conditionNotes', 'totalPricePkr', 'downPaymentPkr',
+               'deviceConditionType', 'conditionNotes', 'purchaseCostPkr', 'totalPricePkr', 'downPaymentPkr',
                'remainingBalancePkr', 'totalPaidPkr', 'monthlyInstallmentPkr', 'totalInstallments',
                'paidInstallments', 'dueDayOfMonth', 'gracePeriodDays', 'overdueAmountPkr',
                'saleDateEpochMs', 'nextPaymentDateEpochMs', 'finalPaymentDateEpochMs',
                'financingStatus', 'compatibilityTier', 'enrollmentMethod', 'enrollmentStatus',
-               'deviceLockStatus', 'dcaProvider', 'externalDeviceId', 'lastOnlineEpochMs',
+               'deviceLockStatus', 'isLocked', 'dcaProvider', 'externalDeviceId', 'lastOnlineEpochMs',
                'uninstallProtected', 'agreementSigned', 'agreementVersion', 'agreementSignedEpochMs',
                'gpsConsentGranted', 'gpsSharingActive', 'lastLatitude', 'lastLongitude',
                'lastLocationAccuracyM', 'lastLocationEpochMs', 'hasPhoto', 'hasCnicFront',
-               'hasCnicBack', 'portalAccessEnabled', 'archived', 'createdByUid', 'createdAt', 'updatedAt'
+               'hasCnicBack', 'hasSignature', 'tamperAlert', 'tamperReason', 'tamperEpochMs',
+               'portalAccessEnabled', 'archived', 'createdByUid', 'createdAt', 'updatedAt'
              ]) &&
              isValidCustomerIdentity(data) &&
              isValidCustomerDevice(data) &&
@@ -147,10 +183,53 @@ service cloud.firestore {
              isValidCustomerOptional(data);
     }
 
+    function isValidContract(data) {
+      return data.keys().hasAll([
+               'ownerUid', 'customerId', 'customerCode', 'customerUid', 'customerEmail',
+               'primaryPhone', 'fullName', 'mobileBrand', 'mobileModel', 'imei1',
+               'totalPricePkr', 'downPaymentPkr', 'remainingBalancePkr', 'totalPaidPkr',
+               'monthlyInstallmentPkr', 'totalInstallments', 'paidInstallments',
+               'financingStatus', 'deviceLockStatus', 'isLocked', 'phoneVerified',
+               'createdByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerUid', 'customerId', 'customerCode', 'customerUid', 'customerEmail',
+               'primaryPhone', 'fullName', 'mobileBrand', 'mobileModel', 'imei1',
+               'totalPricePkr', 'downPaymentPkr', 'remainingBalancePkr', 'totalPaidPkr',
+               'monthlyInstallmentPkr', 'totalInstallments', 'paidInstallments',
+               'financingStatus', 'deviceLockStatus', 'isLocked', 'phoneVerified',
+               'createdByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerCode is string && data.customerCode.size() >= 3 && data.customerCode.size() <= 32 &&
+             data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerEmail is string && data.customerEmail.size() <= 120 &&
+             data.primaryPhone is string && data.primaryPhone.size() >= 7 && data.primaryPhone.size() <= 25 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+             data.mobileBrand is string && data.mobileBrand.size() >= 2 && data.mobileBrand.size() <= 60 &&
+             data.mobileModel is string && data.mobileModel.size() >= 1 && data.mobileModel.size() <= 60 &&
+             data.imei1 is string && data.imei1.size() >= 14 && data.imei1.size() <= 20 &&
+             data.totalPricePkr is int && data.totalPricePkr >= 0 &&
+             data.downPaymentPkr is int && data.downPaymentPkr >= 0 &&
+             data.remainingBalancePkr is int && data.remainingBalancePkr >= 0 &&
+             data.totalPaidPkr is int && data.totalPaidPkr >= 0 &&
+             data.monthlyInstallmentPkr is int && data.monthlyInstallmentPkr >= 0 &&
+             data.totalInstallments is int && data.totalInstallments >= 1 && data.totalInstallments <= 60 &&
+             data.paidInstallments is int && data.paidInstallments >= 0 &&
+             data.financingStatus in ['ACTIVE', 'OVERDUE', 'COMPLETED', 'ARCHIVED'] &&
+             data.deviceLockStatus in ['UNLOCKED', 'LOCKED', 'PENDING_LOCK', 'PENDING_UNLOCK', 'RELEASED'] &&
+             data.isLocked is bool &&
+             data.phoneVerified is bool &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidCustomerDocument(data) {
       return data.customerUid is string && data.customerUid.size() <= 128 &&
              data.customerEmail is string && data.customerEmail.size() <= 120 &&
-             data.docType in ['CUSTOMER_PHOTO', 'CNIC_FRONT', 'CNIC_BACK'] &&
+             data.docType in ['CUSTOMER_PHOTO', 'CNIC_FRONT', 'CNIC_BACK', 'CUSTOMER_SIGNATURE', 'PAYMENT_PROOF'] &&
              data.base64Data is string && data.base64Data.size() >= 10 && data.base64Data.size() <= 450000 &&
              data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 450000 &&
              data.protectedRecord == true &&
@@ -159,12 +238,15 @@ service cloud.firestore {
     }
 
     function isValidPayment(data) {
-      return data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
              data.customerCode is string && data.customerCode.size() >= 3 && data.customerCode.size() <= 32 &&
              data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
              data.customerUid is string && data.customerUid.size() <= 128 &&
              data.customerEmail is string && data.customerEmail.size() <= 120 &&
              data.amountPkr is int && data.amountPkr > 0 &&
+             (!('lateFeePkr' in data) || (data.lateFeePkr is int && data.lateFeePkr >= 0)) &&
+             (!('isPartialPayment' in data) || data.isPartialPayment is bool) &&
              data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'DIGITAL_WALLET'] &&
              data.referenceNumber is string && data.referenceNumber.size() <= 64 &&
              data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
@@ -179,7 +261,8 @@ service cloud.firestore {
     }
 
     function isValidAuditLog(data) {
-      return data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40 &&
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40 &&
              data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
              data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
              data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 500 &&
@@ -188,7 +271,8 @@ service cloud.firestore {
     }
 
     function isValidDcaLog(data) {
-      return data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
              data.customerCode is string && data.customerCode.size() >= 3 && data.customerCode.size() <= 32 &&
              data.customerUid is string && data.customerUid.size() <= 128 &&
              data.customerEmail is string && data.customerEmail.size() <= 120 &&
@@ -202,7 +286,8 @@ service cloud.firestore {
     }
 
     function isValidNotification(data) {
-      return data.recipientRole in ['ADMIN', 'CUSTOMER'] &&
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.recipientRole in ['ADMIN', 'CUSTOMER'] &&
              data.customerId is string && data.customerId.size() <= 128 &&
              data.customerUid is string && data.customerUid.size() <= 128 &&
              data.customerEmail is string && data.customerEmail.size() <= 120 &&
@@ -215,7 +300,8 @@ service cloud.firestore {
     }
 
     function isValidDcaConfig(data) {
-      return data.selectedProvider in ['ANDROID_DPC_LOCAL', 'NUOVOPAY', 'TRUSTONIC', 'KNOX_GUARD'] &&
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.selectedProvider in ['ANDROID_DPC_LOCAL', 'NUOVOPAY', 'TRUSTONIC', 'KNOX_GUARD'] &&
              data.baseUrl is string && data.baseUrl.size() <= 200 &&
              data.webhookUrl is string && data.webhookUrl.size() <= 200 &&
              data.defaultGracePeriodDays is int && data.defaultGracePeriodDays >= 0 && data.defaultGracePeriodDays <= 30 &&
@@ -226,13 +312,18 @@ service cloud.firestore {
     }
 
     function isValidBusinessContactConfig(data) {
-      return (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 100)) &&
-             data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 100 &&
-             data.ownerPhone is string && data.ownerPhone.size() >= 7 && data.ownerPhone.size() <= 25 &&
-             data.jazzCashTitle is string && data.jazzCashTitle.size() >= 2 && data.jazzCashTitle.size() <= 100 &&
-             data.jazzCashNumber is string && data.jazzCashNumber.size() >= 7 && data.jazzCashNumber.size() <= 25 &&
-             data.easyPaisaTitle is string && data.easyPaisaTitle.size() >= 2 && data.easyPaisaTitle.size() <= 100 &&
-             data.easyPaisaNumber is string && data.easyPaisaNumber.size() >= 7 && data.easyPaisaNumber.size() <= 25 &&
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 100)) &&
+             data.ownerName is string && data.ownerName.size() <= 100 &&
+             data.ownerPhone is string && data.ownerPhone.size() <= 25 &&
+             data.jazzCashTitle is string && data.jazzCashTitle.size() <= 100 &&
+             data.jazzCashNumber is string && data.jazzCashNumber.size() <= 25 &&
+             data.easyPaisaTitle is string && data.easyPaisaTitle.size() <= 100 &&
+             data.easyPaisaNumber is string && data.easyPaisaNumber.size() <= 25 &&
+             (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 100)) &&
+             (!('bankAccountTitle' in data) || (data.bankAccountTitle is string && data.bankAccountTitle.size() <= 100)) &&
+             (!('bankIban' in data) || (data.bankIban is string && data.bankIban.size() <= 40)) &&
+             (!('biometricLockEnabled' in data) || data.biometricLockEnabled is bool) &&
              data.supportNote is string && data.supportNote.size() <= 400 &&
              (!('masterPinHash' in data) || (data.masterPinHash is string && data.masterPinHash.size() <= 160)) &&
              data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
@@ -240,43 +331,117 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll([
+               'ownerUid', 'brand', 'model', 'imei1', 'purchaseCostPkr', 'sellingPricePkr',
+               'conditionType', 'status', 'soldCustomerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerUid', 'brand', 'model', 'imei1', 'purchaseCostPkr', 'sellingPricePkr',
+               'conditionType', 'status', 'soldCustomerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 60 &&
+             data.model is string && data.model.size() >= 1 && data.model.size() <= 60 &&
+             data.imei1 is string && data.imei1.size() >= 14 && data.imei1.size() <= 20 &&
+             data.purchaseCostPkr is int && data.purchaseCostPkr >= 0 &&
+             data.sellingPricePkr is int && data.sellingPricePkr >= 0 &&
+             data.conditionType in ['NEW', 'USED'] &&
+             data.status in ['IN_STOCK', 'SOLD'] &&
+             data.soldCustomerId is string && data.soldCustomerId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpenseRecord(data) {
+      return data.keys().hasAll([
+               'ownerUid', 'title', 'category', 'amountPkr', 'notes',
+               'spentAtEpochMs', 'recordedByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerUid', 'title', 'category', 'amountPkr', 'notes',
+               'spentAtEpochMs', 'recordedByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.amountPkr is int && data.amountPkr > 0 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.spentAtEpochMs is int && data.spentAtEpochMs > 0 &&
+             data.recordedByUid is string && data.recordedByUid == request.auth.uid &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppReleaseConfig(data) {
+      return data.keys().hasAll([
+               'versionCode', 'versionName', 'apkUrl', 'releaseNotes', 'forceUpdate', 'updatedAtEpochMs'
+             ]) &&
+             data.keys().hasOnly([
+               'versionCode', 'versionName', 'apkUrl', 'releaseNotes', 'forceUpdate', 'updatedAtEpochMs'
+             ]) &&
+             data.versionCode is int && data.versionCode > 0 &&
+             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+             data.apkUrl is string && data.apkUrl.size() >= 8 && data.apkUrl.size() <= 500 &&
+             data.releaseNotes is string && data.releaseNotes.size() <= 1000 &&
+             data.forceUpdate is bool &&
+             data.updatedAtEpochMs is int && data.updatedAtEpochMs > 0;
+    }
+
     match /admins/{adminUid} {
-      allow get: if isValidId(adminUid) && (isAdmin() || (isSignedIn() && request.auth.uid == adminUid));
-      allow list: if isAdmin();
+      allow get: if isValidId(adminUid) && (
+        (isSignedIn() && request.auth.uid == adminUid) ||
+        isSameOwner(existing())
+      );
+      allow list: if isSameOwner(existing());
       allow create: if isValidId(adminUid) &&
+                       isSignedIn() &&
                        isValidAdminUser(incoming()) &&
                        incoming().uid == adminUid &&
-                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
-                       (isOwnerAdmin() || (isBootstrappedAdmin() && request.auth.uid == adminUid));
+                       incoming().keys().hasAll(['uid', 'ownerUid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'ownerUid', 'email', 'displayName', 'shopName', 'role', 'createdAt', 'updatedAt']) &&
+                       (
+                         (request.auth.uid == adminUid && incoming().role == 'OWNER' && incoming().ownerUid == adminUid) ||
+                         (isOwnerAdmin() && incoming().ownerUid == currentOwnerUid())
+                       );
       allow update: if isValidId(adminUid) &&
                        isValidAdminUser(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'updatedAt']) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'email', 'displayName', 'shopName', 'role', 'updatedAt']) &&
+                       (incoming().ownerUid == existing().ownerUid || (request.auth.uid == adminUid && existing().ownerUid == '' && incoming().ownerUid == adminUid)) &&
                        (existing().email != 'malikshaheen76755@gmail.com' || (incoming().role == 'OWNER' && incoming().email == existing().email)) &&
-                       (isOwnerAdmin() || (request.auth.uid == adminUid && isAdmin() && incoming().role == existing().role && incoming().email == existing().email));
+                       (
+                         (isOwnerAdmin() && isSameOwner(existing())) ||
+                         (request.auth.uid == adminUid && isAdmin() && incoming().role == existing().role && incoming().email == existing().email)
+                       );
       allow delete: if isValidId(adminUid) &&
                        isOwnerAdmin() &&
+                       isSameOwner(existing()) &&
                        adminUid != request.auth.uid &&
                        existing().email != 'malikshaheen76755@gmail.com';
     }
 
     function isCustomerSelfUpdate() {
       return isCustomerOwner(resource.data) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'customerUid', 'agreementSigned', 'agreementVersion', 'agreementSignedEpochMs',
-          'gpsConsentGranted', 'gpsSharingActive', 'lastLatitude', 'lastLongitude',
-          'lastLocationAccuracyM', 'lastLocationEpochMs', 'lastOnlineEpochMs',
-          'updatedAt'
-        ]) &&
         (request.resource.data.customerUid == resource.data.customerUid ||
          (resource.data.customerUid == '' && request.resource.data.customerUid == request.auth.uid)) &&
         ((request.resource.data.agreementSigned == resource.data.agreementSigned &&
           request.resource.data.agreementVersion == resource.data.agreementVersion &&
           request.resource.data.agreementSignedEpochMs == resource.data.agreementSignedEpochMs) ||
-         (!resource.data.agreementSigned && request.resource.data.agreementSigned == true &&
-          resource.data.customerUid == request.auth.uid));
+         (!resource.data.agreementSigned && request.resource.data.agreementSigned == true)) &&
+        (!('hasSignature' in request.resource.data) ||
+         request.resource.data.hasSignature == resource.data.get('hasSignature', false) ||
+         request.resource.data.hasSignature == true) &&
+        (!('tamperAlert' in request.resource.data) ||
+         request.resource.data.tamperAlert == resource.data.get('tamperAlert', false) ||
+         request.resource.data.tamperAlert == true) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'customerUid', 'agreementSigned', 'hasSignature', 'agreementVersion', 'agreementSignedEpochMs',
+          'gpsConsentGranted', 'gpsSharingActive', 'lastLatitude', 'lastLongitude',
+          'lastLocationAccuracyM', 'lastLocationEpochMs', 'lastOnlineEpochMs',
+          'tamperAlert', 'tamperReason', 'tamperEpochMs', 'updatedAt'
+        ]);
     }
 
     function isValidCustomerSelfFields(data) {
@@ -287,6 +452,10 @@ service cloud.firestore {
              data.gpsConsentGranted is bool &&
              data.gpsSharingActive is bool &&
              data.lastOnlineEpochMs is int && data.lastOnlineEpochMs >= 0 &&
+             (!('hasSignature' in data) || data.hasSignature is bool) &&
+             (!('tamperAlert' in data) || data.tamperAlert is bool) &&
+             (!('tamperReason' in data) || (data.tamperReason is string && data.tamperReason.size() <= 300)) &&
+             (!('tamperEpochMs' in data) || (data.tamperEpochMs is int && data.tamperEpochMs >= 0)) &&
              (!('lastLatitude' in data) || (data.lastLatitude is number && data.lastLatitude >= -90 && data.lastLatitude <= 90)) &&
              (!('lastLongitude' in data) || (data.lastLongitude is number && data.lastLongitude >= -180 && data.lastLongitude <= 180)) &&
              (!('lastLocationAccuracyM' in data) || (data.lastLocationAccuracyM is number && data.lastLocationAccuracyM >= 0)) &&
@@ -295,14 +464,15 @@ service cloud.firestore {
     }
 
     match /customers/{customerId} {
-      allow get: if isValidId(customerId) && (isAdmin() || isCustomerOwner(existing()));
-      allow list: if isAdmin() || isCustomerOwner(existing());
+      allow get: if isValidId(customerId) && (isSameOwner(existing()) || isCustomerOwner(existing()));
+      allow list: if isSameOwner(existing()) || isCustomerOwner(existing());
       allow create: if isValidId(customerId) &&
                        isAdmin() &&
                        isValidCustomer(incoming()) &&
+                       incoming().ownerUid == currentOwnerUid() &&
                        incoming().createdByUid == request.auth.uid &&
                        incoming().keys().hasAll([
-                         'customerCode', 'fullName', 'fatherName', 'primaryPhone', 'cnicNumber', 'address',
+                         'ownerUid', 'customerCode', 'fullName', 'fatherName', 'primaryPhone', 'cnicNumber', 'address',
                          'customerEmail', 'customerUid', 'mobileBrand', 'mobileModel', 'imei1', 'serialNumber',
                          'deviceConditionType', 'totalPricePkr', 'downPaymentPkr', 'remainingBalancePkr',
                          'totalPaidPkr', 'monthlyInstallmentPkr', 'totalInstallments', 'paidInstallments',
@@ -314,7 +484,8 @@ service cloud.firestore {
                          'gpsSharingActive', 'archived', 'createdByUid', 'createdAt', 'updatedAt'
                        ]);
       allow update: if isValidId(customerId) &&
-                       isAdmin() &&
+                       isSameOwner(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().createdByUid == existing().createdByUid &&
                        isValidCustomer(incoming());
@@ -324,78 +495,129 @@ service cloud.firestore {
       allow delete: if false;
 
       match /documents/{docId} {
-        allow get: if isValidId(customerId) && isValidId(docId) && (isAdmin() || isCustomerOwner(existing()));
-        allow list: if isAdmin() || isCustomerOwner(existing());
+        allow get: if isValidId(customerId) && isValidId(docId) && (
+          (isAdmin() && get(/databases/$(database)/documents/customers/$(customerId)).data.ownerUid == currentOwnerUid()) ||
+          isCustomerOwner(get(/databases/$(database)/documents/customers/$(customerId)).data) ||
+          isCustomerOwner(existing())
+        );
+        allow list: if (isAdmin() && get(/databases/$(database)/documents/customers/$(customerId)).data.ownerUid == currentOwnerUid()) ||
+                       isCustomerOwner(get(/databases/$(database)/documents/customers/$(customerId)).data);
         allow create: if isValidId(customerId) && isValidId(docId) &&
-                         isAdmin() &&
                          isValidCustomerDocument(incoming()) &&
                          incoming().keys().hasAll(['customerUid', 'customerEmail', 'docType', 'base64Data', 'sizeBytes', 'protectedRecord', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['customerUid', 'customerEmail', 'docType', 'base64Data', 'sizeBytes', 'protectedRecord', 'createdAt', 'updatedAt']);
+                         incoming().keys().hasOnly(['customerUid', 'customerEmail', 'docType', 'base64Data', 'sizeBytes', 'protectedRecord', 'createdAt', 'updatedAt']) &&
+                         (
+                           (isAdmin() && get(/databases/$(database)/documents/customers/$(customerId)).data.ownerUid == currentOwnerUid()) ||
+                           (isSignedIn() &&
+                            docId in ['CUSTOMER_SIGNATURE', 'PAYMENT_PROOF'] &&
+                            incoming().docType == docId &&
+                            incoming().customerUid == request.auth.uid &&
+                            isCustomerOwner(get(/databases/$(database)/documents/customers/$(customerId)).data))
+                         );
         allow update: if isValidId(customerId) && isValidId(docId) &&
-                         isAdmin() &&
                          isValidCustomerDocument(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['customerUid', 'customerEmail', 'base64Data', 'sizeBytes', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['customerUid', 'customerEmail', 'base64Data', 'sizeBytes', 'updatedAt']) &&
+                         (
+                           (isAdmin() && get(/databases/$(database)/documents/customers/$(customerId)).data.ownerUid == currentOwnerUid()) ||
+                           (isSignedIn() &&
+                            docId in ['CUSTOMER_SIGNATURE', 'PAYMENT_PROOF'] &&
+                            incoming().customerUid == request.auth.uid &&
+                            isCustomerOwner(get(/databases/$(database)/documents/customers/$(customerId)).data))
+                         );
         allow delete: if false;
       }
     }
 
-    match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isAdmin() || isCustomerOwner(existing()));
-      allow list: if isAdmin() || isCustomerOwner(existing());
-      allow create: if isValidId(paymentId) &&
+    match /contracts/{contractId} {
+      allow get: if isValidId(contractId) && (isSameOwner(existing()) || isCustomerOwner(existing()));
+      allow list: if isSameOwner(existing()) || isCustomerOwner(existing());
+      allow create: if isValidId(contractId) &&
                        isAdmin() &&
+                       incoming().ownerUid == currentOwnerUid() &&
+                       incoming().createdByUid == request.auth.uid &&
+                       isValidContract(incoming());
+      allow update: if isValidId(contractId) &&
+                       isSameOwner(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       isValidContract(incoming());
+      allow delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isSameOwner(existing()) || isCustomerOwner(existing()));
+      allow list: if isSameOwner(existing()) || isCustomerOwner(existing());
+      allow create: if isValidId(paymentId) &&
                        isValidPayment(incoming()) &&
-                       incoming().recordedByUid == request.auth.uid &&
                        incoming().keys().hasAll([
-                         'customerId', 'customerCode', 'customerName', 'customerUid', 'customerEmail',
+                         'ownerUid', 'customerId', 'customerCode', 'customerName', 'customerUid', 'customerEmail',
                          'amountPkr', 'paymentMethod', 'referenceNumber', 'receiptNumber',
                          'installmentNumber', 'verificationStatus', 'notes', 'recordedByUid',
                          'verifiedByUid', 'paidAtEpochMs', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'customerId', 'customerCode', 'customerName', 'customerUid', 'customerEmail',
-                         'amountPkr', 'paymentMethod', 'referenceNumber', 'receiptNumber',
+                         'ownerUid', 'customerId', 'customerCode', 'customerName', 'customerUid', 'customerEmail',
+                         'amountPkr', 'lateFeePkr', 'isPartialPayment', 'paymentMethod', 'referenceNumber', 'receiptNumber',
                          'installmentNumber', 'verificationStatus', 'notes', 'recordedByUid',
                          'verifiedByUid', 'paidAtEpochMs', 'createdAt', 'updatedAt'
-                       ]);
+                       ]) &&
+                       (
+                         (isAdmin() &&
+                          incoming().ownerUid == currentOwnerUid() &&
+                          incoming().recordedByUid == request.auth.uid) ||
+                         (isSignedIn() &&
+                          incoming().customerUid == request.auth.uid &&
+                          incoming().recordedByUid == request.auth.uid &&
+                          incoming().verifiedByUid == '' &&
+                          incoming().verificationStatus == 'PENDING_VERIFICATION' &&
+                          exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+                          get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.ownerUid == incoming().ownerUid &&
+                          isCustomerOwner(get(/databases/$(database)/documents/customers/$(incoming().customerId)).data))
+                       );
       allow update: if isValidId(paymentId) &&
-                       isAdmin() &&
+                       isSameOwner(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
                        isValidPayment(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().recordedByUid == existing().recordedByUid &&
                        incoming().customerId == existing().customerId &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'amountPkr', 'paymentMethod', 'referenceNumber', 'installmentNumber',
+                         'amountPkr', 'lateFeePkr', 'isPartialPayment', 'paymentMethod', 'referenceNumber', 'installmentNumber',
                          'verificationStatus', 'notes', 'verifiedByUid', 'paidAtEpochMs', 'updatedAt'
                        ]);
       allow delete: if false;
     }
 
     match /audit_logs/{auditId} {
-      allow get: if isValidId(auditId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(auditId) && isSameOwner(existing());
+      allow list: if isSameOwner(existing());
       allow create: if isValidId(auditId) &&
                        isAdmin() &&
+                       incoming().ownerUid == currentOwnerUid() &&
                        isValidAuditLog(incoming()) &&
-                       incoming().keys().hasAll(['entityType', 'entityId', 'action', 'summary', 'actorUid', 'createdAt']) &&
-                       incoming().keys().hasOnly(['entityType', 'entityId', 'action', 'summary', 'actorUid', 'createdAt']);
+                       incoming().keys().hasAll(['ownerUid', 'entityType', 'entityId', 'action', 'summary', 'actorUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'entityType', 'entityId', 'action', 'summary', 'actorUid', 'createdAt']);
       allow update, delete: if false;
     }
 
     match /dca_logs/{logId} {
-      allow get: if isValidId(logId) && (isAdmin() || isCustomerOwner(existing()));
-      allow list: if isAdmin() || isCustomerOwner(existing());
+      allow get: if isValidId(logId) && (isSameOwner(existing()) || isCustomerOwner(existing()));
+      allow list: if isSameOwner(existing()) || isCustomerOwner(existing());
       allow create: if isValidId(logId) &&
                        isSignedIn() &&
                        isValidDcaLog(incoming()) &&
-                       (isAdmin() || incoming().customerUid == request.auth.uid) &&
+                       ((isAdmin() && incoming().ownerUid == currentOwnerUid()) ||
+                        (incoming().customerUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+                         get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.ownerUid == incoming().ownerUid)) &&
                        incoming().keys().hasAll([
-                         'customerId', 'customerCode', 'customerUid', 'customerEmail',
+                         'ownerUid', 'customerId', 'customerCode', 'customerUid', 'customerEmail',
                          'imei1', 'action', 'provider', 'status', 'details', 'performedByUid', 'createdAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'customerId', 'customerCode', 'customerUid', 'customerEmail',
+                         'ownerUid', 'customerId', 'customerCode', 'customerUid', 'customerEmail',
                          'imei1', 'action', 'provider', 'status', 'details', 'performedByUid', 'createdAt'
                        ]);
       allow update, delete: if false;
@@ -403,52 +625,61 @@ service cloud.firestore {
 
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && (
-        isAdmin() || (existing().recipientRole == 'CUSTOMER' && isCustomerOwner(existing()))
+        isSameOwner(existing()) || (existing().recipientRole == 'CUSTOMER' && isCustomerOwner(existing()))
       );
-      allow list: if isAdmin() || (existing().recipientRole == 'CUSTOMER' && isCustomerOwner(existing()));
+      allow list: if isSameOwner(existing()) || (existing().recipientRole == 'CUSTOMER' && isCustomerOwner(existing()));
       allow create: if isValidId(notificationId) &&
                        isSignedIn() &&
                        isValidNotification(incoming()) &&
-                       (isAdmin() || (incoming().recipientRole == 'ADMIN' && incoming().customerUid == request.auth.uid && incoming().category == 'DISPUTE_REVIEW' && incoming().readStatus == false)) &&
+                       ((isAdmin() && incoming().ownerUid == currentOwnerUid()) ||
+                        (incoming().recipientRole == 'ADMIN' &&
+                         incoming().customerUid == request.auth.uid &&
+                         incoming().category in ['DISPUTE_REVIEW', 'PAYMENT_PROOF_UPLOADED', 'TAMPER_ALERT'] &&
+                         incoming().readStatus == false)) &&
                        incoming().keys().hasAll([
-                         'recipientRole', 'customerId', 'customerUid', 'customerEmail',
+                         'ownerUid', 'recipientRole', 'customerId', 'customerUid', 'customerEmail',
                          'category', 'title', 'message', 'readStatus', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'recipientRole', 'customerId', 'customerUid', 'customerEmail',
+                         'ownerUid', 'recipientRole', 'customerId', 'customerUid', 'customerEmail',
                          'category', 'title', 'message', 'readStatus', 'createdAt', 'updatedAt'
                        ]);
       allow update: if isValidId(notificationId) &&
                        isSignedIn() &&
                        isValidNotification(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
                        incoming().createdAt == existing().createdAt && (
-                         isAdmin() || (
+                         isSameOwner(existing()) || (
                            existing().recipientRole == 'CUSTOMER' &&
                            isCustomerOwner(existing()) &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['readStatus', 'updatedAt'])
                          )
                        );
-      allow delete: if isValidId(notificationId) && isAdmin();
+      allow delete: if isValidId(notificationId) && isSameOwner(existing());
     }
 
     match /dca_config/{configId} {
-      allow get: if isValidId(configId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(configId) && isSameOwner(existing());
+      allow list: if isSameOwner(existing());
       allow create: if isValidId(configId) &&
                        isAdmin() &&
+                       configId == currentOwnerUid() &&
+                       incoming().ownerUid == currentOwnerUid() &&
                        isValidDcaConfig(incoming()) &&
                        incoming().keys().hasAll([
-                         'selectedProvider', 'baseUrl', 'webhookUrl',
+                         'ownerUid', 'selectedProvider', 'baseUrl', 'webhookUrl',
                          'defaultGracePeriodDays', 'autoLockAfterGraceDays',
                          'updatedByUid', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'selectedProvider', 'baseUrl', 'webhookUrl',
+                         'ownerUid', 'selectedProvider', 'baseUrl', 'webhookUrl',
                          'defaultGracePeriodDays', 'autoLockAfterGraceDays',
                          'updatedByUid', 'createdAt', 'updatedAt'
                        ]);
       allow update: if isValidId(configId) &&
-                       isAdmin() &&
+                       isSameOwner(existing()) &&
+                       configId == currentOwnerUid() &&
+                       incoming().ownerUid == existing().ownerUid &&
                        isValidDcaConfig(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
@@ -460,29 +691,76 @@ service cloud.firestore {
     }
 
     match /business_settings/{settingId} {
-      allow get, list: if isSignedIn();
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isSameOwner(existing());
       allow create: if isValidId(settingId) &&
                        isAdmin() &&
+                       settingId == currentOwnerUid() &&
+                       incoming().ownerUid == currentOwnerUid() &&
                        isValidBusinessContactConfig(incoming()) &&
                        incoming().keys().hasAll([
-                         'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
+                         'ownerUid', 'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
                          'easyPaisaTitle', 'easyPaisaNumber', 'supportNote',
                          'updatedByUid', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'shopName', 'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
-                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote', 'masterPinHash',
+                         'ownerUid', 'shopName', 'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
+                         'easyPaisaTitle', 'easyPaisaNumber', 'bankName', 'bankAccountTitle', 'bankIban',
+                         'biometricLockEnabled', 'supportNote', 'masterPinHash',
                          'updatedByUid', 'createdAt', 'updatedAt'
                        ]);
       allow update: if isValidId(settingId) &&
-                       isAdmin() &&
+                       isSameOwner(existing()) &&
+                       settingId == currentOwnerUid() &&
+                       incoming().ownerUid == existing().ownerUid &&
                        isValidBusinessContactConfig(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'shopName', 'ownerName', 'ownerPhone', 'jazzCashTitle', 'jazzCashNumber',
-                         'easyPaisaTitle', 'easyPaisaNumber', 'supportNote', 'masterPinHash',
+                         'easyPaisaTitle', 'easyPaisaNumber', 'bankName', 'bankAccountTitle', 'bankIban',
+                         'biometricLockEnabled', 'supportNote', 'masterPinHash',
                          'updatedByUid', 'updatedAt'
                        ]);
+      allow delete: if false;
+    }
+
+    match /inventory/{itemId} {
+      allow get: if isValidId(itemId) && isSameOwner(existing());
+      allow list: if isSameOwner(existing());
+      allow create: if isValidId(itemId) &&
+                       isAdmin() &&
+                       incoming().ownerUid == currentOwnerUid() &&
+                       isValidInventoryItem(incoming());
+      allow update: if isValidId(itemId) &&
+                       isSameOwner(existing()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidInventoryItem(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'brand', 'model', 'imei1', 'purchaseCostPkr', 'sellingPricePkr',
+                         'conditionType', 'status', 'soldCustomerId', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(itemId) && isSameOwner(existing());
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isSameOwner(existing());
+      allow list: if isSameOwner(existing());
+      allow create: if isValidId(expenseId) &&
+                       isAdmin() &&
+                       incoming().ownerUid == currentOwnerUid() &&
+                       isValidExpenseRecord(incoming());
+      allow update: if false;
+      allow delete: if isValidId(expenseId) && isSameOwner(existing());
+    }
+
+    match /app_config/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if false;
+      allow create, update: if isValidId(docId) &&
+                               docId == 'latest_release' &&
+                               isOwnerAdmin() &&
+                               isValidAppReleaseConfig(incoming());
       allow delete: if false;
     }
   }

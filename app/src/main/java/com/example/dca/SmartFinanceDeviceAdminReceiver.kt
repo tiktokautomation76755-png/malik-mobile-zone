@@ -13,13 +13,17 @@ class SmartFinanceDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
-        Log.i(TAG, "Malik Mobile Zone Device Admin enabled")
+        Log.i(TAG, "Smart Mobile Finance Device Admin enabled")
     }
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
         val snapshot = runCatching { DpcLocalPolicyStore(context).readSnapshot() }.getOrNull()
+        val effectiveShop = snapshot?.shopName?.ifBlank { "Smart Mobile Finance" } ?: "Smart Mobile Finance"
+        if (snapshot != null && snapshot.remainingBalancePkr > 0L) {
+            LockMonitorService.startIfNeeded(context)
+        }
         return if (snapshot != null && snapshot.remainingBalancePkr > 0L) {
-            "This phone is under active Malik Mobile Zone installment protection (Remaining: PKR ${snapshot.remainingBalancePkr}). " +
+            "This phone is under active $effectiveShop installment protection (Remaining: PKR ${snapshot.remainingBalancePkr}). " +
                 "Admin Master PIN and PKR 0 balance release are required before disabling management."
         } else {
             "Admin release or Master PIN verification is required before disabling Smart Mobile Finance DPC."

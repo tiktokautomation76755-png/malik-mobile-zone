@@ -18,10 +18,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PersonAdd
@@ -44,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -55,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AdminUser
 import com.example.data.model.BusinessContactConfig
 import com.example.data.repository.FinanceRepository
+import com.example.dca.DpcLocalPolicyStore
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
@@ -106,6 +112,7 @@ fun AdminSettingsScreen(
     }
     var profileError by remember { mutableStateOf<String?>(null) }
 
+    val context = LocalContext.current
     var shopName by remember(businessContact) { mutableStateOf(businessContact.shopName) }
     var ownerName by remember(businessContact) { mutableStateOf(businessContact.ownerName) }
     var ownerPhone by remember(businessContact) { mutableStateOf(businessContact.ownerPhone) }
@@ -113,6 +120,12 @@ fun AdminSettingsScreen(
     var jazzNumber by remember(businessContact) { mutableStateOf(businessContact.jazzCashNumber) }
     var easyTitle by remember(businessContact) { mutableStateOf(businessContact.easyPaisaTitle) }
     var easyNumber by remember(businessContact) { mutableStateOf(businessContact.easyPaisaNumber) }
+    var bankName by remember(businessContact) { mutableStateOf(businessContact.bankName) }
+    var bankAccountTitle by remember(businessContact) { mutableStateOf(businessContact.bankAccountTitle) }
+    var bankIban by remember(businessContact) { mutableStateOf(businessContact.bankIban) }
+    var biometricLockEnabled by remember(businessContact.biometricLockEnabled) {
+        mutableStateOf(businessContact.biometricLockEnabled || DpcLocalPolicyStore(context).isBiometricOwnerLockEnabled())
+    }
     var supportNote by remember(businessContact) { mutableStateOf(businessContact.supportNote) }
     var contactError by remember { mutableStateOf<String?>(null) }
 
@@ -148,11 +161,8 @@ fun AdminSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Admin Profile Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+            item(key = "settings_admin_profile", contentType = "settings_card") {
+                LuxuryGlassCard(cornerRadius = 18.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -202,11 +212,8 @@ fun AdminSettingsScreen(
             }
 
             // 2. Contact Us & Official Payment Accounts Management
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+            item(key = "settings_business_contact", contentType = "settings_card") {
+                LuxuryGlassCard(cornerRadius = 18.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -283,6 +290,37 @@ fun AdminSettingsScreen(
                                 modifier = Modifier.weight(1f).testTag("settings_easy_number_input")
                             )
                         }
+                        HorizontalDivider()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Bank Transfer / IBAN (Optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = bankName,
+                                onValueChange = { bankName = it },
+                                label = { Text("Bank Name") },
+                                placeholder = { Text("Meezan / HBL") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("settings_bank_name_input")
+                            )
+                            OutlinedTextField(
+                                value = bankAccountTitle,
+                                onValueChange = { bankAccountTitle = it },
+                                label = { Text("Account Title") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("settings_bank_title_input")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = bankIban,
+                            onValueChange = { bankIban = it },
+                            label = { Text("Bank Account / IBAN Number") },
+                            placeholder = { Text("PK00MEZN000...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_bank_iban_input")
+                        )
                         OutlinedTextField(
                             value = supportNote,
                             onValueChange = { supportNote = it },
@@ -295,12 +333,14 @@ fun AdminSettingsScreen(
                         }
                         Button(
                             onClick = {
+                                val jazzPartial = (jazzTitle.isNotBlank() && jazzNumber.isBlank()) || (jazzNumber.isNotBlank() && jazzTitle.isBlank())
+                                val easyPartial = (easyTitle.isNotBlank() && easyNumber.isBlank()) || (easyNumber.isNotBlank() && easyTitle.isBlank())
                                 val err = when {
                                     shopName.trim().length < 2 -> "Enter valid Shop Name."
-                                    ownerName.trim().length < 2 -> "Enter valid Owner Name."
-                                    ownerPhone.trim().length < 7 -> "Enter valid Owner Phone."
-                                    jazzTitle.trim().length < 2 || jazzNumber.trim().length < 7 -> "Enter valid JazzCash Title and Number."
-                                    easyTitle.trim().length < 2 || easyNumber.trim().length < 7 -> "Enter valid Easypaisa Title and Number."
+                                    ownerName.isNotBlank() && ownerName.trim().length < 2 -> "Enter valid Owner Name."
+                                    ownerPhone.isNotBlank() && ownerPhone.trim().length < 7 -> "Enter valid Owner Phone."
+                                    jazzPartial || (jazzNumber.isNotBlank() && jazzNumber.trim().length < 7) -> "Enter both JazzCash Title and valid Number."
+                                    easyPartial || (easyNumber.isNotBlank() && easyNumber.trim().length < 7) -> "Enter both Easypaisa Title and valid Number."
                                     else -> null
                                 }
                                 if (err != null) {
@@ -316,6 +356,10 @@ fun AdminSettingsScreen(
                                             jazzCashNumber = jazzNumber.trim(),
                                             easyPaisaTitle = easyTitle.trim(),
                                             easyPaisaNumber = easyNumber.trim(),
+                                            bankName = bankName.trim(),
+                                            bankAccountTitle = bankAccountTitle.trim(),
+                                            bankIban = bankIban.trim(),
+                                            biometricLockEnabled = biometricLockEnabled,
                                             supportNote = supportNote.trim()
                                         )
                                     )
@@ -332,13 +376,64 @@ fun AdminSettingsScreen(
                 }
             }
 
+            // 2a-bis. Biometric Owner Portal Lock
+            item(key = "settings_biometric_lock", contentType = "settings_card") {
+                LuxuryGlassCard(cornerRadius = 18.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Biometric Shop Owner Lock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Require Fingerprint / Face / Device PIN to open the Shop Owner dashboard on launch.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = biometricLockEnabled,
+                            onCheckedChange = { enabled ->
+                                biometricLockEnabled = enabled
+                                DpcLocalPolicyStore(context).setBiometricOwnerLockEnabled(enabled)
+                                onSaveBusinessContact(
+                                    businessContact.copy(
+                                        shopName = shopName.trim(),
+                                        ownerName = ownerName.trim(),
+                                        ownerPhone = ownerPhone.trim(),
+                                        jazzCashTitle = jazzTitle.trim(),
+                                        jazzCashNumber = jazzNumber.trim(),
+                                        easyPaisaTitle = easyTitle.trim(),
+                                        easyPaisaNumber = easyNumber.trim(),
+                                        bankName = bankName.trim(),
+                                        bankAccountTitle = bankAccountTitle.trim(),
+                                        bankIban = bankIban.trim(),
+                                        biometricLockEnabled = enabled,
+                                        supportNote = supportNote.trim()
+                                    )
+                                )
+                            },
+                            modifier = Modifier.testTag("settings_biometric_switch")
+                        )
+                    }
+                }
+            }
+
             // 2b. Admin Master Security PIN (Device Owner & Offline Lock Bypass)
-            item {
+            item(key = "settings_master_pin", contentType = "settings_card") {
                 val hasPin = businessContact.masterPinHash.contains('$')
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+                LuxuryGlassCard(cornerRadius = 18.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -412,11 +507,8 @@ fun AdminSettingsScreen(
             }
 
             // 3. Role-Based Permissions & Secure Admin Access
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+            item(key = "settings_role_access", contentType = "settings_card") {
+                LuxuryGlassCard(cornerRadius = 18.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -530,11 +622,8 @@ fun AdminSettingsScreen(
             }
 
             // 4. Quick Navigation Shortcuts (Zero duplicate screens)
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+            item(key = "settings_shortcuts", contentType = "settings_card") {
+                LuxuryGlassCard(cornerRadius = 18.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Administration & Audit Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
