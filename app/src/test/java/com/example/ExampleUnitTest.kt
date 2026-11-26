@@ -621,4 +621,18 @@ class ExampleUnitTest {
         assertEquals(110_000L, summary.totalCollectedPkr)
         assertEquals(40_000L, summary.totalOutstandingPkr)
     }
+
+    @Test
+    fun `FirebaseInitializer fallback options match release package config`() {
+        val config = FirebaseInitializer.fallbackConfig()
+        assertEquals("1:828488113054:android:e27b478a28e28d58a8148f", config.applicationId)
+        assertEquals("gen-lang-client-0570330442", config.projectId)
+        assertEquals("gen-lang-client-0570330442.firebasestorage.app", config.storageBucket)
+        assertEquals("828488113054", config.senderId)
+        assertTrue(config.apiKey.startsWith("AIza"))
+        assertEquals(
+            "828488113054-atnoc34e1hjt9ds4nn8mgb2nvqjggu83.apps.googleusercontent.com",
+            config.webClientId
+        )
+    }
 }

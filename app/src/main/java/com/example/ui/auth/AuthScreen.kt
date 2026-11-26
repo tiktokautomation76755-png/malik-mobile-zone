@@ -140,9 +140,13 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun resolveWebClientId(context: Context): String? {
+private fun resolveWebClientId(context: Context): String {
     val value = runCatching { context.getString(R.string.default_web_client_id).trim() }.getOrNull()
-    return if (!value.isNullOrBlank() && value != PLACEHOLDER_CLIENT_ID) value else null
+    return if (!value.isNullOrBlank() && value != PLACEHOLDER_CLIENT_ID) {
+        value
+    } else {
+        FirebaseInitializer.DEFAULT_WEB_CLIENT_ID
+    }
 }
 
 private fun formatExceptionMessage(prefix: String, error: Throwable): String {
@@ -166,7 +170,7 @@ fun attemptAutoSignIn(
         return
     }
     val clientId = resolveWebClientId(context)
-    if (clientId == null) {
+    if (clientId.isBlank()) {
         onUnauthenticated()
         return
     }
@@ -215,7 +219,7 @@ fun onGoogleSignInClicked(
         return
     }
     val clientId = resolveWebClientId(context)
-    if (clientId == null) {
+    if (clientId.isBlank()) {
         onAuthError("Google Sign-In configuration missing.")
         return
     }
@@ -421,7 +425,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
@@ -879,6 +883,7 @@ fun AuthScreen(
                                         customerOtpVerificationId,
                                         customerOtpCode.trim()
                                     )
+                                    FirebaseInitializer.ensureInitialized(context)
                                     withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
                                         FirebaseAuth.getInstance()
                                             .signInWithCredential(finalCred)

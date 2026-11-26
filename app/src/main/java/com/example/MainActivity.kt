@@ -118,25 +118,15 @@ class MainActivity : ComponentActivity() {
 private fun SmartMobileFinanceRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val firebaseReady = remember(context) { FirebaseInitializer.ensureInitialized(context.applicationContext) }
-    val firebaseAuth = remember(firebaseReady) {
-        if (firebaseReady) runCatching { Firebase.auth }.getOrNull() else null
-    }
-    if (firebaseAuth == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Unable to initialize cloud authentication services. Please reinstall or check Firebase configuration.",
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center
-            )
+    var firebaseReady by remember(context) { mutableStateOf(FirebaseInitializer.ensureInitialized(context.applicationContext)) }
+    var firebaseAuth by remember(context) { mutableStateOf(FirebaseInitializer.getAuthOrNull(context.applicationContext)) }
+
+    LaunchedEffect(firebaseAuth) {
+        if (firebaseAuth == null) {
+            Log.w("MainActivity", "FirebaseAuth unavailable on initial composition; retrying initialization cleanly.")
+            firebaseReady = FirebaseInitializer.ensureInitialized(context.applicationContext)
+            firebaseAuth = FirebaseInitializer.getAuthOrNull(context.applicationContext)
         }
-        return
     }
 
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -155,13 +145,18 @@ private fun SmartMobileFinanceRoot() {
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth.currentUser) }
+    var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth?.currentUser) }
     DisposableEffect(firebaseAuth) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+        val auth = firebaseAuth
+        if (auth == null) {
+            onDispose {}
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { updatedAuth ->
+                currentUser = updatedAuth.currentUser
+            }
+            auth.addAuthStateListener(listener)
+            onDispose { auth.removeAuthStateListener(listener) }
         }
-        firebaseAuth.addAuthStateListener(listener)
-        onDispose { firebaseAuth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
@@ -268,7 +263,11 @@ private fun SmartMobileFinanceRoot() {
             BackHandler { showRootExitDialog = true }
             AuthScreen(
                 onAuthSuccess = {
-                    currentUser = Firebase.auth.currentUser
+                    val auth = firebaseAuth ?: FirebaseInitializer.getAuthOrNull(context.applicationContext)
+                    if (firebaseAuth == null && auth != null) {
+                        firebaseAuth = auth
+                    }
+                    currentUser = auth?.currentUser
                 },
                 onPortalHintSelected = { hint, shopName ->
                     explicitAdminLogin = (hint == LoginRoleHint.ADMIN)
@@ -285,7 +284,11 @@ private fun SmartMobileFinanceRoot() {
                     } else if (hint == LoginRoleHint.CUSTOMER) {
                         pendingShopName = ""
                     }
-                    currentUser = Firebase.auth.currentUser
+                    val auth = firebaseAuth ?: FirebaseInitializer.getAuthOrNull(context.applicationContext)
+                    if (firebaseAuth == null && auth != null) {
+                        firebaseAuth = auth
+                    }
+                    currentUser = auth?.currentUser
                 }
             )
         } else {
