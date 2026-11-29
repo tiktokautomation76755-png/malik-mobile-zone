@@ -1,9 +1,11 @@
 package com.example.update
 
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import android.util.Log
 import androidx.compose.foundation.BorderStroke
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Shop
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,28 +53,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.data.model.AppReleaseInfo
-import com.example.ui.theme.BlackTitaniumGradient
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
-import com.example.ui.theme.CrispOffWhite
-import com.example.ui.theme.GoldBorderStrong
-import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.CobaltBrightBlue
+import com.example.ui.theme.DeepSpaceNavy
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGoldButton
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.RoyalMidnightBlack
-import com.example.ui.theme.SlateMutedText
+import com.example.ui.theme.MidnightSlate
+import com.example.ui.theme.MutedSlateDark
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.PlatinumWhite
+import com.example.ui.theme.RoyalCobaltBlue
+import com.example.ui.theme.SlateBorderDark
+import com.example.ui.theme.SlateCardGradient
 import com.example.ui.theme.StatusCrimsonAlert
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.tasks.await
@@ -102,7 +110,7 @@ class InAppUpdateManager(context: Context) {
         .followSslRedirects(true)
         .build()
 
-    suspend fun fetchLatestRelease(
+    suspend fun fetchRemoteReleaseMetadata(
         primaryDb: FirebaseFirestore,
         fallbackDb: FirebaseFirestore? = null
     ): AppReleaseInfo? {
@@ -111,22 +119,34 @@ class InAppUpdateManager(context: Context) {
             try {
                 val snap = db.collection("app_config").document("latest_release").get().await()
                 if (snap.exists()) {
-                    val vCode = (snap.getLong("versionCode") ?: 0L).toInt()
-                    val vName = snap.getString("versionName").orEmpty().trim()
-                    val url = snap.getString("apkUrl").orEmpty().trim()
+                    val vCode = (snap.getLong("latestVersionCode")
+                        ?: snap.getLong("versionCode")
+                        ?: 0L).toInt()
+                    val vName = (snap.getString("latestVersionName")
+                        ?: snap.getString("versionName"))
+                        .orEmpty()
+                        .trim()
+                    val apkUrl = (snap.getString("apkDownloadUrl")
+                        ?: snap.getString("apkUrl"))
+                        .orEmpty()
+                        .trim()
+                    val playStoreUrl = snap.getString("playStoreUrl").orEmpty().trim()
                     val notes = snap.getString("releaseNotes").orEmpty().trim()
-                    val force = snap.getBoolean("forceUpdate") ?: false
+                    val force = snap.getBoolean("isForceUpdate")
+                        ?: snap.getBoolean("forceUpdate")
+                        ?: false
+                    val checksum = snap.getString("apkChecksum").orEmpty().trim()
                     val remote = AppReleaseInfo(
                         versionCode = vCode,
                         versionName = vName,
-                        apkUrl = url,
+                        apkUrl = apkUrl,
                         releaseNotes = notes,
-                        forceUpdate = force
+                        forceUpdate = force,
+                        playStoreUrl = playStoreUrl,
+                        apkChecksum = checksum
                     )
-                    if (remote.isUpdateAvailable(BuildConfig.VERSION_CODE)) {
-                        return remote
-                    }
-                    return null
+                    saveLocalReleaseDraft(remote)
+                    return remote
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -137,6 +157,14 @@ class InAppUpdateManager(context: Context) {
         return null
     }
 
+    suspend fun fetchLatestRelease(
+        primaryDb: FirebaseFirestore,
+        fallbackDb: FirebaseFirestore? = null
+    ): AppReleaseInfo? {
+        val remote = fetchRemoteReleaseMetadata(primaryDb, fallbackDb) ?: return null
+        return if (remote.isUpdateAvailable(BuildConfig.VERSION_CODE)) remote else null
+    }
+
     suspend fun publishLatestRelease(
         primaryDb: FirebaseFirestore,
         info: AppReleaseInfo,
@@ -144,10 +172,18 @@ class InAppUpdateManager(context: Context) {
     ): Result<Unit> {
         saveLocalReleaseDraft(info)
         val payload = mapOf(
+            // Canonical schema keys
+            "latestVersionCode" to info.versionCode,
+            "latestVersionName" to info.versionName.trim(),
+            "apkDownloadUrl" to info.apkUrl.trim(),
+            "playStoreUrl" to info.playStoreUrl.trim(),
+            "releaseNotes" to info.releaseNotes.trim(),
+            "isForceUpdate" to info.forceUpdate,
+            "apkChecksum" to info.apkChecksum.trim(),
+            // Backward-compatible keys
             "versionCode" to info.versionCode,
             "versionName" to info.versionName.trim(),
             "apkUrl" to info.apkUrl.trim(),
-            "releaseNotes" to info.releaseNotes.trim(),
             "forceUpdate" to info.forceUpdate,
             "updatedAtEpochMs" to System.currentTimeMillis()
         )
@@ -179,7 +215,9 @@ class InAppUpdateManager(context: Context) {
                 KEY_RELEASE_NOTES,
                 "Performance improvements, stability fixes, and installment tools."
             ).orEmpty(),
-            forceUpdate = prefs.getBoolean(KEY_FORCE_UPDATE, false)
+            forceUpdate = prefs.getBoolean(KEY_FORCE_UPDATE, false),
+            playStoreUrl = prefs.getString(KEY_PLAY_STORE_URL, "").orEmpty(),
+            apkChecksum = prefs.getString(KEY_APK_CHECKSUM, "").orEmpty()
         )
     }
 
@@ -190,6 +228,8 @@ class InAppUpdateManager(context: Context) {
             .putString(KEY_APK_URL, info.apkUrl.trim())
             .putString(KEY_RELEASE_NOTES, info.releaseNotes.trim())
             .putBoolean(KEY_FORCE_UPDATE, info.forceUpdate)
+            .putString(KEY_PLAY_STORE_URL, info.playStoreUrl.trim())
+            .putString(KEY_APK_CHECKSUM, info.apkChecksum.trim())
             .apply()
     }
 
@@ -266,6 +306,104 @@ class InAppUpdateManager(context: Context) {
         }
     }.flowOn(Dispatchers.IO)
 
+    fun downloadApkWithSystemManager(apkUrl: String): Flow<OtaDownloadState> = flow {
+        val cleanUrl = apkUrl.trim()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
+            !cleanUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            emit(OtaDownloadState.Error("Invalid APK download URL. Must start with https:// or http://."))
+            return@flow
+        }
+
+        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        val externalDownloadsDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        if (dm == null || externalDownloadsDir == null) {
+            emitAll(downloadApk(cleanUrl))
+            return@flow
+        }
+
+        val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+        val cachedTarget = File(updatesDir, "smart_mobile_finance_update.apk")
+        val dmFileName = "smart_mobile_finance_update_${System.currentTimeMillis()}.apk"
+        val dmFile = File(externalDownloadsDir, dmFileName)
+        if (dmFile.exists()) dmFile.delete()
+
+        val downloadId: Long = try {
+            val request = DownloadManager.Request(Uri.parse(cleanUrl))
+                .setTitle("Smart Mobile Finance Update")
+                .setDescription("Downloading verified application update...")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                .setDestinationInExternalFilesDir(appContext, Environment.DIRECTORY_DOWNLOADS, dmFileName)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+            dm.enqueue(request)
+        } catch (e: Exception) {
+            Log.w("InAppUpdateManager", "DownloadManager enqueue failed, using direct stream", e)
+            emitAll(downloadApk(cleanUrl))
+            return@flow
+        }
+
+        emit(OtaDownloadState.Downloading(progressPct = 0, downloadedBytes = 0L, totalBytes = 0L))
+        var completed = false
+        var lastPct = -1
+        while (!completed) {
+            val query = DownloadManager.Query().setFilterById(downloadId)
+            val cursor = dm.query(query)
+            var status = DownloadManager.STATUS_RUNNING
+            var downloaded = 0L
+            var total = 0L
+            cursor?.use { c ->
+                if (c.moveToFirst()) {
+                    val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                    val dlIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                    val totalIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                    if (statusIdx >= 0) status = c.getInt(statusIdx)
+                    if (dlIdx >= 0) downloaded = c.getLong(dlIdx)
+                    if (totalIdx >= 0) total = c.getLong(totalIdx)
+                } else {
+                    status = DownloadManager.STATUS_FAILED
+                }
+            }
+
+            when (status) {
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    completed = true
+                    if (dmFile.exists() && dmFile.length() > 0L) {
+                        if (cachedTarget.exists()) cachedTarget.delete()
+                        dmFile.copyTo(cachedTarget, overwrite = true)
+                        emit(OtaDownloadState.Downloading(100, dmFile.length(), dmFile.length()))
+                        emit(OtaDownloadState.ReadyToInstall(cachedTarget))
+                    } else {
+                        emitAll(downloadApk(cleanUrl))
+                    }
+                }
+                DownloadManager.STATUS_FAILED -> {
+                    completed = true
+                    emitAll(downloadApk(cleanUrl))
+                }
+                else -> {
+                    val pct = if (total > 0L) {
+                        ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
+                    } else {
+                        ((downloaded / 65_536L).toInt() % 90).coerceAtLeast(5)
+                    }
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        emit(OtaDownloadState.Downloading(pct, downloaded, total))
+                    }
+                    delay(350L)
+                }
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun buildPlayStoreIntent(playStoreUrl: String): Intent {
+        val clean = playStoreUrl.trim()
+        return Intent(Intent.ACTION_VIEW, Uri.parse(clean)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
     fun canInstallPackages(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             appContext.packageManager.canRequestPackageInstalls()
@@ -303,12 +441,19 @@ class InAppUpdateManager(context: Context) {
     }
 
     companion object {
+        const val MASTER_APP_OWNER_EMAIL = "malikshaheen76755@gmail.com"
+
+        fun isMasterAppOwner(email: String?): Boolean =
+            email?.trim().equals(MASTER_APP_OWNER_EMAIL, ignoreCase = true)
+
         private const val PREFS_NAME = "smf_ota_release_prefs"
         private const val KEY_VERSION_CODE = "ota_version_code"
         private const val KEY_VERSION_NAME = "ota_version_name"
         private const val KEY_APK_URL = "ota_apk_url"
         private const val KEY_RELEASE_NOTES = "ota_release_notes"
         private const val KEY_FORCE_UPDATE = "ota_force_update"
+        private const val KEY_PLAY_STORE_URL = "ota_play_store_url"
+        private const val KEY_APK_CHECKSUM = "ota_apk_checksum"
     }
 }
 
@@ -320,6 +465,7 @@ fun OtaUpdateDialog(
     onStartDownload: () -> Unit,
     onRequestInstallPermission: () -> Unit,
     onInstallApk: (File) -> Unit,
+    onOpenPlayStore: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -332,15 +478,15 @@ fun OtaUpdateDialog(
             dismissOnBackPress = !release.forceUpdate,
             dismissOnClickOutside = !release.forceUpdate
         ),
-        containerColor = Color(0xFF111521),
-        titleContentColor = ChampagneGoldBright,
-        textContentColor = CrispOffWhite,
+        containerColor = MidnightSlate,
+        titleContentColor = PlatinumWhite,
+        textContentColor = PlatinumWhite,
         modifier = Modifier.testTag("ota_update_dialog"),
         icon = {
             Icon(
                 imageVector = Icons.Default.SystemUpdate,
                 contentDescription = "New Update Available",
-                tint = ChampagneGold,
+                tint = CobaltBrightBlue,
                 modifier = Modifier.size(34.dp)
             )
         },
@@ -350,13 +496,16 @@ fun OtaUpdateDialog(
                     text = "New Update Available",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = ChampagneGoldBright
+                    color = PlatinumWhite
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "v${BuildConfig.VERSION_NAME}  →  v${release.versionName.ifBlank { release.versionCode.toString() }}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
-                    color = LuxuryEmerald
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = NeoBankSansFontFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = ElectricCyan
                 )
             }
         },
@@ -364,20 +513,20 @@ fun OtaUpdateDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = RoyalMidnightBlack,
-                    border = BorderStroke(1.dp, GoldHairlineBorder)
+                    color = DeepSpaceNavy,
+                    border = BorderStroke(1.dp, SlateBorderDark)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(BlackTitaniumGradient)
+                            .background(SlateCardGradient)
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "RELEASE NOTES",
+                            text = "WHAT'S NEW",
                             style = MaterialTheme.typography.labelSmall,
-                            color = ChampagneGold,
+                            color = ElectricCyan,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -385,7 +534,7 @@ fun OtaUpdateDialog(
                                 "Includes stability enhancements, faster installment workflows, and security updates."
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = CrispOffWhite
+                            color = PlatinumWhite
                         )
                     }
                 }
@@ -400,19 +549,22 @@ fun OtaUpdateDialog(
                                 Text(
                                     text = "Downloading Update...",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ChampagneGoldBright
+                                    color = PlatinumWhite
                                 )
                                 Text(
                                     text = "${downloadState.progressPct}%",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                                    color = ChampagneGold,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = ElectricCyan,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             LinearProgressIndicator(
                                 progress = { downloadState.progressPct / 100f },
-                                color = ChampagneGold,
-                                trackColor = Color(0xFF1E2638),
+                                color = CobaltBrightBlue,
+                                trackColor = Color(0xFF1E293B),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(8.dp)
@@ -430,10 +582,10 @@ fun OtaUpdateDialog(
                                 text = if (canInstallPackages) {
                                     "Update downloaded (100%). Tap Install Now to upgrade in-place without losing data."
                                 } else {
-                                    "Update downloaded! Enable 'Install Unknown Apps' for Smart Mobile Finance to complete installation."
+                                    "Update downloaded! Allow 'Install Unknown Apps' for Smart Mobile Finance to finish upgrading."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CrispOffWhite,
+                                color = PlatinumWhite,
                                 modifier = Modifier.fillMaxWidth().padding(12.dp)
                             )
                         }
@@ -447,7 +599,7 @@ fun OtaUpdateDialog(
                             Text(
                                 text = downloadState.message,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFFCA5A5),
+                                color = Color(0xFFFDA4AF),
                                 modifier = Modifier.fillMaxWidth().padding(12.dp)
                             )
                         }
@@ -456,50 +608,74 @@ fun OtaUpdateDialog(
                         Text(
                             text = "Updates in-place over your current app — your signed-in session and records remain intact.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SlateMutedText
+                            color = MutedSlateDark
                         )
                     }
                 }
             }
         },
         confirmButton = {
-            when (downloadState) {
-                is OtaDownloadState.Downloading -> {
-                    Button(
-                        onClick = {},
-                        enabled = false,
-                        colors = ButtonDefaults.buttonColors(containerColor = ChampagneGold.copy(alpha = 0.4f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (release.hasValidPlayStoreUrl() && downloadState !is OtaDownloadState.Downloading) {
+                    OutlinedButton(
+                        onClick = { onOpenPlayStore(release.playStoreUrl.trim()) },
+                        border = BorderStroke(1.dp, CobaltBrightBlue),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("ota_play_store_btn")
                     ) {
-                        Text("Downloading ${downloadState.progressPct}%")
+                        Icon(Icons.Default.Shop, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricCyan)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Play Store", color = PlatinumWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                is OtaDownloadState.ReadyToInstall -> {
-                    LuxuryGoldButton(
-                        onClick = {
-                            if (canInstallPackages) {
-                                onInstallApk(downloadState.apkFile)
-                            } else {
-                                onRequestInstallPermission()
+
+                when (downloadState) {
+                    is OtaDownloadState.Downloading -> {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalCobaltBlue.copy(alpha = 0.45f)),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Downloading ${downloadState.progressPct}%", maxLines = 1)
+                        }
+                    }
+                    is OtaDownloadState.ReadyToInstall -> {
+                        LuxuryGoldButton(
+                            onClick = {
+                                if (canInstallPackages) {
+                                    onInstallApk(downloadState.apkFile)
+                                } else {
+                                    onRequestInstallPermission()
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("ota_install_btn")
+                        ) {
+                            Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (canInstallPackages) "Install Now" else "Allow Install",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    else -> {
+                        if (release.hasValidApkUrl()) {
+                            LuxuryGoldButton(
+                                onClick = onStartDownload,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("ota_update_now_btn")
+                            ) {
+                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Update Now", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
-                        },
-                        modifier = Modifier.height(48.dp).testTag("ota_install_btn")
-                    ) {
-                        Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (canInstallPackages) "Install Now" else "Allow Install Permission",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                else -> {
-                    LuxuryGoldButton(
-                        onClick = onStartDownload,
-                        modifier = Modifier.height(48.dp).testTag("ota_update_now_btn")
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Update Now", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -508,9 +684,9 @@ fun OtaUpdateDialog(
             if (!release.forceUpdate && downloadState !is OtaDownloadState.Downloading) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.height(48.dp).testTag("ota_dismiss_btn")
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("ota_dismiss_btn")
                 ) {
-                    Text("Later", color = SlateMutedText)
+                    Text("Later", color = MutedSlateDark, maxLines = 1)
                 }
             }
         }
@@ -531,6 +707,8 @@ fun ReleaseManagerDialog(
         mutableStateOf(initialRelease.versionName.ifBlank { "1.2.0" })
     }
     var apkUrl by remember(initialRelease) { mutableStateOf(initialRelease.apkUrl) }
+    var playStoreUrl by remember(initialRelease) { mutableStateOf(initialRelease.playStoreUrl) }
+    var apkChecksum by remember(initialRelease) { mutableStateOf(initialRelease.apkChecksum) }
     var releaseNotes by remember(initialRelease) { mutableStateOf(initialRelease.releaseNotes) }
     var forceUpdate by remember(initialRelease) { mutableStateOf(initialRelease.forceUpdate) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -546,7 +724,10 @@ fun ReleaseManagerDialog(
                 Text("App Updates & Release Manager", fontWeight = FontWeight.Bold)
                 Text(
                     text = "Installed Build: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = NeoBankSansFontFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -557,7 +738,7 @@ fun ReleaseManagerDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Publish a signed APK release to trigger the in-app OTA updater popup on customer & shop devices.",
+                    text = "Publish the official signed APK release for in-app updates and automatic QR provisioning links.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -585,6 +766,22 @@ fun ReleaseManagerDialog(
                     placeholder = { Text("https://.../app-release.apk") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("release_apk_url_input")
+                )
+                OutlinedTextField(
+                    value = playStoreUrl,
+                    onValueChange = { playStoreUrl = it },
+                    label = { Text("Google Play Store Link (Optional)") },
+                    placeholder = { Text("https://play.google.com/store/apps/details?id=...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("release_play_store_url_input")
+                )
+                OutlinedTextField(
+                    value = apkChecksum,
+                    onValueChange = { apkChecksum = it },
+                    label = { Text("Signing Checksum (Optional for QR)") },
+                    placeholder = { Text("Auto-detected from app signing key if blank") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("release_apk_checksum_input")
                 )
                 OutlinedTextField(
                     value = releaseNotes,
@@ -622,13 +819,20 @@ fun ReleaseManagerDialog(
                 onClick = {
                     val vCode = versionCodeText.toIntOrNull() ?: 0
                     val cleanName = versionName.trim()
-                    val cleanUrl = apkUrl.trim()
+                    val cleanApkUrl = apkUrl.trim()
+                    val cleanPlayUrl = playStoreUrl.trim()
+                    val hasValidApk = cleanApkUrl.startsWith("https://", ignoreCase = true) ||
+                        cleanApkUrl.startsWith("http://", ignoreCase = true)
+                    val hasValidPlay = cleanPlayUrl.startsWith("https://", ignoreCase = true) ||
+                        cleanPlayUrl.startsWith("http://", ignoreCase = true) ||
+                        cleanPlayUrl.startsWith("market://", ignoreCase = true)
                     val err = when {
                         vCode <= 0 -> "Enter a valid positive integer Version Code."
                         cleanName.isBlank() -> "Enter a Version Name (e.g. 1.2.0)."
-                        !cleanUrl.startsWith("https://", ignoreCase = true) &&
-                            !cleanUrl.startsWith("http://", ignoreCase = true) ->
-                            "Enter a valid APK URL starting with https:// or http://."
+                        !hasValidApk && !hasValidPlay ->
+                            "Enter a valid APK URL or Google Play Store link."
+                        cleanApkUrl.isNotBlank() && !hasValidApk ->
+                            "APK URL must start with https:// or http://."
                         else -> null
                     }
                     if (err != null) {
@@ -639,26 +843,28 @@ fun ReleaseManagerDialog(
                             AppReleaseInfo(
                                 versionCode = vCode,
                                 versionName = cleanName,
-                                apkUrl = cleanUrl,
+                                apkUrl = cleanApkUrl,
                                 releaseNotes = releaseNotes.trim(),
-                                forceUpdate = forceUpdate
+                                forceUpdate = forceUpdate,
+                                playStoreUrl = cleanPlayUrl,
+                                apkChecksum = apkChecksum.trim()
                             )
                         )
                     }
                 },
                 enabled = !isBusy,
-                modifier = Modifier.height(48.dp).testTag("release_publish_btn")
+                modifier = Modifier.heightIn(min = 48.dp).testTag("release_publish_btn")
             ) {
-                Text("Publish Release")
+                Text("Publish Release", maxLines = 1)
             }
         },
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
                 enabled = !isBusy,
-                modifier = Modifier.height(48.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel")
+                Text("Cancel", maxLines = 1)
             }
         }
     )

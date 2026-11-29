@@ -105,7 +105,7 @@ object QrProvisioningGenerator {
             for (y in 0 until height) {
                 val offset = y * width
                 for (x in 0 until width) {
-                    pixels[offset + x] = if (bitMatrix[x, y]) 0xFF0B3B2E.toInt() else 0xFFFFFFFF.toInt()
+                    pixels[offset + x] = if (bitMatrix[x, y]) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
                 }
             }
             android.graphics.Bitmap.createBitmap(pixels, width, height, android.graphics.Bitmap.Config.ARGB_8888)

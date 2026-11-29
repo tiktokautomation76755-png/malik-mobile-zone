@@ -2,6 +2,7 @@ package com.example.ui.admin
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,7 +102,7 @@ import com.example.ui.components.formatDateShort
 import com.example.ui.components.formatDateTime
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
-import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
@@ -178,6 +179,8 @@ fun CustomerDetailScreen(
             onUploadKycDoc(pendingKycDocType, uri)
         }
     }
+
+    BackHandler(onBack = onBack)
 
     Scaffold(
         topBar = {
@@ -265,7 +268,7 @@ fun CustomerDetailScreen(
                     Text(
                         "IMEI 1: ${customer.imei1}${customer.imei2?.takeIf { it.isNotBlank() }?.let { " • IMEI 2: $it" } ?: ""} • Serial: ${customer.serialNumber}",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = MonoFontFamily,
+                            fontFamily = NeoBankSansFontFamily,
                             fontFeatureSettings = "tnum"
                         )
                     )
@@ -404,8 +407,8 @@ fun CustomerDetailScreen(
                                     customer = customer,
                                     documents = documents
                                 ).onSuccess { file ->
-                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Agreement PDF")
-                                    launchActivitySafely(context, shareChooser, onActionMessage)
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Agreement PDF"), onActionMessage)
                                 }.onFailure { err ->
                                     onActionMessage(err.localizedMessage ?: "Failed generating agreement PDF.")
                                 }
@@ -426,8 +429,8 @@ fun CustomerDetailScreen(
                                     shopName = shopName,
                                     customer = customer
                                 ).onSuccess { file ->
-                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share NOC Clearance PDF")
-                                    launchActivitySafely(context, shareChooser, onActionMessage)
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share NOC Clearance PDF"), onActionMessage)
                                 }.onFailure { err ->
                                     onActionMessage(err.localizedMessage ?: "Failed generating NOC PDF.")
                                 }
@@ -628,7 +631,10 @@ fun CustomerDetailScreen(
                                     .fillMaxWidth()
                                     .height(160.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { previewKycDoc = docType.label to doc.base64Data }
+                                    .clickable {
+                                        haptic.tap()
+                                        previewKycDoc = docType.label to doc.base64Data
+                                    }
                             )
                             Text(
                                 text = "Tap image to inspect full screen",
@@ -667,18 +673,31 @@ fun CustomerDetailScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     if (p.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name) {
-                                        FilledTonalButton(onClick = { onVerifyPayment(p) }, modifier = Modifier.height(48.dp)) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                haptic.tap()
+                                                onVerifyPayment(p)
+                                            },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
                                             Text("Verify", maxLines = 1)
                                         }
                                     }
-                                    OutlinedButton(onClick = { showCorrectDialog = p }, modifier = Modifier.height(48.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptic.tap()
+                                            showCorrectDialog = p
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
                                         Text("Correct", maxLines = 1)
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            ReportExporter.exportPaymentReceiptPdf(context, customer, p).onSuccess { file ->
-                                                val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Receipt PDF")
-                                                launchActivitySafely(context, shareChooser, onActionMessage)
+                                            haptic.tap()
+                                            ReportExporter.exportPaymentReceiptPdf(context, customer, p, shopName).onSuccess { file ->
+                                                val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                                launchActivitySafely(context, Intent.createChooser(share, "Share Receipt PDF"), onActionMessage)
                                             }.onFailure { err ->
                                                 onActionMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
                                             }

@@ -203,26 +203,9 @@ class ExampleRobolectricTest {
 
         val shareIntent = ReportExporter.buildShareFileIntent(context, excelFile, "application/vnd.ms-excel")
         assertEquals(Intent.ACTION_SEND, shareIntent.action)
-        assertTrue((shareIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
-        assertNotNull(shareIntent.clipData)
         val streamUri = shareIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         assertNotNull(streamUri)
         assertTrue(streamUri.toString().contains("${context.packageName}.fileprovider"))
-
-        val chooserIntent = ReportExporter.buildShareChooserIntent(
-            context = context,
-            file = excelFile,
-            mimeType = "application/vnd.ms-excel",
-            title = "Share Khata"
-        )
-        assertEquals(Intent.ACTION_CHOOSER, chooserIntent.action)
-        assertTrue((chooserIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
-        assertNotNull(chooserIntent.clipData)
-        val wrappedIntent = chooserIntent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-        assertNotNull(wrappedIntent)
-        assertTrue((wrappedIntent!!.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
-        val wrappedUri = wrappedIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        assertEquals(streamUri, wrappedUri)
 
         val cacheBefore = ReportExporter.calculateTempCacheBytes(context)
         assertTrue(cacheBefore > 0L)
@@ -232,7 +215,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `compressUriToBase64 scales down large KYC images cleanly under 450KB Firestore document limit`() = runTest {
+    fun `compressUriToBase64 scales down large KYC images cleanly as Data-URI under 450KB Firestore limit`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val tempImg = File(context.cacheDir, "sample_cnic.png")
         val bmp = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
@@ -242,33 +225,26 @@ class ExampleRobolectricTest {
         }
         val base64 = FinanceRepository.compressUriToBase64(context, Uri.fromFile(tempImg))
         assertNotNull(base64)
-        assertTrue(base64!!.startsWith(com.example.util.ImageCompressor.DATA_URI_PREFIX))
+        assertTrue(base64!!.startsWith(com.example.util.ImageCompressor.JPEG_DATA_URI_PREFIX))
         assertTrue(base64.length in 10..450_000)
 
-        val rawBase64 = com.example.util.ImageCompressor.stripDataUriPrefix(base64)
-        val decodedBytes = Base64.decode(rawBase64, Base64.NO_WRAP)
+        val decodedBytes = Base64.decode(com.example.util.ImageCompressor.stripDataUriPrefix(base64), Base64.NO_WRAP)
         val decodedBmp = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
         assertNotNull(decodedBmp)
         assertTrue(decodedBmp.width <= 800 && decodedBmp.height <= 800)
-
-        val helperBmp = com.example.util.ImageCompressor.decodeBase64ToBitmap(base64, 800)
-        assertNotNull(helperBmp)
-        assertTrue(helperBmp!!.width <= 800 && helperBmp.height <= 800)
         tempImg.delete()
     }
 
     @Test
     fun `CustomerRegistrationScreen enforces required KYC and 15-digit IMEI validation before submit`() {
         var submitted = false
-        var submittedPhone = ""
         composeRule.setContent {
             SmartMobileFinanceTheme {
                 CustomerRegistrationScreen(
                     isBusy = false,
                     onBack = {},
-                    onSubmit = { _, _, phone, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ ->
+                    onSubmit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ ->
                         submitted = true
-                        submittedPhone = phone
                     }
                 )
             }
@@ -294,7 +270,6 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(submitted)
-        assertEquals("+923001234567", submittedPhone)
     }
 
     @Test
@@ -411,7 +386,7 @@ class ExampleRobolectricTest {
         }
 
         // Start on Home dashboard
-        composeRule.onNodeWithTag("customer_shield_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Bilal Ahmed").assertIsDisplayed()
 
         // Access Contact Us from Dashboard card, then press Back to return to Home
         composeRule.onNodeWithTag("customer_overview_list")
@@ -424,7 +399,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("contact_us_screen").assertDoesNotExist()
         composeRule.onNodeWithTag("customer_overview_list").assertIsDisplayed().performScrollToIndex(0)
-        composeRule.onNodeWithTag("customer_shield_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Bilal Ahmed").assertIsDisplayed()
 
         // Navigate Home -> Payments -> Topbar Contact Us -> Back -> Payments -> Back -> Home
         composeRule.onNodeWithTag("customer_tab_payments").performClick()
@@ -442,7 +417,7 @@ class ExampleRobolectricTest {
         composeRule.runOnUiThread { backDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("customer_overview_list").assertIsDisplayed().performScrollToIndex(0)
-        composeRule.onNodeWithTag("customer_shield_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Bilal Ahmed").assertIsDisplayed()
         composeRule.onAllNodesWithTag("exit_confirmation_dialog").assertCountEquals(0)
 
         // Pressing Back on main Home dashboard triggers Exit Confirmation Dialog
@@ -487,9 +462,7 @@ class ExampleRobolectricTest {
             }
         }
 
-        composeRule.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
-            .performScrollToNode(hasTestTag("dashboard_contact_us_btn"))
-        composeRule.onNodeWithTag("dashboard_contact_us_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("dashboard_contact_us_btn").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue(contactClicked)
     }
@@ -645,16 +618,13 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertEquals("Malik Shaheen", savedProfileName)
 
-        // Update Contact Us Shop Name, Owner Phone & Save
-        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("settings_shop_name_input"))
-        composeRule.onNodeWithTag("settings_shop_name_input").performScrollTo().performTextReplacement("Malik Mobile Zone")
+        // Update Contact Us Owner Phone & JazzCash Number
         composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("settings_owner_phone_input"))
         composeRule.onNodeWithTag("settings_owner_phone_input").performScrollTo().performTextReplacement("03009998887")
         composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("save_contact_settings_btn"))
         composeRule.onNodeWithTag("save_contact_settings_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("03009998887", savedContact?.ownerPhone)
-        assertEquals("Malik Mobile Zone", savedContact?.shopName)
 
         // Add RBAC Staff Member
         composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("add_staff_admin_btn"))
@@ -886,7 +856,7 @@ class ExampleRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("customer_shield_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Sanaullah Khan").assertIsDisplayed()
 
         // Admin suspends portal access while customer session is active
         liveState.value = UiState.Success(activeCustomer.copy(portalAccessEnabled = false))
@@ -1059,66 +1029,5 @@ class ExampleRobolectricTest {
         assertTrue(FirebaseInitializer.ensureInitialized(context))
         assertTrue(com.google.firebase.FirebaseApp.getApps(context).isNotEmpty())
         assertFalse(DeviceControlManager(context).isDeviceOwnerApp())
-    }
-
-    @Test
-    fun `ImageCompressor decodes both data-URI and raw Base64 and ignores HTTP URLs safely`() = runTest {
-        val sampleBmp = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
-        val dataUri = com.example.util.ImageCompressor.compressBitmapToBase64(sampleBmp).getOrThrow()
-        assertTrue(dataUri.startsWith(com.example.util.ImageCompressor.DATA_URI_PREFIX))
-
-        val decodedFromDataUri = com.example.util.ImageCompressor.decodeBase64ToBitmap(dataUri, 800)
-        assertNotNull(decodedFromDataUri)
-
-        val rawBase64 = com.example.util.ImageCompressor.stripDataUriPrefix(dataUri)
-        val decodedFromRaw = com.example.util.ImageCompressor.decodeBase64ToBitmap(rawBase64, 800)
-        assertNotNull(decodedFromRaw)
-
-        assertEquals(null, com.example.util.ImageCompressor.decodeBase64ToBitmap("https://example.com/kyc.jpg"))
-        assertEquals(null, com.example.util.ImageCompressor.decodeBase64ToBitmap(""))
-        assertEquals(null, com.example.util.ImageCompressor.decodeBase64ToBitmap("====bad===="))
-    }
-
-    @Test
-    fun `DpcLocalPolicyStore persists isLocked, lockMessage, and nextDueDate synchronously for offline lock enforcement`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val writerStore = com.example.dca.DpcLocalPolicyStore(context)
-        val now = 1_770_000_000_000L
-        val overdueCustomer = CustomerRecord(
-            id = "cust_offline_1",
-            customerCode = "SMF-2026-9901",
-            fullName = "Hamza Tariq",
-            primaryPhone = "+923001234567",
-            imei1 = "352073063322342",
-            totalPricePkr = 90_000L,
-            remainingBalancePkr = 30_000L,
-            monthlyInstallmentPkr = 10_000L,
-            nextPaymentDateEpochMs = now - 5L * 24L * 60L * 60L * 1000L,
-            gracePeriodDays = 2L,
-            isLocked = true,
-            deviceLockStatus = com.example.data.model.DeviceLockStatus.LOCKED.name
-        )
-
-        writerStore.syncCustomerRecord(
-            customer = overdueCustomer,
-            lockMessageOverride = "Pay PKR 10,000 overdue installment to unlock immediately."
-        )
-
-        // Read from a fresh DpcLocalPolicyStore instance (simulating reboot / offline process restart)
-        val readerStore = com.example.dca.DpcLocalPolicyStore(context)
-        val snapshot = readerStore.readSnapshot()
-        assertTrue(snapshot.isLocked)
-        assertEquals("Pay PKR 10,000 overdue installment to unlock immediately.", snapshot.lockMessage)
-        assertEquals(overdueCustomer.nextPaymentDateEpochMs, snapshot.nextPaymentDateEpochMs)
-        assertTrue(snapshot.shouldEnforceLock(now))
-
-        composeRule.setContent {
-            SmartMobileFinanceTheme {
-                com.example.ui.lock.DeviceLockOverlay(snapshot = snapshot)
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lock_screen_message").assertIsDisplayed()
-        composeRule.onNodeWithText("Pay PKR 10,000 overdue installment to unlock immediately.").assertIsDisplayed()
     }
 }

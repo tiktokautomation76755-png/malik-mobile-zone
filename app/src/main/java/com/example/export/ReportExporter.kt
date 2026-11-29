@@ -73,9 +73,11 @@ object ReportExporter {
     fun exportBusinessReportPdf(
         context: Context,
         customers: List<CustomerRecord>,
-        payments: List<PaymentRecord>
+        payments: List<PaymentRecord>,
+        shopName: String = "Smart Mobile Finance"
     ): Result<File> {
         return try {
+            val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }.uppercase(Locale.US)
             val doc = PdfDocument()
             val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
             val page = doc.startPage(pageInfo)
@@ -97,7 +99,7 @@ object ReportExporter {
             }
 
             var y = 48f
-            canvas.drawText("SMART MOBILE FINANCE — BUSINESS REPORT", 36f, y, titlePaint)
+            canvas.drawText("$effectiveShop — BUSINESS REPORT", 36f, y, titlePaint)
             y += 20f
             canvas.drawText("Generated: ${formatTimestamp()} | Currency: PKR (Pakistan)", 36f, y, bodyPaint)
             y += 26f
@@ -146,9 +148,11 @@ object ReportExporter {
     fun exportPaymentReceiptPdf(
         context: Context,
         customer: CustomerRecord,
-        payment: PaymentRecord
+        payment: PaymentRecord,
+        shopName: String = "Smart Mobile Finance"
     ): Result<File> {
         return try {
+            val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }.uppercase(Locale.US)
             val doc = PdfDocument()
             val pageInfo = PdfDocument.PageInfo.Builder(595, 420, 1).create()
             val page = doc.startPage(pageInfo)
@@ -164,7 +168,7 @@ object ReportExporter {
                 textSize = 12f
             }
             var y = 44f
-            canvas.drawText("SMART MOBILE FINANCE — OFFICIAL RECEIPT", 36f, y, titlePaint)
+            canvas.drawText("$effectiveShop — OFFICIAL RECEIPT", 36f, y, titlePaint)
             y += 28f
             listOf(
                 "Receipt No: ${payment.receiptNumber}",

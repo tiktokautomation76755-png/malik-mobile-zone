@@ -1,8 +1,10 @@
 package com.example.ui.admin
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,8 +60,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.data.model.AppReleaseInfo
 import com.example.data.model.BusinessContactConfig
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DcaConfig
@@ -86,7 +92,8 @@ fun DeviceEnrollmentCenterScreen(
     onUnlockDevice: (CustomerRecord, String) -> Unit,
     onReleaseDevice: (CustomerRecord) -> Unit,
     onSaveDcaConfig: (DcaProviderType, String, String, Long, Long) -> Unit,
-    businessContact: BusinessContactConfig = BusinessContactConfig()
+    businessContact: BusinessContactConfig = BusinessContactConfig(),
+    latestRelease: AppReleaseInfo? = null
 ) {
     val context = LocalContext.current
     val haptic = rememberAppHaptic()
@@ -100,12 +107,29 @@ fun DeviceEnrollmentCenterScreen(
     var compatModel by remember { mutableStateOf("Galaxy A15") }
     var compatAndroidText by remember { mutableStateOf("14") }
 
-    // QR Generator state
+    // QR Generator state (auto-synced with published App Release APK & Checksum)
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
     var selectedCustomerId by remember(customers) { mutableStateOf(customers.firstOrNull()?.id ?: "") }
     val selectedCustomer = customers.firstOrNull { it.id == selectedCustomerId } ?: customers.firstOrNull()
-    var apkUrl by remember { mutableStateOf("https://smartmobilefinance.pk/app/smart-finance-dpc.apk") }
-    var checksumOverride by remember { mutableStateOf("") }
+    val defaultPlaceholderUrl = "https://smartmobilefinance.pk/app/smart-finance-dpc.apk"
+    var lastSyncedReleaseUrl by remember { mutableStateOf("") }
+    var lastSyncedReleaseChecksum by remember { mutableStateOf("") }
+    var apkUrl by remember {
+        mutableStateOf(latestRelease?.apkUrl?.takeIf { it.isNotBlank() } ?: defaultPlaceholderUrl)
+    }
+    var checksumOverride by remember { mutableStateOf(latestRelease?.apkChecksum.orEmpty()) }
+    LaunchedEffect(latestRelease) {
+        val remoteUrl = latestRelease?.apkUrl?.trim().orEmpty()
+        if (remoteUrl.isNotBlank() && (apkUrl.isBlank() || apkUrl == defaultPlaceholderUrl || apkUrl == lastSyncedReleaseUrl)) {
+            apkUrl = remoteUrl
+            lastSyncedReleaseUrl = remoteUrl
+        }
+        val remoteChecksum = latestRelease?.apkChecksum?.trim().orEmpty()
+        if (remoteChecksum.isNotBlank() && (checksumOverride.isBlank() || checksumOverride == lastSyncedReleaseChecksum)) {
+            checksumOverride = remoteChecksum
+            lastSyncedReleaseChecksum = remoteChecksum
+        }
+    }
     var wifiSsid by remember { mutableStateOf("") }
     var wifiPass by remember { mutableStateOf("") }
 
@@ -167,14 +191,25 @@ fun DeviceEnrollmentCenterScreen(
             "QR" -> {
                 item(key = "dca_qr_generator_card", contentType = "qr_generator") {
                     LuxuryGlassCard(cornerRadius = 18.dp) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Factory-Reset Android Enterprise QR Provisioning", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                "1. Factory reset the customer's phone before handover.\n" +
-                                    "2. On the Android Welcome screen, tap anywhere 6 times.\n" +
-                                    "3. Connect Wi-Fi and scan this QR code to install Smart Mobile Finance as authorized Device Owner.",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Zero-Touch QR Device Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "3-Step Customer Handset Provisioning",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text("1. Factory reset the new customer phone before handover.", style = MaterialTheme.typography.bodySmall)
+                                    Text("2. Tap the Android Welcome screen 6 times & connect Wi-Fi.", style = MaterialTheme.typography.bodySmall)
+                                    Text("3. Scan this QR code to install & activate device protection.", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                             if (customers.isNotEmpty()) {
                                 var custExpanded by remember { mutableStateOf(false) }
                                 ExposedDropdownMenuBox(expanded = custExpanded, onExpandedChange = { custExpanded = !custExpanded }) {
@@ -199,13 +234,17 @@ fun DeviceEnrollmentCenterScreen(
                             OutlinedTextField(
                                 value = apkUrl,
                                 onValueChange = { apkUrl = it },
-                                label = { Text("Signed DPC APK Download HTTPS URL") },
+                                label = { Text("App Download Link (HTTPS)") },
                                 supportingText = {
                                     Text(
                                         if (apkUrl.trim().startsWith("https://")) {
-                                            "Host your signed release APK at this verified HTTPS URL before scanning the QR on a physical device."
+                                            if (latestRelease?.apkUrl?.isNotBlank() == true) {
+                                                "Auto-synced with published Shop App release URL."
+                                            } else {
+                                                "Verified HTTPS link used to download the app onto the customer's phone."
+                                            }
                                         } else {
-                                            "Warning: Android Enterprise QR provisioning requires a valid https:// APK download URL."
+                                            "Enter a valid https:// app download link."
                                         }
                                     )
                                 },
@@ -215,16 +254,16 @@ fun DeviceEnrollmentCenterScreen(
                             OutlinedTextField(
                                 value = checksumOverride,
                                 onValueChange = { checksumOverride = it },
-                                label = { Text("Release APK Signature Checksum Override (Optional)") },
+                                label = { Text("App Signing Checksum (Optional)") },
                                 supportingText = {
-                                    Text("Current build checksum: $detectedChecksum")
+                                    Text("Build signature: $detectedChecksum")
                                 },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("qr_checksum_input")
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = wifiSsid, onValueChange = { wifiSsid = it }, label = { Text("Shop Wi-Fi SSID (Optional)") }, modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = wifiPass, onValueChange = { wifiPass = it }, label = { Text("Wi-Fi Password") }, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = wifiSsid, onValueChange = { wifiSsid = it }, label = { Text("Shop Wi-Fi Name") }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = wifiPass, onValueChange = { wifiPass = it }, label = { Text("Wi-Fi Password") }, singleLine = true, modifier = Modifier.weight(1f))
                             }
 
                             if (selectedCustomer != null) {
@@ -254,36 +293,49 @@ fun DeviceEnrollmentCenterScreen(
                                 if (qrBitmap != null) {
                                     Surface(
                                         color = Color.White,
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(18.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier.align(Alignment.CenterHorizontally)
                                     ) {
                                         Image(
                                             bitmap = qrBitmap,
-                                            contentDescription = "Android Enterprise Enrollment QR Code",
+                                            contentDescription = "Customer Device Enrollment QR Code",
                                             modifier = Modifier
-                                                .size(220.dp)
-                                                .padding(12.dp)
+                                                .size(240.dp)
+                                                .padding(14.dp)
                                         )
                                     }
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilledTonalButton(
                                         onClick = { onMarkQrGenerated(selectedCustomer) },
-                                        modifier = Modifier.weight(1f).height(48.dp)
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) {
-                                        Icon(Icons.Default.QrCode2, contentDescription = null)
+                                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Log QR Ready")
+                                        Text("Log QR Ready", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Button(
                                         onClick = { onEnrollDevice(selectedCustomer) },
                                         enabled = !isBusy,
-                                        modifier = Modifier.weight(1f).height(48.dp)
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null)
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Mark Enrolled")
+                                        Text("Mark Enrolled", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                }
+                            } else {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Add a customer account first to generate their personalized enrollment QR code.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
                                 }
                             }
                         }
@@ -311,7 +363,7 @@ fun DeviceEnrollmentCenterScreen(
                                         haptic.heavyAction()
                                         onLockDevice(cust, "Manual Admin lock")
                                     },
-                                    modifier = Modifier.height(48.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -322,7 +374,7 @@ fun DeviceEnrollmentCenterScreen(
                                         haptic.heavyAction()
                                         onUnlockDevice(cust, "Manual Admin unlock")
                                     },
-                                    modifier = Modifier.height(48.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -333,7 +385,7 @@ fun DeviceEnrollmentCenterScreen(
                                         haptic.heavyAction()
                                         onReleaseDevice(cust)
                                     },
-                                    modifier = Modifier.height(48.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("Release", maxLines = 1)
                                 }
@@ -402,10 +454,10 @@ fun DeviceEnrollmentCenterScreen(
                             Text("Active DCA / MDM Provider Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             val hasConfiguredKey = BuildConfig.DCA_API_KEY.isNotBlank() && BuildConfig.DCA_API_KEY != "YOUR_DCA_API_KEY"
                             Text(
-                                text = "API Key Secret Status: " + if (hasConfiguredKey) {
-                                    "Configured via AI Studio Secrets"
+                                text = "Protection Mode: " + if (hasConfiguredKey) {
+                                    "External Cloud Lock Server Connected"
                                 } else {
-                                    "Not set (using built-in Android Enterprise Local DPC; add DCA_API_KEY & DCA_API_BASE_URL in Secrets for commercial API)"
+                                    "Built-in Android Device Protection Active (Ready to Use)"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
@@ -437,11 +489,11 @@ fun DeviceEnrollmentCenterScreen(
                                     )
                                 },
                                 enabled = !isBusy,
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_dca_config_btn")
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_dca_config_btn")
                             ) {
-                                Icon(Icons.Default.CloudSync, contentDescription = null)
+                                Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Save DCA Integration Settings")
+                                Text("Save Protection Settings", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -470,7 +522,12 @@ fun DeviceEnrollmentCenterScreen(
                 val logs = (dcaLogsState as? UiState.Success)?.data ?: emptyList()
                 if (logs.isEmpty()) {
                     item(key = "dca_logs_empty", contentType = "empty_state") {
-                        Text("No DCA commands logged yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LuxuryGlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("No device control commands logged yet.", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Lock, unlock, enrollment, and release actions will appear here for full shop auditability.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 } else {
                     items(

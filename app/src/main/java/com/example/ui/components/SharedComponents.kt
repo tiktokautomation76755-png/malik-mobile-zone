@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -70,19 +71,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.CustomerRecord
 import com.example.data.model.InstallmentCalculator
 import com.example.ui.theme.CrispMint
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.DeepSpaceNavy
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.MidnightSlate
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.SkyCobalt
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusSlateReleased
 import com.example.ui.theme.StatusVerifiedGreen
-import com.example.util.ImageCompressor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -239,7 +236,7 @@ fun KpiStatCard(
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = MonoFontFamily,
+                    fontFamily = NeoBankSansFontFamily,
                     fontFeatureSettings = "tnum"
                 ),
                 fontWeight = FontWeight.Bold,
@@ -297,72 +294,26 @@ fun Base64ImagePreview(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
-    val trimmed = base64Data.trim()
-    val isRemoteUrl = remember(trimmed) { ImageCompressor.isHttpUrl(trimmed) }
-    val decodedInline = remember(trimmed, isRemoteUrl) {
-        if (trimmed.isBlank() || isRemoteUrl) null
-        else ImageCompressor.decodeBase64ToBitmap(trimmed, ImageCompressor.DEFAULT_MAX_LONGEST_EDGE_PX)?.asImageBitmap()
+    val bitmap: ImageBitmap? = remember(base64Data) {
+        com.example.util.ImageCompressor.decodeBase64ToBitmap(base64Data, maxEdge = 1080)?.asImageBitmap()
     }
-    var remoteBitmap by remember(trimmed) { mutableStateOf<ImageBitmap?>(null) }
-    var isLoadingRemote by remember(trimmed) { mutableStateOf(isRemoteUrl) }
-
-    androidx.compose.runtime.LaunchedEffect(trimmed, isRemoteUrl) {
-        if (!isRemoteUrl) {
-            remoteBitmap = null
-            isLoadingRemote = false
-            return@LaunchedEffect
-        }
-        isLoadingRemote = true
-        remoteBitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
-                    instanceFollowRedirects = true
-                }
-                try {
-                    if (conn.responseCode in 200..299) {
-                        conn.inputStream.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                        }
-                    } else null
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull()
-        }
-        isLoadingRemote = false
-    }
-
-    val bitmap = decodedInline ?: remoteBitmap
-    when {
-        bitmap != null -> {
-            Image(
-                bitmap = bitmap,
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Invalid Image",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
-        isLoadingRemote -> {
-            Box(
-                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-        }
-        else -> {
-            Box(
-                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (trimmed.isBlank()) "No Image" else "Image Unavailable",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }
@@ -383,7 +334,7 @@ fun FullScreenKycImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianBg.copy(alpha = 0.96f))
+                .background(DeepSpaceNavy.copy(alpha = 0.96f))
                 .padding(16.dp)
                 .testTag("kyc_fullscreen_viewer")
         ) {
@@ -404,7 +355,7 @@ fun FullScreenKycImageDialog(
                     Text(
                         text = "Pinch or drag to inspect KYC document",
                         style = MaterialTheme.typography.labelSmall,
-                        color = GoldAccent
+                        color = ElectricCyan
                     )
                 }
                 IconButton(
@@ -479,8 +430,8 @@ fun GpsCoordinateRadarCard(
                 modifier = Modifier
                     .size(84.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(ObsidianBg)
-                    .border(1.dp, ObsidianSurface, RoundedCornerShape(14.dp))
+                    .background(DeepSpaceNavy)
+                    .border(1.dp, MidnightSlate, RoundedCornerShape(14.dp))
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2f, size.height / 2f)
@@ -496,7 +447,7 @@ fun GpsCoordinateRadarCard(
                     drawCircle(color = Color(0x5510B981), radius = size.minDimension * 0.26f, center = center, style = Stroke(width = 1.8f))
                     drawLine(Color(0x28FFFFFF), Offset(center.x, 0f), Offset(center.x, size.height), strokeWidth = 1.2f)
                     drawLine(Color(0x28FFFFFF), Offset(0f, center.y), Offset(size.width, center.y), strokeWidth = 1.2f)
-                    val dotColor = if (hasCoords && isSharingActive) CrispMint else GoldAccent
+                    val dotColor = if (hasCoords && isSharingActive) CrispMint else SkyCobalt
                     drawCircle(color = dotColor, radius = 7.5f, center = center)
                 }
             }
@@ -509,7 +460,7 @@ fun GpsCoordinateRadarCard(
                         "No GPS fix recorded yet"
                     },
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = MonoFontFamily,
+                        fontFamily = NeoBankSansFontFamily,
                         fontFeatureSettings = "tnum"
                     ),
                     fontWeight = FontWeight.SemiBold,

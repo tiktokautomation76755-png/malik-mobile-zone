@@ -88,19 +88,19 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.InstallmentCalculator
 import com.example.data.repository.CustomerAccountCreationResult
 import com.example.ui.components.SignaturePadCard
-import com.example.ui.theme.BlackTitaniumGradient
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
+import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.CrispOffWhite
-import com.example.ui.theme.GoldBorderStrong
-import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.DeepSpaceNavy
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.LuxuryGoldButton
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.RoyalMidnightBlack
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.PlatinumBlueTint
+import com.example.ui.theme.SkyCobalt
+import com.example.ui.theme.SlateCardGradient
 import com.example.ui.theme.SlateMutedText
+import com.example.ui.theme.neoBankBorderColor
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -287,18 +287,18 @@ fun QuickCreateCustomerSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(BlackTitaniumGradient)
+                                .background(SlateCardGradient)
                                 .padding(1.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(21.dp),
                                 color = Color.Transparent,
-                                border = BorderStroke(1.dp, GoldBorderStrong)
+                                border = BorderStroke(1.dp, CobaltBrightBlue.copy(alpha = 0.45f))
                             ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(BlackTitaniumGradient)
+                                        .background(SlateCardGradient)
                                         .padding(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -315,7 +315,7 @@ fun QuickCreateCustomerSheet(
                                             text = "${result.record.fullName} • ${result.customerCode}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = ChampagneGoldBright
+                                            color = PlatinumBlueTint
                                         )
                                     }
                                     Text(
@@ -323,7 +323,7 @@ fun QuickCreateCustomerSheet(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText
                                     )
-                                    HorizontalDivider(color = GoldHairlineBorder)
+                                    HorizontalDivider(color = neoBankBorderColor(true))
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -334,7 +334,7 @@ fun QuickCreateCustomerSheet(
                                             Text(
                                                 text = InstallmentCalculator.formatPkr(result.record.remainingBalancePkr),
                                                 style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontFamily = MonoFontFamily,
+                                                    fontFamily = NeoBankSansFontFamily,
                                                     fontFeatureSettings = "tnum"
                                                 ),
                                                 fontWeight = FontWeight.Bold,
@@ -346,21 +346,21 @@ fun QuickCreateCustomerSheet(
                                             Text(
                                                 text = "${InstallmentCalculator.formatPkr(result.record.monthlyInstallmentPkr)} x ${result.record.totalInstallments}m",
                                                 style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontFamily = MonoFontFamily,
+                                                    fontFamily = NeoBankSansFontFamily,
                                                     fontFeatureSettings = "tnum"
                                                 ),
                                                 fontWeight = FontWeight.Bold,
-                                                color = ChampagneGold
+                                                color = SkyCobalt
                                             )
                                         }
                                     }
 
-                                    HorizontalDivider(color = GoldHairlineBorder)
+                                    HorizontalDivider(color = neoBankBorderColor(true))
 
                                     Surface(
-                                        color = Color(0xFF07090F),
+                                        color = DeepSpaceNavy,
                                         shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, GoldHairlineBorder),
+                                        border = BorderStroke(1.dp, neoBankBorderColor(true)),
                                         modifier = Modifier.testTag("copy_login_credentials_card")
                                     ) {
                                         Column(
@@ -377,7 +377,7 @@ fun QuickCreateCustomerSheet(
                                                 Text(
                                                     text = "CUSTOMER CREDENTIALS",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = ChampagneGold
+                                                    color = SkyCobalt
                                                 )
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -399,18 +399,24 @@ fun QuickCreateCustomerSheet(
                                             }
                                             Text(
                                                 text = "Mobile: ${result.phone}",
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = NeoBankSansFontFamily,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
                                                 color = CrispOffWhite
                                             )
                                             if (result.email.isNotBlank()) {
                                                 Text(
                                                     text = "Email: ${result.email}",
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                                                    style = MaterialTheme.typography.bodyMedium,
                                                     color = CrispOffWhite
                                                 )
                                                 Text(
                                                     text = "Password: ${result.password}",
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontFamily = NeoBankSansFontFamily,
+                                                        fontFeatureSettings = "tnum"
+                                                    ),
                                                     color = CrispOffWhite
                                                 )
                                             }
@@ -572,7 +578,7 @@ fun QuickCreateCustomerSheet(
                                     }
                                 },
                                 enabled = !isBusy && !isSendingOtp && phoneIsValid,
-                                border = BorderStroke(1.dp, if (phoneIsValid) LuxuryEmerald else GoldHairlineBorder),
+                                border = BorderStroke(1.dp, if (phoneIsValid) LuxuryEmerald else neoBankBorderColor(isDark)),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp),
                                 modifier = Modifier
@@ -600,8 +606,11 @@ fun QuickCreateCustomerSheet(
 
                         if (normalizedPhone.isNotBlank()) {
                             Text(
-                                text = "E.164 Number: $normalizedPhone",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                text = "Formatted Mobile: $normalizedPhone",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = NeoBankSansFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
                                 color = if (phoneIsValid) LuxuryEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -900,8 +909,8 @@ fun QuickCreateCustomerSheet(
 
                         if (previewPlan != null) {
                             LuxuryGlassCard(
-                                containerColor = if (isDark) Color(0xFF0A0D16) else MaterialTheme.colorScheme.surfaceVariant,
-                                borderColor = GoldBorderStrong
+                                containerColor = if (isDark) Color(0xFF0A1124) else MaterialTheme.colorScheme.surfaceVariant,
+                                borderColor = CobaltBrightBlue.copy(alpha = 0.45f)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -919,7 +928,7 @@ fun QuickCreateCustomerSheet(
                                         Text(
                                             text = InstallmentCalculator.formatPkr(previewPlan.financedPrincipalPkr),
                                             style = MaterialTheme.typography.titleMedium.copy(
-                                                fontFamily = MonoFontFamily,
+                                                fontFamily = NeoBankSansFontFamily,
                                                 fontFeatureSettings = "tnum"
                                             ),
                                             fontWeight = FontWeight.Bold
@@ -934,7 +943,7 @@ fun QuickCreateCustomerSheet(
                                         Text(
                                             text = InstallmentCalculator.formatPkr(previewPlan.monthlyInstallmentPkr),
                                             style = MaterialTheme.typography.titleMedium.copy(
-                                                fontFamily = MonoFontFamily,
+                                                fontFamily = NeoBankSansFontFamily,
                                                 fontFeatureSettings = "tnum"
                                             ),
                                             fontWeight = FontWeight.Bold,
@@ -1008,7 +1017,7 @@ fun QuickCreateCustomerSheet(
                             if (isBusy) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
-                                    color = if (isDark) RoyalMidnightBlack else Color.White,
+                                    color = Color.White,
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(10.dp))

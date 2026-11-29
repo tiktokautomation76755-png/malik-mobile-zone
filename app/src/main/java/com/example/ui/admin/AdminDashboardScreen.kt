@@ -1,8 +1,11 @@
 package com.example.ui.admin
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,12 +19,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -31,7 +36,6 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventRepeat
@@ -39,26 +43,23 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -72,17 +73,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.unit.sp
 import com.example.data.model.BusinessContactConfig
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceLockStatus
@@ -91,7 +90,6 @@ import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentRecord
 import com.example.export.StorageHealthStats
-import com.example.ui.components.BusinessContactInfo
 import com.example.ui.components.GpsCoordinateRadarCard
 import com.example.ui.components.KpiStatCard
 import com.example.ui.components.StatusPill
@@ -102,26 +100,20 @@ import com.example.ui.components.formatDueCountdown
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
 import com.example.ui.theme.AnimatedCircularProgressRing
-import com.example.ui.theme.BlackTitaniumGradient
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
+import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.CrispMint
-import com.example.ui.theme.CrispOffWhite
 import com.example.ui.theme.DashboardShimmerSkeleton
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBorderStrong
-import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.HeroPortfolioGradient
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
-import com.example.ui.theme.LuxuryGoldButton
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.RoyalMidnightBlack
-import com.example.ui.theme.SlateMutedText
-import com.example.ui.theme.StatusAmberDue
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.RoyalCobaltBlue
+import com.example.ui.theme.SkyCobalt
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusSlateReleased
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.neoBankBorderColor
 import com.example.ui.theme.rememberAppHaptic
 import com.example.ui.theme.staggeredSpringEntrance
 import com.example.ui.theme.subtlePressScale
@@ -150,7 +142,8 @@ fun AdminDashboardScreen(
     expensesState: UiState<List<ExpenseRecord>> = UiState.Success(emptyList()),
     onOpenInventory: () -> Unit = {},
     onOpenExpenses: () -> Unit = {},
-    onOpenEmiCalculator: () -> Unit = {}
+    onOpenEmiCalculator: () -> Unit = {},
+    isMasterAppOwner: Boolean = false
 ) {
     val context = LocalContext.current
     val haptic = rememberAppHaptic()
@@ -196,6 +189,16 @@ fun AdminDashboardScreen(
                     0f
                 }
             }
+            val animatedRatio by animateFloatAsState(
+                targetValue = collectionRatio,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+                label = "dashboard_collection_ratio"
+            )
+            val animatedRecoveryPct by animateIntAsState(
+                targetValue = (collectionRatio * 100).toInt(),
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "dashboard_recovery_pct"
+            )
             val latestGpsCustomer = remember(customers) {
                 customers
                     .filter { !it.archived && it.lastLatitude != null && it.lastLongitude != null }
@@ -233,106 +236,141 @@ fun AdminDashboardScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Sleek Flagship Neo-Bank Hero Portfolio Card
                 item(key = "admin_hero_card", contentType = "hero") {
-                    // Royal Midnight Black & 24K Champagne Gold Executive Hero Card
-                    Box(
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .border(1.dp, GoldBorderStrong, RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .staggeredSpringEntrance(0)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_finance_hero_1795438940172),
-                            contentDescription = "Admin dashboard header",
-                            modifier = Modifier.matchParentSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(RoyalMidnightBlack.copy(alpha = 0.95f), Color(0xD9111521))
-                                    )
-                                )
-                                .padding(18.dp)
+                                .background(HeroPortfolioGradient)
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = businessContact.shopName.ifBlank { "SMART MOBILE FINANCE" }.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ChampagneGold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = InstallmentCalculator.formatPkr(m.totalSalesRevenuePkr),
-                                        style = MaterialTheme.typography.headlineMedium.copy(
-                                            fontFamily = MonoFontFamily,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Total Financed • ${m.totalMobileSalesCount} Handsets",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFD5F2E5),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    IconButton(
-                                        onClick = {
-                                            haptic.tap()
-                                            onOpenAdminSettings()
-                                        },
-                                        modifier = Modifier.testTag("dashboard_settings_btn")
+                                Text(
+                                    text = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Settings,
-                                            contentDescription = "Admin Profile and Settings",
-                                            tint = Color.White
+                                            imageVector = Icons.Default.Smartphone,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "${m.totalMobileSalesCount} Active Handsets",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            haptic.tap()
-                                            onOpenNotifications()
-                                        },
-                                        modifier = Modifier.testTag("dashboard_notifications_btn")
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Total Portfolio",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = InstallmentCalculator.formatPkr(m.totalSalesRevenuePkr),
+                                    style = MaterialTheme.typography.displaySmall.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { animatedRatio },
+                                    color = Color(0xFF34D399),
+                                    trackColor = Color.White.copy(alpha = 0.24f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Collected",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = InstallmentCalculator.formatPkr(m.totalPaymentsReceivedPkr),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = NeoBankSansFontFamily,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = Color(0xFFA7F3D0),
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalAlignment = Alignment.End
                                     ) {
-                                        Box {
-                                            Icon(
-                                                imageVector = Icons.Default.Notifications,
-                                                contentDescription = "Notifications",
-                                                tint = Color.White
-                                            )
-                                            if (unreadNotificationsCount > 0) {
-                                                Surface(
-                                                    color = GoldAccent,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    modifier = Modifier.align(Alignment.TopEnd)
-                                                ) {
-                                                    Text(
-                                                        text = unreadNotificationsCount.toString(),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color(0xFF221600),
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        Text(
+                                            text = "Pending Balance",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = InstallmentCalculator.formatPkr(m.totalRemainingBalancePkr),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = NeoBankSansFontFamily,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -340,12 +378,13 @@ fun AdminDashboardScreen(
                     }
                 }
 
+                // Security Tamper Banner
                 if (tamperCustomers.isNotEmpty()) {
                     val flagged = tamperCustomers.first()
                     item(key = "tamper_alert_banner", contentType = "alert_banner") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF331117),
+                            color = Color(0xFF3B1220),
                             border = BorderStroke(1.dp, StatusCrimsonAlert),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -357,7 +396,7 @@ fun AdminDashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFFFCA5A5))
+                                Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFFFDA4AF))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         text = "${tamperCustomers.size} Security Tamper Alert(s)",
@@ -368,7 +407,7 @@ fun AdminDashboardScreen(
                                     Text(
                                         text = "${flagged.fullName}: ${flagged.tamperReason.ifBlank { "Device protection tamper detected" }}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFFEE2E2),
+                                        color = Color(0xFFFFE4E6),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -378,14 +417,14 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                // Automated Overdue Alert Banner with Direct WhatsApp & Call
+                // Overdue Alert Banner
                 if (overdueCustomers.isNotEmpty()) {
                     val urgent = overdueCustomers.first()
                     val shopTitle = businessContact.shopName.ifBlank { "Smart Mobile Finance" }
                     item(key = "overdue_alert_banner", contentType = "alert_banner") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF2B0F13),
+                            color = Color(0xFF2D101B),
                             border = BorderStroke(1.dp, StatusCrimsonAlert.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -394,31 +433,25 @@ fun AdminDashboardScreen(
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFCA5A5))
-                                        Spacer(Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                text = "${overdueCustomers.size} Overdue Installment Alert(s)",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "Priority: ${urgent.fullName} • ${InstallmentCalculator.formatPkr(urgent.overdueAmountPkr.coerceAtLeast(urgent.monthlyInstallmentPkr))}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color(0xFFFEE2E2),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFDA4AF))
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = "${overdueCustomers.size} Overdue Installment(s)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${urgent.fullName} • ${InstallmentCalculator.formatPkr(urgent.overdueAmountPkr.coerceAtLeast(urgent.monthlyInstallmentPkr))}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFFFE4E6),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                                 FlowRow(
@@ -438,7 +471,7 @@ fun AdminDashboardScreen(
                                                 onActionMessage
                                             )
                                         },
-                                        modifier = Modifier.height(48.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -453,7 +486,7 @@ fun AdminDashboardScreen(
                                                 onActionMessage
                                             )
                                         },
-                                        modifier = Modifier.height(48.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -464,11 +497,12 @@ fun AdminDashboardScreen(
                                             haptic.tap()
                                             onSendReminder(urgent)
                                         },
-                                        modifier = Modifier.height(48.dp)
+                                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = GoldAccent)
+                                        Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricCyan)
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Send Alert", color = GoldAccent, maxLines = 1)
+                                        Text("Notify", color = ElectricCyan, maxLines = 1)
                                     }
                                 }
                             }
@@ -492,7 +526,7 @@ fun AdminDashboardScreen(
                                 Icon(Icons.Default.Warning, contentDescription = null, tint = StatusCrimsonAlert)
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = "Cloud free-tier storage is ${(storageStats.usageFraction * 100).toInt()}% full. Tap to manage cache safely.",
+                                    text = "Shop storage is ${(storageStats.usageFraction * 100).toInt()}% used. Tap to clean temporary export files.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
@@ -501,363 +535,316 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                // Prominent 24K Champagne Gold Pill CTA for In-App Customer Login + Contract Creation
-                item(key = "quick_create_customer_cta", contentType = "primary_cta") {
-                    LuxuryGoldButton(
-                        onClick = {
-                            haptic.tap()
-                            onOpenQuickCreateCustomer()
-                        },
-                        shape = RoundedCornerShape(999.dp),
+                // Symmetrical 2x4 Quick Action Grid
+                item(key = "neo_bank_quick_actions_grid", contentType = "action_grid") {
+                    LuxuryGlassCard(
+                        cornerRadius = 22.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("quick_create_customer_account")
+                            .staggeredSpringEntrance(1)
                     ) {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "+ Add Customer",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // Quick Actions (Responsive for 320dp–360dp phones)
-                item(key = "quick_actions_row", contentType = "action_row") {
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val isNarrow = maxWidth < 360.dp
-                        if (isNarrow) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = { haptic.tap(); onOpenRegisterCustomer() },
-                                    modifier = Modifier.height(48.dp).subtlePressScale().testTag("quick_register_customer"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("New Sale", maxLines = 1)
-                                }
-                                FilledTonalButton(
-                                    onClick = { haptic.tap(); onOpenEnrollmentCenter() },
-                                    modifier = Modifier.height(48.dp).subtlePressScale().testTag("quick_qr_enrollment"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("DCA & QR", maxLines = 1)
-                                }
-                                FilledTonalButton(
-                                    onClick = { haptic.tap(); onOpenReports() },
-                                    modifier = Modifier.height(48.dp).subtlePressScale().testTag("quick_reports"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Reports", maxLines = 1)
-                                }
-                            }
-                        } else {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Quick Actions",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
-                                    onClick = { haptic.tap(); onOpenRegisterCustomer() },
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .subtlePressScale()
-                                        .testTag("quick_register_customer"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("New Sale", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                }
-                                FilledTonalButton(
-                                    onClick = { haptic.tap(); onOpenEnrollmentCenter() },
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .subtlePressScale()
-                                        .testTag("quick_qr_enrollment"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("DCA & QR", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                }
-                                FilledTonalButton(
-                                    onClick = { haptic.tap(); onOpenReports() },
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .subtlePressScale()
-                                        .testTag("quick_reports"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Reports", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                }
+                                QuickGridTile(
+                                    label = "+ Add Client",
+                                    icon = Icons.Default.PersonAdd,
+                                    tint = RoyalCobaltBlue,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenQuickCreateCustomer()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("quick_create_customer_account")
+                                )
+                                QuickGridTile(
+                                    label = "New Sale",
+                                    icon = Icons.Default.ShoppingBag,
+                                    tint = CobaltBrightBlue,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenRegisterCustomer()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("quick_register_customer")
+                                )
+                                QuickGridTile(
+                                    label = "QR Lock",
+                                    icon = Icons.Default.QrCode2,
+                                    tint = ElectricCyan,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenEnrollmentCenter()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("quick_qr_enrollment")
+                                )
+                                QuickGridTile(
+                                    label = "Reports",
+                                    icon = Icons.Default.Assessment,
+                                    tint = LuxuryEmerald,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenReports()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("quick_reports")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickGridTile(
+                                    label = "Inventory",
+                                    icon = Icons.Default.Inventory2,
+                                    tint = SkyCobalt,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenInventory()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("dashboard_inventory_btn")
+                                )
+                                QuickGridTile(
+                                    label = "Expenses",
+                                    icon = Icons.Default.TrendingUp,
+                                    tint = StatusCrimsonAlert,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenExpenses()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("dashboard_expenses_btn")
+                                )
+                                QuickGridTile(
+                                    label = "EMI Calc",
+                                    icon = Icons.Default.Calculate,
+                                    tint = CobaltBrightBlue,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenEmiCalculator()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("dashboard_emi_calc_btn")
+                                )
+                                QuickGridTile(
+                                    label = "Accounts",
+                                    icon = Icons.Default.AccountBalanceWallet,
+                                    tint = LuxuryEmerald,
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenContactUs()
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("dashboard_contact_us_btn")
+                                )
                             }
                         }
                     }
                 }
 
-                item(key = "shop_operations_row", contentType = "action_row") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { haptic.tap(); onOpenInventory() },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, GoldHairlineBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("dashboard_inventory_btn")
-                        ) {
-                            Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Inventory", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { haptic.tap(); onOpenExpenses() },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, GoldHairlineBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("dashboard_expenses_btn")
-                        ) {
-                            Icon(Icons.Default.TrendingUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Expenses", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { haptic.tap(); onOpenEmiCalculator() },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, GoldHairlineBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("dashboard_emi_calc_btn")
-                        ) {
-                            Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("EMI Calc", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-
-                // Collection Velocity Ring + Executive Portfolio Health Card
+                // Collection Velocity Ring OR Interactive Empty Onboarding Card
                 item(key = "executive_recovery_card", contentType = "summary_ring") {
-                    LuxuryGlassCard(
-                        cornerRadius = 18.dp,
-                        borderColor = GoldBorderStrong,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .staggeredSpringEntrance(2)
-                    ) {
-                        Row(
+                    if (customers.isEmpty()) {
+                        LuxuryGlassCard(
+                            cornerRadius = 22.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                .staggeredSpringEntrance(2)
                         ) {
-                            AnimatedCircularProgressRing(
-                                progress = collectionRatio,
-                                centerPrimary = "${(collectionRatio * 100).toInt()}%",
-                                centerSecondary = "Collected",
-                                size = 88.dp,
-                                strokeWidth = 8.dp,
-                                progressColor = LuxuryEmerald,
-                                useGoldGlow = true
-                            )
                             Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "Executive Recovery Summary",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Collected: ${InstallmentCalculator.formatPkr(m.totalPaymentsReceivedPkr)}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = MonoFontFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = LuxuryEmerald,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Pending: ${InstallmentCalculator.formatPkr(m.totalRemainingBalancePkr)}",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = MonoFontFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Net Profit: ${InstallmentCalculator.formatPkr(profitSummary.netProfitPkr)} • Exp: ${InstallmentCalculator.formatPkr(profitSummary.totalExpensesPkr)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = MonoFontFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = if (profitSummary.netProfitPkr >= 0L) LuxuryEmerald else StatusCrimsonAlert,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Contact Us & Payment Accounts Quick Entry Card
-                item(key = "contact_accounts_entry", contentType = "entry_card") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, GoldHairlineBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable {
-                                haptic.tap()
-                                onOpenContactUs()
-                            }
-                            .subtlePressScale()
-                            .testTag("dashboard_contact_us_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.size(42.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.ContactPhone,
-                                            contentDescription = "Contact Us and Payment Info",
-                                            tint = MaterialTheme.colorScheme.onPrimary
-                                        )
+                                    Icon(
+                                        imageVector = Icons.Default.Smartphone,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Welcome to Your Shop Portal",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "Add your first mobile installment customer or set up your shop payment accounts to start tracking collections.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            haptic.tap()
+                                            onOpenQuickCreateCustomer()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Add Client", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptic.tap()
+                                            onOpenContactUs()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Shop Accounts", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column {
+                            }
+                        }
+                    } else {
+                        LuxuryGlassCard(
+                            cornerRadius = 20.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .staggeredSpringEntrance(2)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                AnimatedCircularProgressRing(
+                                    progress = animatedRatio,
+                                    centerPrimary = "$animatedRecoveryPct%",
+                                    centerSecondary = "Collected",
+                                    size = 86.dp,
+                                    strokeWidth = 8.dp,
+                                    progressColor = LuxuryEmerald,
+                                    useGoldGlow = true
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
-                                        text = "Contact Us & Payment Accounts",
+                                        text = "Recovery & Net Profit",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Owner: ${businessContact.ownerName.ifBlank { "Not configured" }} • Wallets & Bank",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = "Collected: ${InstallmentCalculator.formatPkr(m.totalPaymentsReceivedPkr)}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = LuxuryEmerald,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Pending: ${InstallmentCalculator.formatPkr(m.totalRemainingBalancePkr)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Net Profit: ${InstallmentCalculator.formatPkr(profitSummary.netProfitPkr)} • Exp: ${InstallmentCalculator.formatPkr(profitSummary.totalExpensesPkr)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = if (profitSummary.netProfitPkr >= 0L) LuxuryEmerald else StatusCrimsonAlert,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Open Contact Us",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
                         }
                     }
                 }
 
-                // App Updates & OTA Release Manager Entry Card
-                item(key = "ota_release_manager_entry", contentType = "entry_card") {
-                    LuxuryGlassCard(
-                        cornerRadius = 18.dp,
-                        borderColor = GoldHairlineBorder,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptic.tap()
-                                onOpenReleaseManager()
-                            }
-                            .subtlePressScale()
-                            .testTag("dashboard_release_manager_btn")
-                    ) {
-                        Row(
+                // Exclusive Master App Owner OTA Release Manager Entry (hidden from all other users)
+                if (isMasterAppOwner) {
+                    item(key = "ota_release_manager_entry", contentType = "entry_card") {
+                        LuxuryGlassCard(
+                            cornerRadius = 18.dp,
+                            borderColor = neoBankBorderColor(),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .clickable {
+                                    haptic.tap()
+                                    onOpenReleaseManager()
+                                }
+                                .subtlePressScale()
+                                .testTag("dashboard_release_manager_btn")
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Surface(
-                                    color = ChampagneGold.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.size(42.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.SystemUpdate,
-                                            contentDescription = "App Updates and Release Manager",
-                                            tint = MaterialTheme.colorScheme.primary
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.size(42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.SystemUpdate,
+                                                contentDescription = "App Updates and Release Manager",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "App Updates & Release Manager",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Publish signed APK or Play Store update for all users",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "App Updates & Release Manager",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Publish new signed APK updates directly to all users",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Open Release Manager",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Open Release Manager",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
                         }
                     }
                 }
@@ -878,7 +865,7 @@ fun AdminDashboardScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Latest Live GPS Ping: ${latestGpsCustomer.fullName}",
+                                        text = "Latest Location: ${latestGpsCustomer.fullName}",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -905,7 +892,7 @@ fun AdminDashboardScreen(
                 // KPI Metrics Grid
                 item(key = "kpi_section_header", contentType = "section_header") {
                     Text(
-                        text = "Portfolio & Revenue Overview",
+                        text = "Portfolio Overview",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -914,15 +901,15 @@ fun AdminDashboardScreen(
                 item(key = "kpi_row_portfolio", contentType = "kpi_row") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         KpiStatCard(
-                            title = "Total Portfolio (PKR)",
+                            title = "Total Portfolio",
                             value = InstallmentCalculator.formatPkr(m.totalSalesRevenuePkr),
                             subtitle = "${m.totalMobileSalesCount} financed",
                             icon = Icons.Default.ShoppingBag,
-                            accentColor = ChampagneGold,
+                            accentColor = CobaltBrightBlue,
                             modifier = Modifier.weight(1f)
                         )
                         KpiStatCard(
-                            title = "Collected (PKR)",
+                            title = "Total Collected",
                             value = InstallmentCalculator.formatPkr(m.totalPaymentsReceivedPkr),
                             subtitle = "Down + EMI",
                             icon = Icons.Default.Payments,
@@ -935,19 +922,19 @@ fun AdminDashboardScreen(
                 item(key = "kpi_row_pending_customers", contentType = "kpi_row") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         KpiStatCard(
-                            title = "Pending (PKR)",
+                            title = "Pending Balance",
                             value = InstallmentCalculator.formatPkr(m.totalRemainingBalancePkr),
-                            subtitle = "Outstanding balance",
+                            subtitle = "Remaining total",
                             icon = Icons.Default.AccountBalanceWallet,
-                            accentColor = StatusAmberDue,
+                            accentColor = SkyCobalt,
                             modifier = Modifier.weight(1f)
                         )
                         KpiStatCard(
-                            title = "Total Customers",
+                            title = "Total Clients",
                             value = m.totalCustomers.toString(),
                             subtitle = "${m.activeCustomers} active",
                             icon = Icons.Default.Group,
-                            accentColor = ChampagneGold,
+                            accentColor = CobaltBrightBlue,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -963,11 +950,11 @@ fun AdminDashboardScreen(
                             modifier = Modifier.weight(1f)
                         )
                         KpiStatCard(
-                            title = "Today's Installments",
+                            title = "Due Today",
                             value = m.todaysInstallmentsCount.toString(),
-                            subtitle = "${m.upcomingInstallmentsCount} upcoming (7d)",
+                            subtitle = "${m.upcomingInstallmentsCount} next 7d",
                             icon = Icons.Default.EventAvailable,
-                            accentColor = MaterialTheme.colorScheme.secondary,
+                            accentColor = ElectricCyan,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -976,14 +963,14 @@ fun AdminDashboardScreen(
                 item(key = "kpi_row_overdue_completed", contentType = "kpi_row") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         KpiStatCard(
-                            title = "Overdue Installments",
+                            title = "Overdue",
                             value = m.overdueInstallmentsCount.toString(),
                             icon = Icons.Default.Warning,
                             accentColor = StatusCrimsonAlert,
                             modifier = Modifier.weight(1f)
                         )
                         KpiStatCard(
-                            title = "Completed Plans",
+                            title = "Completed",
                             value = m.completedInstallmentsCount.toString(),
                             icon = Icons.Default.CheckCircle,
                             accentColor = StatusVerifiedGreen,
@@ -999,7 +986,7 @@ fun AdminDashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Device Control Fleet (DCA)",
+                            text = "Device Protection Status",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -1019,14 +1006,14 @@ fun AdminDashboardScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     KpiStatCard(
-                                        title = "Active Managed",
+                                        title = "Managed Phones",
                                         value = m.activeManagedDevices.toString(),
                                         icon = Icons.Default.Devices,
                                         accentColor = StatusVerifiedGreen,
                                         modifier = Modifier.weight(1f)
                                     )
                                     KpiStatCard(
-                                        title = "Locked Devices",
+                                        title = "Locked Phones",
                                         value = m.lockedDevices.toString(),
                                         icon = Icons.Default.Lock,
                                         accentColor = StatusCrimsonAlert,
@@ -1034,7 +1021,7 @@ fun AdminDashboardScreen(
                                     )
                                 }
                                 KpiStatCard(
-                                    title = "Released Devices",
+                                    title = "Released",
                                     value = m.releasedDevices.toString(),
                                     icon = Icons.Default.LockOpen,
                                     accentColor = StatusSlateReleased,
@@ -1044,7 +1031,7 @@ fun AdminDashboardScreen(
                         } else {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KpiStatCard(
-                                    title = "Active",
+                                    title = "Managed",
                                     value = m.activeManagedDevices.toString(),
                                     icon = Icons.Default.Devices,
                                     accentColor = StatusVerifiedGreen,
@@ -1069,7 +1056,7 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                // Interactive Customer Quick Finder & One-Tap Lock Controls
+                // Quick Customer & Lock Controls
                 if (customers.isNotEmpty()) {
                     item(key = "quick_finder_header", contentType = "search_filter") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1107,8 +1094,8 @@ fun AdminDashboardScreen(
                                     FilterChip(
                                         selected = quickFilter == key,
                                         onClick = { quickFilter = key },
-                                        label = { Text(lbl) },
-                                        modifier = Modifier.height(48.dp)
+                                        label = { Text(lbl, maxLines = 1) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     )
                                 }
                             }
@@ -1166,7 +1153,7 @@ fun AdminDashboardScreen(
                                                 containerColor = if (isLocked) StatusVerifiedGreen else StatusCrimsonAlert
                                             ),
                                             modifier = Modifier
-                                                .height(48.dp)
+                                                .heightIn(min = 48.dp)
                                                 .subtlePressScale()
                                                 .testTag("dashboard_toggle_lock_${cust.customerCode}")
                                         ) {
@@ -1176,7 +1163,7 @@ fun AdminDashboardScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(Modifier.width(4.dp))
-                                            Text(if (isLocked) "Unlock" else "One-Tap Lock", maxLines = 1)
+                                            Text(if (isLocked) "Unlock" else "Lock Phone", maxLines = 1)
                                         }
                                     }
                                     OutlinedButton(
@@ -1190,7 +1177,7 @@ fun AdminDashboardScreen(
                                             launchActivitySafely(context, buildWhatsAppIntent(cust.primaryPhone, msg), onActionMessage)
                                         },
                                         modifier = Modifier
-                                            .height(48.dp)
+                                            .heightIn(min = 48.dp)
                                             .testTag("dashboard_quick_whatsapp_${cust.customerCode}")
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1202,7 +1189,7 @@ fun AdminDashboardScreen(
                                             haptic.tap()
                                             launchActivitySafely(context, buildDialIntent(cust.primaryPhone), onActionMessage)
                                         },
-                                        modifier = Modifier.height(48.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -1214,7 +1201,7 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                // Overdue & Grace Watchlist
+                // Overdue & Action Watchlist
                 item(key = "overdue_watchlist_header", contentType = "section_header") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1222,7 +1209,7 @@ fun AdminDashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Overdue & Action Watchlist",
+                            text = "Overdue Watchlist",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -1248,7 +1235,7 @@ fun AdminDashboardScreen(
                                 Icon(Icons.Default.EventRepeat, contentDescription = null, tint = StatusVerifiedGreen)
                                 Spacer(Modifier.width(12.dp))
                                 Text(
-                                    text = "No overdue installments right now. Register a new mobile sale or monitor upcoming due dates.",
+                                    text = "All installment accounts are up to date with zero overdue alerts.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1310,7 +1297,7 @@ fun AdminDashboardScreen(
                                             haptic.tap()
                                             onSendReminder(customer)
                                         },
-                                        modifier = Modifier.height(48.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Text("Remind", maxLines = 1)
                                     }
@@ -1323,7 +1310,7 @@ fun AdminDashboardScreen(
                                             val msg = "Assalam-o-Alaikum ${customer.fullName}, your installment of $dueText for ${customer.mobileBrand} ${customer.mobileModel} ($shopTitle) is overdue."
                                             launchActivitySafely(context, buildWhatsAppIntent(customer.primaryPhone, msg), onActionMessage)
                                         },
-                                        modifier = Modifier.height(48.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -1334,7 +1321,7 @@ fun AdminDashboardScreen(
                                             haptic.tap()
                                             launchActivitySafely(context, buildDialIntent(customer.primaryPhone), onActionMessage)
                                         },
-                                        modifier = Modifier.height(48.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -1348,7 +1335,7 @@ fun AdminDashboardScreen(
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (isLocked) StatusVerifiedGreen else StatusCrimsonAlert
                                         ),
-                                        modifier = Modifier.height(48.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(
                                             if (isLocked) Icons.Default.LockOpen else Icons.Default.Lock,
@@ -1365,5 +1352,50 @@ fun AdminDashboardScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickGridTile(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 76.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .subtlePressScale()
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(tint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }

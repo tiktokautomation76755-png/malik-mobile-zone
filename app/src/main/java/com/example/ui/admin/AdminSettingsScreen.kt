@@ -1,5 +1,6 @@
 package com.example.ui.admin
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
@@ -92,7 +95,8 @@ fun AdminSettingsScreen(
     onOpenContactPreview: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenAuditLogs: () -> Unit,
-    onOpenDcaConfig: () -> Unit
+    onOpenDcaConfig: () -> Unit,
+    onSignOut: () -> Unit = {}
 ) {
     val admins = (adminsState as? UiState.Success)?.data ?: emptyList()
     val currentAdmin = admins.firstOrNull {
@@ -136,6 +140,8 @@ fun AdminSettingsScreen(
     var showAddStaffDialog by remember { mutableStateOf(false) }
     var revokeTarget by remember { mutableStateOf<AdminUser?>(null) }
 
+    BackHandler(onBack = onBack)
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -176,10 +182,7 @@ fun AdminSettingsScreen(
                             }
                             StatusPill(effectiveRole, if (isOwnerRole) StatusVerifiedGreen else StatusAmberDue)
                         }
-                        Text("Signed-in Email: ${currentAdminEmail.ifBlank { "Verified Google Admin" }}", style = MaterialTheme.typography.bodyMedium)
-                        if (currentAdminUid.isNotBlank()) {
-                            Text("Account UID: $currentAdminUid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text("Signed-in Email: ${currentAdminEmail.ifBlank { "Shop Administrator" }}", style = MaterialTheme.typography.bodyMedium)
                         OutlinedTextField(
                             value = profileName,
                             onValueChange = { profileName = it },
@@ -201,11 +204,11 @@ fun AdminSettingsScreen(
                                 }
                             },
                             enabled = !isBusy && (currentAdminUid.isNotBlank() || currentAdmin != null),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_admin_profile_btn")
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_admin_profile_btn")
                         ) {
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Save Profile")
+                            Text("Save Profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -366,11 +369,11 @@ fun AdminSettingsScreen(
                                 }
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_contact_settings_btn")
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_contact_settings_btn")
                         ) {
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Save Contact Us & Payment Accounts")
+                            Text("Save Payment Accounts", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -451,7 +454,7 @@ fun AdminSettingsScreen(
                             )
                         }
                         Text(
-                            "Required to unlock overdue customer devices offline or authorize Device Owner unenrollment once remaining balance is PKR 0. Stored only as a salted SHA-256 hash.",
+                            "Required to unlock overdue customer phones offline or release protection once remaining balance reaches PKR 0.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -496,11 +499,11 @@ fun AdminSettingsScreen(
                                 }
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_master_pin_btn")
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_master_pin_btn")
                         ) {
                             Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (hasPin) "Update Master PIN" else "Set Master PIN")
+                            Text(if (hasPin) "Update Master PIN" else "Set Master PIN", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -524,18 +527,18 @@ fun AdminSettingsScreen(
                                 FilledTonalButton(
                                     onClick = { showAddStaffDialog = true },
                                     enabled = !isBusy,
-                                    modifier = Modifier.height(48.dp).testTag("add_staff_admin_btn")
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("add_staff_admin_btn")
                                 ) {
                                     Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Add Staff")
+                                    Text("Add Staff", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
 
-                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
+                        Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), shape = RoundedCornerShape(12.dp)) {
                             Text(
-                                text = "Security Policy: Customers can NEVER access Admin screens. OWNER administrators can assign or revoke STAFF access and change roles; STAFF administrators can manage operations and edit their own display name only.",
+                                text = "Owners manage shop settings and staff permissions; Staff members handle daily customers and collections.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(12.dp)
@@ -570,12 +573,6 @@ fun AdminSettingsScreen(
                                             Text(
                                                 text = admin.email,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "UID: ${admin.uid}",
-                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -597,9 +594,9 @@ fun AdminSettingsScreen(
                                                     onSaveStaffAdmin(admin.uid, admin.email, admin.displayName, nextRole)
                                                 },
                                                 enabled = !isBusy,
-                                                modifier = Modifier.height(48.dp)
+                                                modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
-                                                Text(if (admin.role == "OWNER") "Set Staff" else "Set Owner")
+                                                Text(if (admin.role == "OWNER") "Set Staff" else "Set Owner", maxLines = 1)
                                             }
                                             IconButton(
                                                 onClick = { revokeTarget = admin },
@@ -629,28 +626,51 @@ fun AdminSettingsScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = onOpenAuditLogs,
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Audit Logs")
+                                Text("Audit Logs", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = onOpenReports,
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Reports")
+                                Text("Reports", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         OutlinedButton(
                             onClick = onOpenDcaConfig,
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.PhonelinkLock, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Device Control & DCA API Configuration")
+                            Text("Device Control & QR Setup", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            // 5. Account Session / Sign Out
+            item(key = "settings_sign_out", contentType = "settings_card") {
+                LuxuryGlassCard(cornerRadius = 18.dp) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Account Session", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Sign out of your Shop Owner session on this phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusCrimsonAlert),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_sign_out_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign Out", fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                 }
@@ -672,14 +692,14 @@ fun AdminSettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Ask the staff member to sign in once with Google to view their Firebase Account UID on the Unlinked screen, then enter it below.",
+                        "Ask the staff member to sign in once with Google to view their Staff Account ID on the linking screen, then enter it below.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = staffUid,
                         onValueChange = { staffUid = it },
-                        label = { Text("Firebase Auth UID *") },
+                        label = { Text("Staff Account ID *") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("staff_uid_input")
                     )
@@ -716,7 +736,7 @@ fun AdminSettingsScreen(
                 Button(
                     onClick = {
                         when {
-                            staffUid.trim().length < 4 -> err = "Enter valid Firebase Auth UID."
+                            staffUid.trim().length < 4 -> err = "Enter valid Staff Account ID."
                             !staffEmail.contains("@") -> err = "Enter valid Google Email."
                             staffName.trim().length < 2 -> err = "Enter display name."
                             else -> {

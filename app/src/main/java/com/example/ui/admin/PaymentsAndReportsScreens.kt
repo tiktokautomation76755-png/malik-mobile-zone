@@ -1,6 +1,8 @@
 package com.example.ui.admin
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,15 +14,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddCard
 import androidx.compose.material.icons.filled.CleaningServices
@@ -43,6 +48,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
@@ -59,10 +65,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppNotification
 import com.example.data.model.AuditLog
@@ -141,13 +150,13 @@ fun PaymentsScreen(
                 onClick = { showAddPicker = true },
                 enabled = !isBusy && customers.any { it.remainingBalancePkr > 0L },
                 modifier = Modifier
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("payments_add_btn"),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Add")
+                Text("Add Payment", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -190,8 +199,14 @@ fun PaymentsScreen(
                 is UiState.Success -> {
                     val logs = auditLogsState.data
                     if (logs.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No audit history recorded yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                            LuxuryGlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Text("No audit history recorded yet.", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("Every payment, verification, lock, and account change is logged automatically.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(
@@ -235,11 +250,48 @@ fun PaymentsScreen(
                         }
                     }
                     if (list.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (activeTab == "PENDING") "No pending payments awaiting verification." else "No installment payments recorded yet.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                            LuxuryGlassCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.AddCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text(
+                                        text = if (activeTab == "PENDING") "No Pending Verifications" else "No Payments Recorded Yet",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = if (activeTab == "PENDING") {
+                                            "Submitted JazzCash, Easypaisa, and Bank receipts awaiting approval will appear here."
+                                        } else {
+                                            "Record an installment receipt to update customer balances and issue a digital receipt."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (activeTab != "PENDING" && customers.any { it.remainingBalancePkr > 0L }) {
+                                        Button(
+                                            onClick = { showAddPicker = true },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("+ Record First Payment", maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(
@@ -282,7 +334,7 @@ fun PaymentsScreen(
                                                 FilledTonalButton(
                                                     onClick = { onVerifyPayment(payment, cust) },
                                                     enabled = !isBusy,
-                                                    modifier = Modifier.height(48.dp)
+                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
                                                     Text("Verify", maxLines = 1)
                                                 }
@@ -291,20 +343,20 @@ fun PaymentsScreen(
                                                 OutlinedButton(
                                                     onClick = { correctTarget = payment to cust },
                                                     enabled = !isBusy,
-                                                    modifier = Modifier.height(48.dp)
+                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
                                                     Text("Correct", maxLines = 1)
                                                 }
                                                 OutlinedButton(
                                                     onClick = {
-                                                        ReportExporter.exportPaymentReceiptPdf(context, cust, payment).onSuccess { file ->
-                                                            val chooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Receipt PDF")
-                                                            launchActivitySafely(context, chooser, onActionMessage)
+                                                        ReportExporter.exportPaymentReceiptPdf(context, cust, payment, shopName).onSuccess { file ->
+                                                            val intent = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                                            launchActivitySafely(context, Intent.createChooser(intent, "Share Receipt PDF"), onActionMessage)
                                                         }.onFailure { err ->
                                                             onActionMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
                                                         }
                                                     },
-                                                    modifier = Modifier.height(48.dp)
+                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
                                                     Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
@@ -330,7 +382,7 @@ fun PaymentsScreen(
                                                             onActionMessage
                                                         )
                                                     },
-                                                    modifier = Modifier.height(48.dp)
+                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
                                                     Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
@@ -489,9 +541,9 @@ fun GpsTrackingScreen(
                 item(key = "gps_fleet_header", contentType = "header_card") {
                     LuxuryGlassCard(cornerRadius = 18.dp) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Fleet GPS & Online Telemetry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("Live Device Location & Status", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Consent-based device location tracking via Android Fused Location. Customers must grant Android location permission and accept tracking consent in their portal.",
+                                text = "Live device location updates once the customer grants permission and activates location sharing in their portal.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -506,7 +558,30 @@ fun GpsTrackingScreen(
 
                 if (customers.isEmpty()) {
                     item(key = "gps_fleet_empty", contentType = "empty_state") {
-                        Text("No active customers registered yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LuxuryGlassCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                                }
+                                Text("No Active Handsets Yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Add an installment customer first to view live device location and online status here.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
                     }
                 } else {
                     items(
@@ -583,8 +658,12 @@ fun ReportsAndStorageScreen(
     onExportPdf: (List<CustomerRecord>, List<PaymentRecord>) -> File?,
     onExportExcel: (List<CustomerRecord>, List<PaymentRecord>) -> File?,
     onActionMessage: (String) -> Unit = {},
-    onExportKhataCsv: ((List<CustomerRecord>, List<PaymentRecord>) -> File?)? = null
+    onExportKhataCsv: ((List<CustomerRecord>, List<PaymentRecord>) -> File?)? = null,
+    onBack: (() -> Unit)? = null
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val context = LocalContext.current
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
     val payments = (paymentsState as? UiState.Success)?.data ?: emptyList()
@@ -616,6 +695,19 @@ fun ReportsAndStorageScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (onBack != null) {
+            item(key = "reports_back_header", contentType = "header_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("reports_back_btn")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Text("Reports & Storage Health", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         item(key = "reports_summary_card", contentType = "report_summary") {
             LuxuryGlassCard(cornerRadius = 18.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -633,34 +725,34 @@ fun ReportsAndStorageScreen(
                         Button(
                             onClick = {
                                 onExportPdf(customers, payments)?.let { file ->
-                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Business Report PDF")
-                                    launchActivitySafely(context, shareChooser, onActionMessage)
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Business Report PDF"), onActionMessage)
                                 }
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("export_pdf_btn")
                         ) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Export PDF")
+                            Text("Export PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         FilledTonalButton(
                             onClick = {
                                 onExportExcel(customers, payments)?.let { file ->
-                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/vnd.ms-excel", "Share Excel Spreadsheet")
-                                    launchActivitySafely(context, shareChooser, onActionMessage)
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/vnd.ms-excel")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Excel Spreadsheet"), onActionMessage)
                                 }
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("export_excel_btn")
                         ) {
                             Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Export Excel")
+                            Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (onExportKhataCsv != null) {
@@ -668,18 +760,18 @@ fun ReportsAndStorageScreen(
                         OutlinedButton(
                             onClick = {
                                 onExportKhataCsv(customers, payments)?.let { file ->
-                                    val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "text/csv", "Share Khata CSV")
-                                    launchActivitySafely(context, shareChooser, onActionMessage)
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "text/csv")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Khata CSV"), onActionMessage)
                                 }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("export_khata_csv_btn")
                         ) {
                             Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Export Khata CSV Ledger")
+                            Text("Export Khata CSV Ledger", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -692,13 +784,13 @@ fun ReportsAndStorageScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Free-Tier Storage & Safe Cache Manager", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Shop Storage & Smart Cache Health", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     val stats = storageStats
                     if (stats != null) {
                         val mbUsed = stats.estimatedCloudBytes / (1024.0 * 1024.0)
                         Text(
-                            text = String.format(java.util.Locale.US, "Estimated Cloud Usage: %.2f MB / 1024 MB (Firestore Spark Free Tier)", mbUsed),
+                            text = String.format(java.util.Locale.US, "Active Shop Cloud Records: %.2f MB / 1024 MB", mbUsed),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -715,7 +807,7 @@ fun ReportsAndStorageScreen(
                                     Icon(Icons.Default.Warning, contentDescription = null, tint = StatusCrimsonAlert)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "Cloud quota >= 80%. Clean temporary cache or upgrade to Firebase Blaze before adding more high-res scans.",
+                                        "Storage usage is above 80%. Clean temporary export files to free local space—your customer records stay safe.",
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         style = MaterialTheme.typography.bodySmall
                                     )
@@ -723,12 +815,12 @@ fun ReportsAndStorageScreen(
                             }
                         }
                         Text(
-                            "Protected Records (NEVER Auto-Deleted): ${stats.customerRecordCount} customers, ${stats.paymentRecordCount} payment receipts, ${stats.protectedDocCount} KYC/CNIC scans & signed electronic agreements.",
+                            "Protected Records (Always Kept Safe): ${stats.customerRecordCount} customers, ${stats.paymentRecordCount} payment receipts, ${stats.protectedDocCount} KYC/CNIC scans & signed electronic agreements.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Reclaimable Local Temp Cache (exported PDFs/XLS & temp buffers): ${stats.tempCacheBytes / 1024} KB",
+                            "Temporary Local Cache (exported PDFs/XLS & temp buffers): ${stats.tempCacheBytes / 1024} KB",
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -753,17 +845,12 @@ fun ReportsAndStorageScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Production Cost & Infrastructure Transparency", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Shop Cloud & Protection Guide / دکان گائیڈ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        "FREE / Built-In Now:\n" +
-                            "• Firebase Spark Tier (1 GiB Firestore + 50k reads/20k writes daily + Google Sign-In)\n" +
-                            "• Android Enterprise Local DPC (QR provisioning, lockNow, uninstall blocking on provisioned devices)\n" +
-                            "• Android Fused Location + Native geo: Map Launcher (\$0 vs paid Maps SDK billing)\n" +
-                            "• On-device PDF & Excel (.xls) exports\n\n" +
-                            "PAID / Commercial Scale Upgrades (Optional):\n" +
-                            "• Commercial OEM Anti-Reset Lock: Samsung Knox Guard (~$1–3/device), NuovoPay (~$1–2/device/mo), Trustonic (~$2–5/device)\n" +
-                            "• Firebase Blaze Plan: Required if deploying server-side Cloud Functions for scheduled auto-overdue cron + background FCM push",
+                        "• All CNIC photos, customer signatures, and payment screenshots are automatically compressed cleanly (~60–90 KB each) for fast loading.\n" +
+                            "• PDF receipts, Excel/CSV Khata ledgers, and NOC clearance certificates generate directly on your phone anytime.\n" +
+                            "• گاہک کی تصاویر اور دستخط خودکار طور پر محفوظ اور تیز رفتار بیک اپ میں محفوظ رہتے ہیں۔",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -782,12 +869,29 @@ fun NotificationsScreen(
     onResolveDispute: (AppNotification, String, String) -> Unit = { _, _, _ -> },
     customers: List<CustomerRecord> = emptyList(),
     onMarkAllRead: () -> Unit = {},
-    onSendCustomNotice: (CustomerRecord, String, String) -> Unit = { _, _, _ -> }
+    onSendCustomNotice: (CustomerRecord, String, String) -> Unit = { _, _, _ -> },
+    onBack: (() -> Unit)? = null
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     var reviewTarget by remember { mutableStateOf<AppNotification?>(null) }
     var showSendNoticeDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        if (onBack != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("notifications_back_btn")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Text("Shop Alerts & Notices", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+        }
         val currentList = (notificationsState as? UiState.Success)?.data.orEmpty()
         val hasUnread = currentList.any { !it.readStatus }
         val activeCustomers = customers.filter { !it.archived }
@@ -830,8 +934,14 @@ fun NotificationsScreen(
             is UiState.Success -> {
                 val list = notificationsState.data
                 if (list.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No system notifications yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                        LuxuryGlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("No system notifications yet.", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Due reminders, payment proofs, and security alerts appear here automatically.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 } else {
                     LazyColumn(

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -72,13 +73,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.BorderStroke
 import com.example.data.model.BusinessContactConfig
-import com.example.ui.theme.BlackTitaniumGradient
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBorderStrong
+import com.example.ui.theme.HeroPortfolioGradient
 import com.example.ui.theme.LuxuryGlassCard
-import com.example.ui.theme.RoyalMidnightBlack
+import com.example.ui.theme.SkyCobalt
 import com.example.ui.theme.StatusVerifiedGreen
 import com.example.ui.theme.ThemeToggleIconButton
 import com.example.ui.theme.subtlePressScale
@@ -126,6 +123,8 @@ fun ContactAndPaymentScreen(
     LaunchedEffect(Unit) {
         visible = true
     }
+
+    BackHandler(onBack = onBack)
 
     LaunchedEffect(copiedBanner) {
         if (copiedBanner != null) {
@@ -192,33 +191,31 @@ fun ContactAndPaymentScreen(
                             enter = fadeIn(tween(260)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 6 }
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 color = Color.Transparent,
-                                border = BorderStroke(1.dp, GoldBorderStrong),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(22.dp))
+                                    .clip(RoundedCornerShape(24.dp))
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(BlackTitaniumGradient)
+                                        .background(HeroPortfolioGradient)
                                         .padding(20.dp)
                                 ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Surface(
-                                            color = ChampagneGold,
-                                            shape = RoundedCornerShape(8.dp)
+                                            color = Color.White.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(999.dp)
                                         ) {
                                             Text(
-                                                text = "OFFICIAL SHOP SUPPORT & PAYMENTS",
+                                                text = "SHOP SUPPORT & PAYMENT ACCOUNTS",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = RoyalMidnightBlack,
+                                                color = Color.White,
                                                 fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                             )
                                         }
-                                        Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = contactConfig.shopName.ifBlank { "Smart Mobile Finance" },
                                             style = MaterialTheme.typography.headlineSmall,
@@ -226,9 +223,9 @@ fun ContactAndPaymentScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "Contact your shop owner directly or send your installment using the verified mobile wallet or bank accounts configured for your shop.",
+                                            text = "Contact your shop owner directly or send your installment using the verified mobile wallet or bank accounts below.",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = ChampagneGoldBright
+                                            color = Color.White.copy(alpha = 0.88f)
                                         )
                                     }
                                 }
@@ -276,7 +273,7 @@ fun ContactAndPaymentScreen(
                                         }
                                         StatusPill(
                                             label = if (contactConfig.ownerPhone.isNotBlank()) "Verified" else "Setup Needed",
-                                            color = if (contactConfig.ownerPhone.isNotBlank()) StatusVerifiedGreen else ChampagneGold
+                                            color = if (contactConfig.ownerPhone.isNotBlank()) StatusVerifiedGreen else SkyCobalt
                                         )
                                     }
 

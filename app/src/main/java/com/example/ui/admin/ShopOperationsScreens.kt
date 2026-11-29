@@ -1,5 +1,6 @@
 package com.example.ui.admin
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,10 +9,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
@@ -28,6 +32,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -35,9 +40,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,51 +68,76 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateShort
 import com.example.ui.theme.DashboardShimmerSkeleton
 import com.example.ui.theme.LuxuryGlassCard
-import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.rememberAppHaptic
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun InventoryManagerScreen(
     inventoryState: UiState<List<InventoryItem>>,
     isBusy: Boolean,
     onAddInventoryItem: (brand: String, model: String, imei1: String, purchaseCostPkr: Long, sellingPricePkr: Long, condition: DeviceConditionType) -> Unit,
     onMarkSold: (InventoryItem) -> Unit,
-    onDeleteItem: (InventoryItem) -> Unit
+    onDeleteItem: (InventoryItem) -> Unit,
+    onBack: () -> Unit = {}
 ) {
+    BackHandler(onBack = onBack)
+    val haptic = rememberAppHaptic()
     var filterStatus by remember { mutableStateOf("ALL") }
     var showAddDialog by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-            .testTag("inventory_manager_screen")
-    ) {
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Shop Stock & IMEI Inventory", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Track phones in hand, cost price & expected margin", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(
-                onClick = { showAddDialog = true },
-                enabled = !isBusy,
-                modifier = Modifier.height(48.dp).testTag("add_inventory_btn"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Add Phone")
-            }
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = { Text("Shop Stock & IMEI Inventory", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("inventory_back_btn")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
         }
-        Spacer(Modifier.height(10.dp))
+    ) { scaffoldPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(scaffoldPadding)
+                .padding(horizontal = 16.dp)
+                .testTag("inventory_manager_screen")
+        ) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Track phones in hand, cost price & expected margin",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        haptic.tap()
+                        showAddDialog = true
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.height(48.dp).testTag("add_inventory_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Phone")
+                }
+            }
+            Spacer(Modifier.height(10.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("ALL" to "All", "IN_STOCK" to "In Stock", "SOLD" to "Sold").forEach { (key, label) ->
@@ -159,12 +192,27 @@ fun InventoryManagerScreen(
 
                     if (filtered.isEmpty()) {
                         item(key = "inv_empty", contentType = "empty") {
-                            LuxuryGlassCard(cornerRadius = 16.dp) {
-                                Text(
-                                    text = "No stock items match this filter. Tap '+ Add Phone' to log shop inventory.",
+                            LuxuryGlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
+                                Column(
                                     modifier = Modifier.padding(18.dp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(Icons.Default.Inventory2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Text("No stock items found", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Add mobile handsets to track purchase cost, retail value, and IMEI stock.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = { haptic.tap(); showAddDialog = true },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("+ Add First Phone")
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -180,7 +228,13 @@ fun InventoryManagerScreen(
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
                                             Text("${item.brand} ${item.model}".trim(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                            Text("IMEI: ${item.imei1} • ${item.conditionType}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily))
+                                            Text(
+                                                "IMEI: ${item.imei1} • ${item.conditionType}",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = NeoBankSansFontFamily,
+                                                    fontFeatureSettings = "tnum"
+                                                )
+                                            )
                                         }
                                         StatusPill(
                                             label = if (isSold) "SOLD" else "IN STOCK",
@@ -219,6 +273,7 @@ fun InventoryManagerScreen(
                 }
             }
         }
+    }
     }
 
     if (showAddDialog) {
@@ -296,46 +351,70 @@ fun InventoryManagerScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ExpensesAndProfitScreen(
     customersState: UiState<List<CustomerRecord>>,
     expensesState: UiState<List<ExpenseRecord>>,
     isBusy: Boolean,
     onAddExpense: (title: String, category: String, amountPkr: Long, notes: String) -> Unit,
-    onDeleteExpense: (ExpenseRecord) -> Unit
+    onDeleteExpense: (ExpenseRecord) -> Unit,
+    onBack: () -> Unit = {}
 ) {
+    BackHandler(onBack = onBack)
+    val haptic = rememberAppHaptic()
     var showAddDialog by remember { mutableStateOf(false) }
     val customers = (customersState as? UiState.Success)?.data.orEmpty()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-            .testTag("expenses_profit_screen")
-    ) {
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Shop Expenses & Net Profit", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Automated Khata profit & operational cost ledger", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(
-                onClick = { showAddDialog = true },
-                enabled = !isBusy,
-                modifier = Modifier.height(48.dp).testTag("add_expense_btn"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Expense")
-            }
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = { Text("Shop Expenses & Net Profit", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("expenses_back_btn")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
         }
-        Spacer(Modifier.height(12.dp))
+    ) { scaffoldPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(scaffoldPadding)
+                .padding(horizontal = 16.dp)
+                .testTag("expenses_profit_screen")
+        ) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Automated Khata profit & operational cost ledger",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        haptic.tap()
+                        showAddDialog = true
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.height(48.dp).testTag("add_expense_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Expense")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
 
         when (expensesState) {
             is UiState.Loading -> DashboardShimmerSkeleton()
@@ -358,7 +437,10 @@ fun ExpensesAndProfitScreen(
                                 Text("Shop Profit & Khata Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     text = "Net Profit: ${InstallmentCalculator.formatPkr(summary.netProfitPkr)}",
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = MonoFontFamily),
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     fontWeight = FontWeight.Bold,
                                     color = if (summary.netProfitPkr >= 0L) StatusVerifiedGreen else StatusCrimsonAlert
                                 )
@@ -389,12 +471,27 @@ fun ExpensesAndProfitScreen(
 
                     if (expenses.isEmpty()) {
                         item(key = "expenses_empty", contentType = "empty") {
-                            LuxuryGlassCard(cornerRadius = 16.dp) {
-                                Text(
-                                    text = "No shop expenses logged yet. Add rent, bills, salaries, or repairs to compute exact Net Profit.",
+                            LuxuryGlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
+                                Column(
                                     modifier = Modifier.padding(18.dp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(Icons.Default.Payments, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Text("No shop expenses logged yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Add shop rent, electricity bills, staff salaries, or repairs to compute exact Net Profit.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = { haptic.tap(); showAddDialog = true },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("+ Log First Expense")
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -416,7 +513,10 @@ fun ExpensesAndProfitScreen(
                                         }
                                         Text(
                                             text = "${InstallmentCalculator.formatPkr(exp.amountPkr)} • ${formatDateShort(exp.spentAtEpochMs)}",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = NeoBankSansFontFamily,
+                                                fontFeatureSettings = "tnum"
+                                            ),
                                             color = StatusCrimsonAlert,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -434,6 +534,7 @@ fun ExpensesAndProfitScreen(
                 }
             }
         }
+    }
     }
 
     if (showAddDialog) {
@@ -557,7 +658,10 @@ fun EmiCalculatorDialog(
                         Text("Financed Balance: ${InstallmentCalculator.formatPkr(plan.financedPrincipalPkr)}", style = MaterialTheme.typography.bodySmall)
                         Text(
                             text = "Monthly EMI: ${InstallmentCalculator.formatPkr(plan.monthlyInstallmentPkr)} x ${plan.totalInstallments}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = NeoBankSansFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )

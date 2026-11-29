@@ -53,9 +53,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.GoldBorderStrong
+import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.RoyalCobaltBlue
+import com.example.ui.theme.neoBankBorderColor
 
 private data class SignatureStroke(
     val points: List<Offset>
@@ -81,14 +82,14 @@ fun SignaturePadCard(
     LuxuryGlassCard(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = 18.dp,
-        borderColor = GoldBorderStrong
+        borderColor = neoBankBorderColor()
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Draw, contentDescription = null, tint = ChampagneGold, modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Draw, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
@@ -103,8 +104,8 @@ fun SignaturePadCard(
                     .fillMaxWidth()
                     .height(170.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFFAF9F6))
-                    .border(1.5.dp, ChampagneGold.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                    .background(Color(0xFFF8FAFC))
+                    .border(1.5.dp, CobaltBrightBlue.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(isBusy) {
                         if (!isBusy) {
@@ -192,7 +193,7 @@ fun SignaturePadCard(
                         onClearExternal()
                     },
                     enabled = !isBusy && hasInk,
-                    border = BorderStroke(1.dp, ChampagneGold),
+                    border = BorderStroke(1.dp, RoyalCobaltBlue),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)

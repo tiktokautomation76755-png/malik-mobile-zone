@@ -115,10 +115,10 @@ object DcaProviderDirectory {
             pakistanAvailability = "Available across Pakistan (no regional licensing)",
             brandSupport = "All GMS Android 8.0+ devices (best on Pixel, Motorola, Samsung, Transsion GMS)",
             enrollmentMethods = "Factory Reset QR Provisioning (6-tap setup) or Zero-Touch Reseller",
-            uninstallProtection = "Real Device Owner setUninstallBlocked(true) + DISALLOW_SAFE_BOOT",
-            apiAndWebhooks = "Synced directly via Cloud Firestore real-time commands + DevicePolicyManager",
-            estimatedPricing = "Free SDK/API (Google Zero-Touch reseller portal requires partner onboarding)",
-            minimumRequirements = "Factory reset before handover + QR setup; no hardware FRP on non-Knox OEMs"
+            uninstallProtection = "Real Device Owner uninstall lock + safe-boot prevention",
+            apiAndWebhooks = "Synced directly via real-time cloud commands & device security policy",
+            estimatedPricing = "Included Built-in Protection (no extra monthly license required)",
+            minimumRequirements = "Factory reset before handover + QR setup; standard hardware security"
         ),
         DcaProviderProfile(
             provider = DcaProviderType.KNOX_GUARD,
@@ -127,8 +127,8 @@ object DcaProviderDirectory {
             brandSupport = "Samsung Galaxy smartphones & tablets only (Knox 3.2+)",
             enrollmentMethods = "Knox Mobile Enrollment (KME) / IMEI upload by authorized reseller",
             uninstallProtection = "Hardware-backed Knox firmware lock (survives factory reset & flashing)",
-            apiAndWebhooks = "REST API (Enroll, Lock, Unlock, Blink, Relinquish/Release) + Webhooks",
-            estimatedPricing = "Paid (~USD $4–$6/device license; 30-device developer trial via Knox Portal)",
+            apiAndWebhooks = "Lock, Unlock, Reminder Screen, Status & Release integration",
+            estimatedPricing = "Optional Enterprise License per Device via Samsung Partner Portal",
             minimumRequirements = "Samsung Knox Partner account + reseller IMEI upload + API credentials"
         ),
         DcaProviderProfile(
@@ -136,11 +136,11 @@ object DcaProviderDirectory {
             name = "Trustonic Telecoms Platform (TTP)",
             pakistanAvailability = "Available in Pakistan via carrier/fintech enterprise contracts",
             brandSupport = "Samsung, Xiaomi, OPPO, Vivo, Realme, Infinix, Tecno, Motorola (TEE/OEM partners)",
-            enrollmentMethods = "Pre-integrated TEE/OEM firmware or Android Enterprise + Zero-Touch",
-            uninstallProtection = "TEE hardware-backed lock + persistent re-enrollment on supported OEMs",
-            apiAndWebhooks = "Northbound REST API (device lifecycle, lock/unlock, status, release) + Webhooks",
-            estimatedPricing = "Paid Enterprise SaaS (custom per-device volume pricing)",
-            minimumRequirements = "Commercial Trustonic contract + backend API relay (OAuth2/API Key)"
+            enrollmentMethods = "Pre-integrated OEM firmware or Android Enterprise + Zero-Touch",
+            uninstallProtection = "Hardware-backed lock + persistent re-enrollment on supported OEMs",
+            apiAndWebhooks = "Cloud Lock API (device lifecycle, lock/unlock, status, release) + Webhooks",
+            estimatedPricing = "Enterprise SaaS (custom per-device volume licensing)",
+            minimumRequirements = "Commercial Trustonic contract + shop server credentials"
         ),
         DcaProviderProfile(
             provider = DcaProviderType.NUOVOPAY,
@@ -149,9 +149,9 @@ object DcaProviderDirectory {
             brandSupport = "Multi-OEM Android (strongest on Samsung KME, Xiaomi/Transsion Android Enterprise)",
             enrollmentMethods = "QR Code, Zero-Touch, Samsung KME, ROM-assisted OEM enrollment",
             uninstallProtection = "Device Owner uninstall lock + OEM KME/Zero-Touch re-enrollment",
-            apiAndWebhooks = "REST API (Add/Lock/Unlock/Release Device, Status) + Payment Webhooks",
-            estimatedPricing = "Paid SaaS (per-device monthly/annual financing license)",
-            minimumRequirements = "NuovoPay merchant account + API Key stored in backend/Secrets"
+            apiAndWebhooks = "Cloud Lock API (Add/Lock/Unlock/Release Device, Status) + Payment Webhooks",
+            estimatedPricing = "Enterprise SaaS (per-device monthly/annual financing license)",
+            minimumRequirements = "NuovoPay merchant account + enterprise API credentials"
         )
     )
 }
@@ -241,7 +241,7 @@ class DcaExternalGateway {
         val apiKey = resolveApiKey()
         if (!baseUrl.startsWith("https://") || apiKey.isBlank()) {
             return DcaRemoteResult.NotConfigured(
-                "External DCA API credentials are not configured. Set DCA_API_BASE_URL (https://...) and DCA_API_KEY in AI Studio Secrets, or use built-in Android Enterprise Local DPC."
+                "External lock server is not configured. Using built-in Android Device Protection directly."
             )
         }
         return try {

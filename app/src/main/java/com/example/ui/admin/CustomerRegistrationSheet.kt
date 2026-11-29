@@ -2,6 +2,7 @@ package com.example.ui.admin
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -179,6 +180,8 @@ fun CustomerRegistrationScreen(
         DeviceCompatibilityChecker.evaluate(mobileBrand, mobileModel, androidVer)
     }
 
+    BackHandler(onBack = onBack)
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -248,7 +251,7 @@ fun CustomerRegistrationScreen(
             OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Complete Address *") }, modifier = Modifier.fillMaxWidth().testTag("reg_address"))
             OutlinedTextField(value = emergencyContact, onValueChange = { emergencyContact = it }, label = { Text("Emergency Contact (Optional)") }, modifier = Modifier.fillMaxWidth())
 
-            Text("KYC Documents (Android Photo Picker — Zero Storage Permission)", style = MaterialTheme.typography.labelLarge)
+            Text("KYC Documents & Digital Signature", style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

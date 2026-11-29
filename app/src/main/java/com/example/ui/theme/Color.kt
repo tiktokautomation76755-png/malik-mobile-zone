@@ -2,71 +2,96 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Royal Midnight Black & 24K Champagne Gold Luxury Fintech Palette
-val RoyalMidnightBlack = Color(0xFF07090F)
-val CarbonGlassSurface = Color(0xFF111521)
-val CarbonGlassElevated = Color(0xFF171C2C)
-val GoldHairlineBorder = Color(0x33D4AF37)
-val GoldBorderStrong = Color(0x66D4AF37)
+// Royal Cobalt & Platinum Neo-Bank Palette (Dark Default)
+val DeepSpaceNavy = Color(0xFF050A18)
+val MidnightSlate = Color(0xFF0F172A)
+val SlateElevated = Color(0xFF17223B)
+val SlateBorderDark = Color(0xFF1E293B)
+val SlateBorderStrongDark = Color(0xFF334155)
 
-val ChampagneGold = Color(0xFFD4AF37)
-val ChampagneGoldBright = Color(0xFFF3E5AB)
-val DeepMetallicGold = Color(0xFFB48A1E)
-val GoldContainer = Color(0xFFFFF4D2)
-val OnGoldContainer = Color(0xFF3A2A00)
+val RoyalIndigo = Color(0xFF1D4ED8)
+val RoyalCobaltBlue = Color(0xFF2563EB)
+val CobaltBrightBlue = Color(0xFF3B82F6)
+val SkyCobalt = Color(0xFF0EA5E9)
+val ElectricCyan = Color(0xFF06B6D4)
+val PlatinumBlueTint = Color(0xFF93C5FD)
+val CobaltContainerLight = Color(0xFFDBEAFE)
+val OnCobaltContainerLight = Color(0xFF1E3A8A)
+val CobaltContainerDark = Color(0xFF162544)
 
 val LuxuryEmerald = Color(0xFF10B981)
 val CrispMint = LuxuryEmerald
 val CrispMintContainer = Color(0xFFD1FAE5)
 
-val CrispOffWhite = Color(0xFFF8FAFC)
-val SlateMutedText = Color(0xFF94A3B8)
+val PlatinumWhite = Color(0xFFF8FAFC)
+val MutedSlateDark = Color(0xFF94A3B8)
 
-// Black Titanium Card Tokens
-val BlackTitaniumStart = Color(0xFF090C14)
-val BlackTitaniumMid = Color(0xFF141A29)
-val BlackTitaniumEnd = Color(0xFF0A0E18)
+// Executive Slate Card Gradient Tokens
+val BlackTitaniumStart = DeepSpaceNavy
+val BlackTitaniumMid = MidnightSlate
+val BlackTitaniumEnd = Color(0xFF0B132B)
 
-// Light Mode Tokens (Warm Ivory / Pearl & Deep Metallic Gold)
-val IvoryPearlBg = Color(0xFFF8F7F4)
+// Light Mode Tokens (Pearl White & Deep Navy)
+val PearlWhiteBg = Color(0xFFF8FAFC)
 val PureWhiteCard = Color(0xFFFFFFFF)
-val PearlSurfaceVariant = Color(0xFFEFECE4)
-val LightGoldBorder = Color(0x45B48A1E)
-val ObsidianInkText = Color(0xFF0F172A)
-val WarmSlateText = Color(0xFF475569)
-
-// Legacy Compatibility Aliases (preserved for existing screens/lock overlays)
-val EmeraldPrimary = Color(0xFF0B3B2E)
-val EmeraldSecondary = Color(0xFF106B52)
-val EmeraldContainer = Color(0xFFD5F5EA)
-val OnEmeraldContainer = Color(0xFF05241B)
-
-val ObsidianBg = RoyalMidnightBlack
-val ObsidianSurface = CarbonGlassSurface
-val ObsidianSurfaceElevated = CarbonGlassElevated
-val ObsidianOutline = GoldHairlineBorder
-
-val GoldAccent = ChampagneGold
-val DarkGoldAccent = ChampagneGoldBright
-
-val AlabasterBg = IvoryPearlBg
-val SurfaceWhite = PureWhiteCard
-val SurfaceMuted = PearlSurfaceVariant
-val OutlineSubtle = LightGoldBorder
-
-val CharcoalText = ObsidianInkText
-val MutedText = WarmSlateText
-
-val DarkBg = RoyalMidnightBlack
-val DarkSurface = CarbonGlassSurface
-val DarkSurfaceElevated = CarbonGlassElevated
-val DarkEmeraldPrimary = LuxuryEmerald
-val DarkOnEmerald = Color(0xFF022C22)
-val DarkOutline = GoldHairlineBorder
+val LightSurfaceVariant = Color(0xFFF1F5F9)
+val LightBorder = Color(0xFFE2E8F0)
+val DeepNavyText = Color(0xFF0F172A)
+val MutedSlateLight = Color(0xFF475569)
 
 // Semantic Status Indicators
 val StatusVerifiedGreen = LuxuryEmerald
-val StatusAmberDue = Color(0xFFD97706)
-val StatusCrimsonAlert = Color(0xFFEF4444)
-val StatusCrimsonContainer = Color(0xFFFEE2E2)
+val StatusAmberDue = SkyCobalt
+val StatusCrimsonAlert = Color(0xFFF43F5E)
+val StatusCrimsonContainer = Color(0xFFFFE4E6)
 val StatusSlateReleased = Color(0xFF64748B)
+
+// Compatibility Tokens (Repointed to Royal Cobalt & Platinum)
+val RoyalMidnightBlack = DeepSpaceNavy
+val CarbonGlassSurface = MidnightSlate
+val CarbonGlassElevated = SlateElevated
+val GoldHairlineBorder = SlateBorderDark
+val GoldBorderStrong = Color(0x663B82F6)
+
+val ChampagneGold = CobaltBrightBlue
+val ChampagneGoldBright = PlatinumBlueTint
+val DeepMetallicGold = RoyalCobaltBlue
+val GoldContainer = CobaltContainerLight
+val OnGoldContainer = OnCobaltContainerLight
+
+val CrispOffWhite = PlatinumWhite
+val SlateMutedText = MutedSlateDark
+
+val IvoryPearlBg = PearlWhiteBg
+val PearlSurfaceVariant = LightSurfaceVariant
+val LightGoldBorder = LightBorder
+val ObsidianInkText = DeepNavyText
+val WarmSlateText = MutedSlateLight
+
+val EmeraldPrimary = RoyalIndigo
+val EmeraldSecondary = RoyalCobaltBlue
+val EmeraldContainer = CobaltContainerLight
+val OnEmeraldContainer = OnCobaltContainerLight
+
+val ObsidianBg = DeepSpaceNavy
+val ObsidianSurface = MidnightSlate
+val ObsidianSurfaceElevated = SlateElevated
+val ObsidianOutline = SlateBorderDark
+
+val GoldAccent = CobaltBrightBlue
+val DarkGoldAccent = PlatinumBlueTint
+
+val AlabasterBg = PearlWhiteBg
+val SurfaceWhite = PureWhiteCard
+val SurfaceMuted = LightSurfaceVariant
+val OutlineSubtle = LightBorder
+
+val CharcoalText = DeepNavyText
+val MutedText = MutedSlateLight
+
+val DarkBg = DeepSpaceNavy
+val DarkSurface = MidnightSlate
+val DarkSurfaceElevated = SlateElevated
+val DarkEmeraldPrimary = LuxuryEmerald
+val DarkOnEmerald = Color(0xFF022C22)
+val DarkOutline = SlateBorderDark

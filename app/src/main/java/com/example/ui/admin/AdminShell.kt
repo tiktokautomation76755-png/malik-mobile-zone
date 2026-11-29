@@ -89,6 +89,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.ui.unit.sp
 import com.example.data.model.InstallmentCalculator
 import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.MasterPinCrypto
@@ -97,17 +101,18 @@ import com.example.ui.components.ExitConfirmationDialog
 import com.example.ui.components.buildWhatsAppIntent
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.theme.AppMotion
-import com.example.ui.theme.BlackTitaniumGradient
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
-import com.example.ui.theme.CrispOffWhite
-import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.CobaltBrightBlue
+import com.example.ui.theme.DeepSpaceNavy
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.LuxuryGoldButton
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.RoyalMidnightBlack
-import com.example.ui.theme.SlateMutedText
+import com.example.ui.theme.MidnightSlate
+import com.example.ui.theme.MutedSlateDark
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.PlatinumWhite
+import com.example.ui.theme.SlateBorderDark
+import com.example.ui.theme.SlateCardGradient
 import com.example.ui.theme.ThemeToggleIconButton
 import com.example.update.InAppUpdateManager
 import com.example.update.ReleaseManagerDialog
@@ -137,9 +142,9 @@ private data class AdminNavItem(
 
 private val adminNavItems = listOf(
     AdminNavItem(ROUTE_DASHBOARD, "Home", Icons.Default.Dashboard, "nav_admin_dashboard"),
-    AdminNavItem(ROUTE_CUSTOMERS, "Customers", Icons.Default.Group, "nav_admin_customers"),
+    AdminNavItem(ROUTE_CUSTOMERS, "Clients", Icons.Default.Group, "nav_admin_customers"),
     AdminNavItem(ROUTE_PAYMENTS, "Payments", Icons.Default.Payments, "nav_admin_payments"),
-    AdminNavItem(ROUTE_DCA_CENTER, "DCA", Icons.Default.PhonelinkLock, "nav_admin_dca"),
+    AdminNavItem(ROUTE_DCA_CENTER, "Devices", Icons.Default.PhonelinkLock, "nav_admin_dca"),
     AdminNavItem(ROUTE_GPS_FLEET, "GPS", Icons.Default.LocationOn, "nav_admin_gps")
 )
 
@@ -173,6 +178,8 @@ fun AdminShell(
     val createdCustomerCredentials by viewModel.createdCustomerCredentials.collectAsStateWithLifecycle()
     val customerOtpState by viewModel.customerOtpState.collectAsStateWithLifecycle()
     val latestPaymentReceipt by viewModel.latestPaymentReceipt.collectAsStateWithLifecycle()
+    val latestReleaseState by viewModel.latestReleaseState.collectAsStateWithLifecycle()
+    val isMasterAppOwner = remember(adminEmail) { InAppUpdateManager.isMasterAppOwner(adminEmail) }
 
     val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
     val biometricEnabled = policyStore.isBiometricOwnerLockEnabled() || businessContact.biometricLockEnabled
@@ -185,6 +192,10 @@ fun AdminShell(
     var showReleaseManagerDialog by remember { mutableStateOf(false) }
     var showEmiCalculatorDialog by remember { mutableStateOf(false) }
     var paymentsTabRequest by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(adminUid) {
+        viewModel.refreshLatestRelease(context)
+    }
 
     BackHandler(enabled = currentRoute == ROUTE_DASHBOARD) {
         showExitDialog = true
@@ -262,18 +273,6 @@ fun AdminShell(
                         actions = {
                             ThemeToggleIconButton()
                             IconButton(
-                                onClick = { navController.navigate(ROUTE_CONTACT_US) { launchSingleTop = true } },
-                                modifier = Modifier.testTag("topbar_contact_btn")
-                            ) {
-                                Icon(Icons.Default.ContactPhone, contentDescription = "Contact Us & Payments")
-                            }
-                            IconButton(
-                                onClick = { navController.navigate(ROUTE_REPORTS) { launchSingleTop = true } },
-                                modifier = Modifier.testTag("topbar_reports_btn")
-                            ) {
-                                Icon(Icons.Default.Assessment, contentDescription = "Reports & Storage")
-                            }
-                            IconButton(
                                 onClick = { navController.navigate(ROUTE_NOTIFICATIONS) { launchSingleTop = true } },
                                 modifier = Modifier.testTag("topbar_notifications_btn")
                             ) {
@@ -293,22 +292,20 @@ fun AdminShell(
                             ) {
                                 Icon(Icons.Default.Settings, contentDescription = "Admin Profile & Settings")
                             }
-                            IconButton(
-                                onClick = onSignOut,
-                                modifier = Modifier.testTag("admin_sign_out_btn")
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = "Sign Out ($adminEmail)"
-                                )
-                            }
                         }
                     )
                 }
             },
             bottomBar = {
                 if (showChromeBars && !useRail) {
-                    NavigationBar {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        val navColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         adminNavItems.forEach { item ->
                             NavigationBarItem(
                                 selected = currentRoute == item.route,
@@ -319,8 +316,18 @@ fun AdminShell(
                                         restoreState = true
                                     }
                                 },
+                                colors = navColors,
                                 icon = { Icon(item.icon, contentDescription = item.label) },
-                                label = { Text(item.label) },
+                                label = {
+                                    Text(
+                                        text = item.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentRoute == item.route) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(item.testTag)
                             )
                         }
@@ -335,7 +342,14 @@ fun AdminShell(
                     .consumeWindowInsets(innerPadding)
             ) {
                 if (showChromeBars && useRail) {
-                    NavigationRail {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         adminNavItems.forEach { item ->
                             NavigationRailItem(
                                 selected = currentRoute == item.route,
@@ -346,8 +360,18 @@ fun AdminShell(
                                         restoreState = true
                                     }
                                 },
+                                colors = railColors,
                                 icon = { Icon(item.icon, contentDescription = item.label) },
-                                label = { Text(item.label) },
+                                label = {
+                                    Text(
+                                        text = item.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentRoute == item.route) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(item.testTag)
                             )
                         }
@@ -395,7 +419,8 @@ fun AdminShell(
                                 expensesState = expensesState,
                                 onOpenInventory = { navController.navigate(ROUTE_INVENTORY) { launchSingleTop = true } },
                                 onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) { launchSingleTop = true } },
-                                onOpenEmiCalculator = { showEmiCalculatorDialog = true }
+                                onOpenEmiCalculator = { showEmiCalculatorDialog = true },
+                                isMasterAppOwner = isMasterAppOwner
                             )
                         }
                         composable(ROUTE_CUSTOMERS) {
@@ -593,7 +618,8 @@ fun AdminShell(
                                 onUnlockDevice = viewModel::executeRemoteUnlock,
                                 onReleaseDevice = { c -> viewModel.executeReleaseDevice(context, c) },
                                 onSaveDcaConfig = viewModel::saveProviderConfig,
-                                businessContact = businessContact
+                                businessContact = businessContact,
+                                latestRelease = latestReleaseState
                             )
                         }
                         composable(ROUTE_GPS_FLEET) {
@@ -620,7 +646,8 @@ fun AdminShell(
                                         pays,
                                         (expensesState as? UiState.Success)?.data ?: emptyList()
                                     )
-                                }
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(ROUTE_INVENTORY) {
@@ -629,7 +656,8 @@ fun AdminShell(
                                 isBusy = isBusy,
                                 onAddInventoryItem = viewModel::addInventoryItem,
                                 onMarkSold = viewModel::markInventorySold,
-                                onDeleteItem = viewModel::deleteInventoryItem
+                                onDeleteItem = viewModel::deleteInventoryItem,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(ROUTE_EXPENSES) {
@@ -638,7 +666,8 @@ fun AdminShell(
                                 expensesState = expensesState,
                                 isBusy = isBusy,
                                 onAddExpense = viewModel::addExpense,
-                                onDeleteExpense = viewModel::deleteExpense
+                                onDeleteExpense = viewModel::deleteExpense,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(ROUTE_NOTIFICATIONS) {
@@ -651,7 +680,8 @@ fun AdminShell(
                                 onMarkAllRead = viewModel::markAllNotificationsRead,
                                 onSendCustomNotice = { customer, title, message ->
                                     viewModel.sendCustomCustomerNotice(customer, title, message)
-                                }
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(ROUTE_CONTACT_US) {
@@ -691,7 +721,8 @@ fun AdminShell(
                                 },
                                 onOpenDcaConfig = {
                                     navController.navigate(ROUTE_DCA_CENTER) { launchSingleTop = true }
-                                }
+                                },
+                                onSignOut = onSignOut
                             )
                         }
                     }
@@ -744,9 +775,9 @@ fun AdminShell(
         )
     }
 
-    if (showReleaseManagerDialog) {
-        val draft = remember(showReleaseManagerDialog) {
-            InAppUpdateManager(context.applicationContext).getLocalReleaseDraft()
+    if (showReleaseManagerDialog && isMasterAppOwner) {
+        val draft = remember(showReleaseManagerDialog, latestReleaseState) {
+            latestReleaseState ?: InAppUpdateManager(context.applicationContext).getLocalReleaseDraft()
         }
         ReleaseManagerDialog(
             initialRelease = draft,
@@ -766,9 +797,9 @@ fun AdminShell(
         }
         AlertDialog(
             onDismissRequest = { viewModel.clearLatestPaymentReceipt() },
-            containerColor = Color(0xFF111521),
-            titleContentColor = ChampagneGoldBright,
-            textContentColor = CrispOffWhite,
+            containerColor = MidnightSlate,
+            titleContentColor = PlatinumWhite,
+            textContentColor = PlatinumWhite,
             modifier = Modifier.testTag("whatsapp_payment_receipt_dialog"),
             icon = {
                 Icon(
@@ -782,23 +813,26 @@ fun AdminShell(
                 Text(
                     text = "Digital Receipt Ready",
                     fontWeight = FontWeight.Bold,
-                    color = ChampagneGoldBright
+                    color = PlatinumWhite
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = RoyalMidnightBlack,
-                        border = BorderStroke(1.dp, GoldHairlineBorder)
+                        color = DeepSpaceNavy,
+                        border = BorderStroke(1.dp, SlateBorderDark)
                     ) {
                         Text(
                             text = receiptText,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                            color = CrispOffWhite,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = NeoBankSansFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = PlatinumWhite,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(BlackTitaniumGradient)
+                                .background(SlateCardGradient)
                                 .padding(14.dp)
                         )
                     }
@@ -813,12 +847,12 @@ fun AdminShell(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("send_whatsapp_receipt_btn")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Send WhatsApp Receipt", fontWeight = FontWeight.Bold)
+                        Text("Send WhatsApp Receipt", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
@@ -826,24 +860,24 @@ fun AdminShell(
                             clipboard?.setPrimaryClip(ClipData.newPlainText("Payment Receipt", receiptText))
                             Toast.makeText(context, "Receipt copied to clipboard.", Toast.LENGTH_SHORT).show()
                         },
-                        border = BorderStroke(1.dp, GoldHairlineBorder),
+                        border = BorderStroke(1.dp, SlateBorderDark),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("copy_whatsapp_receipt_btn")
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = ChampagneGoldBright, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Copy Receipt Text", color = ChampagneGoldBright)
+                        Text("Copy Receipt Text", color = PlatinumWhite, maxLines = 1)
                     }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = { viewModel.clearLatestPaymentReceipt() },
-                    modifier = Modifier.height(48.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Done", color = SlateMutedText)
+                    Text("Done", color = MutedSlateDark, maxLines = 1)
                 }
             }
         )
@@ -886,7 +920,7 @@ private fun OwnerBiometricVaultOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(RoyalMidnightBlack)
+            .background(DeepSpaceNavy)
             .padding(24.dp)
             .testTag("owner_biometric_vault_overlay"),
         contentAlignment = Alignment.Center
@@ -900,7 +934,7 @@ private fun OwnerBiometricVaultOverlay(
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Owner Vault Locked",
-                    tint = ChampagneGold,
+                    tint = CobaltBrightBlue,
                     modifier = Modifier.size(44.dp)
                 )
                 Text(

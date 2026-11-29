@@ -83,12 +83,12 @@ import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.LocalPolicySnapshot
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.theme.CrispMint
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianOutline
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.SkyCobalt
 import com.example.ui.theme.SmartMobileFinanceTheme
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.rememberAppHaptic
@@ -356,7 +356,7 @@ fun DeviceLockOverlay(
                         Text(
                             text = InstallmentCalculator.formatPkr(overdueAmount),
                             style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = MonoFontFamily,
+                                fontFamily = NeoBankSansFontFamily,
                                 fontFeatureSettings = "tnum"
                             ),
                             fontWeight = FontWeight.ExtraBold,
@@ -371,7 +371,7 @@ fun DeviceLockOverlay(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, GoldAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .border(1.dp, SkyCobalt.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -388,10 +388,10 @@ fun DeviceLockOverlay(
                         Text(
                             text = if (adminPhone.isNotBlank()) "Admin Phone: $adminPhone" else "Contact your shop owner to restore device access",
                             style = MaterialTheme.typography.bodyLarge.copy(
-                                fontFamily = MonoFontFamily,
+                                fontFamily = NeoBankSansFontFamily,
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = GoldAccent,
+                            color = SkyCobalt,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center
                         )
@@ -403,8 +403,8 @@ fun DeviceLockOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
-                        Text(msg, color = GoldAccent, style = MaterialTheme.typography.bodySmall)
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = SkyCobalt, modifier = Modifier.size(16.dp))
+                        Text(msg, color = SkyCobalt, style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -448,7 +448,7 @@ fun DeviceLockOverlay(
                         .height(48.dp)
                         .testTag("lock_admin_pin_btn")
                 ) {
-                    Icon(Icons.Default.Key, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Key, contentDescription = null, tint = SkyCobalt, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Admin Master PIN Unlock", color = Color(0xFFD5E2E5))
                 }

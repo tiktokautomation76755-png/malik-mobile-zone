@@ -174,6 +174,9 @@ class AdminViewModel(
     private val _latestPaymentReceipt = MutableStateFlow<PaymentReceiptSummary?>(null)
     val latestPaymentReceipt: StateFlow<PaymentReceiptSummary?> = _latestPaymentReceipt.asStateFlow()
 
+    private val _latestReleaseState = MutableStateFlow<AppReleaseInfo?>(null)
+    val latestReleaseState: StateFlow<AppReleaseInfo?> = _latestReleaseState.asStateFlow()
+
     fun clearBanner() {
         _actionBanner.value = null
     }
@@ -191,6 +194,25 @@ class AdminViewModel(
         _customerOtpState.value = CustomerCreationOtpState.Idle
     }
 
+    fun refreshLatestRelease(context: Context) {
+        viewModelScope.launch {
+            val appCtx = context.applicationContext
+            val manager = InAppUpdateManager(appCtx)
+            if (_latestReleaseState.value == null) {
+                val draft = manager.getLocalReleaseDraft()
+                if (draft.apkUrl.isNotBlank() || draft.apkChecksum.isNotBlank() || draft.playStoreUrl.isNotBlank()) {
+                    _latestReleaseState.value = draft
+                }
+            }
+            val primaryDb = FinanceRepository.createPrimaryFirestore(appCtx)
+            val fallbackDb = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+            val remote = manager.fetchRemoteReleaseMetadata(primaryDb, fallbackDb)
+            if (remote != null) {
+                _latestReleaseState.value = remote
+            }
+        }
+    }
+
     fun publishAppRelease(context: Context, releaseInfo: AppReleaseInfo, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -199,11 +221,12 @@ class AdminViewModel(
             val fallbackDb = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
             val result = manager.publishLatestRelease(primaryDb, releaseInfo, fallbackDb)
             _isBusy.value = false
+            _latestReleaseState.value = releaseInfo
             result.onSuccess {
                 _actionBanner.value = "OTA release v${releaseInfo.versionName} (Code ${releaseInfo.versionCode}) published to all users."
                 onDone()
             }.onFailure { err ->
-                _actionBanner.value = "Release saved locally on this device, but cloud publish was blocked (${err.localizedMessage ?: "check app_config Firestore rules"})."
+                _actionBanner.value = "Release saved locally on this device; cloud sync could not complete (${err.localizedMessage ?: "try again shortly"})."
             }
         }
     }
@@ -337,7 +360,7 @@ class AdminViewModel(
                 val b64 = repository.compressImageUriToBase64(context, uri)
                 if (b64 == null) {
                     _isBusy.value = false
-                    _actionBanner.value = "Could not process $label image under Firestore security limit. Choose a clearer smaller image."
+                    _actionBanner.value = "Could not compress $label photo for upload. Please choose a clearer smaller image."
                     return false
                 }
                 docs[type] = b64
@@ -1363,7 +1386,7 @@ class AdminViewModel(
             val base64 = repository.compressImageUriToBase64(context, uri)
             if (base64 == null) {
                 _isBusy.value = false
-                _actionBanner.value = "Could not compress ${docType.label} under 450 KB. Try a smaller image."
+                _actionBanner.value = "Could not compress ${docType.label} photo for upload. Try a smaller image."
                 return@launch
             }
             repository.uploadCustomerKycDocument(customer, docType, base64)
@@ -1446,7 +1469,12 @@ class AdminViewModel(
     }
 
     fun exportPdfReport(context: Context, customers: List<CustomerRecord>, payments: List<PaymentRecord>): File? {
-        val result = ReportExporter.exportBusinessReportPdf(context, customers, payments)
+        val result = ReportExporter.exportBusinessReportPdf(
+            context = context,
+            customers = customers,
+            payments = payments,
+            shopName = businessContactState.value.shopName
+        )
         result.onFailure { _actionBanner.value = "PDF export failed: ${it.localizedMessage}" }
         return result.getOrNull()
     }

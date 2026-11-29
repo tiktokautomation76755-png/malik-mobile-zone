@@ -217,7 +217,7 @@ private fun SmartMobileFinanceRoot() {
             canInstallPackages = canInstallPackages,
             onStartDownload = {
                 scope.launch {
-                    updateManager.downloadApk(pendingUpdate.apkUrl).collect { state ->
+                    updateManager.downloadApkWithSystemManager(pendingUpdate.apkUrl).collect { state ->
                         otaDownloadState = state
                         if (state is OtaDownloadState.ReadyToInstall) {
                             canInstallPackages = updateManager.canInstallPackages()
@@ -246,6 +246,9 @@ private fun SmartMobileFinanceRoot() {
                         launchActivitySafely(context, updateManager.buildUnknownSourcesSettingsIntent())
                     }
                 }
+            },
+            onOpenPlayStore = { storeUrl ->
+                launchActivitySafely(context, updateManager.buildPlayStoreIntent(storeUrl))
             },
             onDismiss = {
                 dismissedOtaVersion = pendingUpdate.versionCode

@@ -94,18 +94,18 @@ import com.example.FirebaseInitializer
 import com.example.R
 import com.example.data.model.InstallmentCalculator
 import com.example.data.repository.FinanceRepository
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
+import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.CrispOffWhite
-import com.example.ui.theme.GoldBorderStrong
-import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.DeepSpaceNavy
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.LuxuryGoldButton
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.RoyalMidnightBlack
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.PlatinumBlueTint
+import com.example.ui.theme.RoyalCobaltBlue
 import com.example.ui.theme.ThemeToggleIconButton
+import com.example.ui.theme.neoBankBorderColor
 import com.example.ui.theme.subtlePressScale
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -215,7 +215,7 @@ fun onGoogleSignInClicked(
     ensureAdminUpsert: Boolean = false
 ) {
     if (!FirebaseInitializer.ensureInitialized(context)) {
-        onAuthError("Firebase is not initialized yet. Please restart the app.")
+        onAuthError("Cloud sign-in service is starting. Please try again.")
         return
     }
     val clientId = resolveWebClientId(context)
@@ -298,7 +298,7 @@ fun onGoogleSignInClicked(
         } catch (_: TimeoutCancellationException) {
             onAuthError("Google Sign-In timed out. Check network or sign in with Email & Password.")
         } catch (e: FirebaseAuthException) {
-            onAuthError(e.localizedMessage ?: "Sign-in rejected by Firebase Authentication.")
+            onAuthError(e.localizedMessage ?: "Sign-in could not be completed. Please try again.")
         } catch (e: Exception) {
             onAuthError(formatExceptionMessage("Google Sign-In failed", e))
         }
@@ -324,7 +324,7 @@ fun onEmailPasswordSignInClicked(
         return
     }
     if (!FirebaseInitializer.ensureInitialized(context)) {
-        onAuthError("Firebase is not initialized yet. Please restart the app.")
+        onAuthError("Cloud sign-in service is starting. Please try again.")
         return
     }
 
@@ -382,7 +382,7 @@ fun onCreateAdminAccountClicked(
         return
     }
     if (!FirebaseInitializer.ensureInitialized(context)) {
-        onAuthError("Firebase is not initialized yet. Please restart the app.")
+        onAuthError("Cloud sign-in service is starting. Please try again.")
         return
     }
 
@@ -527,7 +527,7 @@ fun AuthScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Royal Midnight Black & Champagne Gold Hero Card
+                // Royal Cobalt & Midnight Navy Hero Card
                 Box(
                     modifier = Modifier
                         .widthIn(max = 560.dp)
@@ -546,7 +546,7 @@ fun AuthScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color(0x8807090F), Color(0xEC07090F))
+                                    colors = listOf(Color(0x88050A18), Color(0xEC050A18))
                                 )
                             )
                             .padding(20.dp)
@@ -563,7 +563,7 @@ fun AuthScreen(
                             Text(
                                 text = "Installment Management & Device Protection",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = ChampagneGoldBright
+                                color = PlatinumBlueTint
                             )
                         }
                     }
@@ -576,7 +576,7 @@ fun AuthScreen(
                         .widthIn(max = 560.dp)
                         .fillMaxWidth(),
                     cornerRadius = 24.dp,
-                    borderColor = GoldBorderStrong
+                    borderColor = neoBankBorderColor(isDark)
                 ) {
                     Column(
                         modifier = Modifier.padding(22.dp),
@@ -619,7 +619,7 @@ fun AuthScreen(
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = selectedHint == LoginRoleHint.ADMIN,
-                                    selectedBorderColor = ChampagneGold
+                                    selectedBorderColor = RoyalCobaltBlue
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -673,7 +673,7 @@ fun AuthScreen(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, GoldHairlineBorder)
+                                border = BorderStroke(1.dp, neoBankBorderColor(isDark))
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -924,7 +924,10 @@ fun AuthScreen(
                             if (normalizedPreview.isNotBlank()) {
                                 Text(
                                     text = "Format: $normalizedPreview",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     color = if (InstallmentCalculator.isValidPakistanMobile(normalizedPreview)) LuxuryEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -940,7 +943,7 @@ fun AuthScreen(
                                         return@OutlinedButton
                                     }
                                     if (!FirebaseInitializer.ensureInitialized(context)) {
-                                        surfaceError("Firebase is not initialized yet.")
+                                        surfaceError("Cloud verification service is starting. Please try again.")
                                         return@OutlinedButton
                                     }
                                     isOtpSending = true
@@ -1029,7 +1032,7 @@ fun AuthScreen(
                                         if (isOtpVerifying) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(20.dp),
-                                                color = if (isDark) RoyalMidnightBlack else Color.White,
+                                                color = Color.White,
                                                 strokeWidth = 2.dp
                                             )
                                             Spacer(Modifier.width(10.dp))
@@ -1146,7 +1149,7 @@ fun AuthScreen(
                                 if (isEmailLoading) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
-                                        color = if (isDark) RoyalMidnightBlack else Color.White,
+                                        color = Color.White,
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(Modifier.width(10.dp))
@@ -1181,13 +1184,13 @@ fun AuthScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                HorizontalDivider(modifier = Modifier.weight(1f), color = GoldHairlineBorder)
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = neoBankBorderColor(isDark))
                                 Text(
                                     text = "OR",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                HorizontalDivider(modifier = Modifier.weight(1f), color = GoldHairlineBorder)
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = neoBankBorderColor(isDark))
                             }
 
                             OutlinedButton(
@@ -1225,7 +1228,7 @@ fun AuthScreen(
                                     .height(50.dp)
                                     .subtlePressScale()
                                     .testTag("google_sign_in_button"),
-                                border = BorderStroke(1.dp, GoldBorderStrong),
+                                border = BorderStroke(1.dp, CobaltBrightBlue.copy(alpha = 0.55f)),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
                                 if (isGoogleLoading) {

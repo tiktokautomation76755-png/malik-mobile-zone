@@ -545,13 +545,25 @@ data class AppReleaseInfo(
     val versionName: String = "",
     val apkUrl: String = "",
     val releaseNotes: String = "",
-    val forceUpdate: Boolean = false
+    val forceUpdate: Boolean = false,
+    val playStoreUrl: String = "",
+    val apkChecksum: String = ""
 ) {
-    fun isUpdateAvailable(currentVersionCode: Int): Boolean {
+    fun hasValidApkUrl(): Boolean {
         val url = apkUrl.trim()
-        val hasHttpScheme = url.startsWith("https://", ignoreCase = true) ||
+        return url.startsWith("https://", ignoreCase = true) ||
             url.startsWith("http://", ignoreCase = true)
-        return versionCode > currentVersionCode && hasHttpScheme
+    }
+
+    fun hasValidPlayStoreUrl(): Boolean {
+        val url = playStoreUrl.trim()
+        return url.startsWith("https://", ignoreCase = true) ||
+            url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("market://", ignoreCase = true)
+    }
+
+    fun isUpdateAvailable(currentVersionCode: Int): Boolean {
+        return versionCode > currentVersionCode && (hasValidApkUrl() || hasValidPlayStoreUrl())
     }
 }
 

@@ -157,29 +157,32 @@ import com.example.ui.components.formatDueCountdown
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.ui.unit.sp
 import com.example.ui.theme.AnimatedCircularProgressRing
 import com.example.ui.theme.AppMotion
-import com.example.ui.theme.BlackTitaniumGradient
 import com.example.ui.theme.BrandLoadingView
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
+import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.CrispMint
-import com.example.ui.theme.CrispOffWhite
 import com.example.ui.theme.DashboardShimmerSkeleton
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBorderStrong
-import com.example.ui.theme.GoldHairlineBorder
+import com.example.ui.theme.DeepSpaceNavy
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.HeroPortfolioGradient
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.RoyalMidnightBlack
-import com.example.ui.theme.SlateMutedText
+import com.example.ui.theme.MutedSlateDark
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.PlatinumBlueTint
+import com.example.ui.theme.PlatinumWhite
+import com.example.ui.theme.SkyCobalt
+import com.example.ui.theme.SlateBorderDark
+import com.example.ui.theme.SlateCardGradient
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
 import com.example.ui.theme.ThemeToggleIconButton
+import com.example.ui.theme.neoBankBorderColor
 import com.example.ui.theme.rememberAppHaptic
 import com.example.ui.theme.staggeredSpringEntrance
 import com.example.ui.theme.subtlePressScale
@@ -201,7 +204,7 @@ private enum class CustomerTab(
     OVERVIEW(ROUTE_CUSTOMER_HOME, "Home", Icons.Default.Home, "customer_tab_overview"),
     PAYMENTS(ROUTE_CUSTOMER_PAYMENTS, "Payments", Icons.Default.Payments, "customer_tab_payments"),
     AGREEMENT(ROUTE_CUSTOMER_AGREEMENT, "Agreement", Icons.Default.Description, "customer_tab_agreement"),
-    DEVICE_GPS(ROUTE_CUSTOMER_DEVICE_GPS, "Device & GPS", Icons.Default.Security, "customer_tab_device_gps"),
+    DEVICE_GPS(ROUTE_CUSTOMER_DEVICE_GPS, "Security", Icons.Default.Security, "customer_tab_device_gps"),
     ALERTS(ROUTE_CUSTOMER_ALERTS, "Alerts", Icons.Default.Notifications, "customer_tab_alerts")
 }
 
@@ -405,11 +408,19 @@ fun CustomerPortalContent(
             },
             bottomBar = {
                 if (showPortalChrome && !useRail) {
-                    NavigationBar {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        val navColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         CustomerTab.entries.forEach { tab ->
                             NavigationBarItem(
                                 selected = currentRoute == tab.route,
                                 onClick = { navigateToTab(tab) },
+                                colors = navColors,
                                 icon = {
                                     if (tab == CustomerTab.ALERTS && unreadAlerts > 0) {
                                         BadgedBox(badge = { Badge { Text(unreadAlerts.toString()) } }) {
@@ -419,7 +430,16 @@ fun CustomerPortalContent(
                                         Icon(tab.icon, contentDescription = tab.label)
                                     }
                                 },
-                                label = { Text(tab.label) },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentRoute == tab.route) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
@@ -434,11 +454,19 @@ fun CustomerPortalContent(
                     .consumeWindowInsets(padding)
             ) {
                 if (showPortalChrome && useRail) {
-                    NavigationRail {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         CustomerTab.entries.forEach { tab ->
                             NavigationRailItem(
                                 selected = currentRoute == tab.route,
                                 onClick = { navigateToTab(tab) },
+                                colors = railColors,
                                 icon = {
                                     if (tab == CustomerTab.ALERTS && unreadAlerts > 0) {
                                         BadgedBox(badge = { Badge { Text(unreadAlerts.toString()) } }) {
@@ -448,7 +476,16 @@ fun CustomerPortalContent(
                                         Icon(tab.icon, contentDescription = tab.label)
                                     }
                                 },
-                                label = { Text(tab.label) },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentRoute == tab.route) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
@@ -522,6 +559,7 @@ fun CustomerPortalContent(
                                         CustomerPaymentsTab(
                                             customer = cust,
                                             payments = payments,
+                                            shopName = businessContact.shopName,
                                             onSubmitDispute = { payment, subject, reason ->
                                                 onSubmitDispute(cust, payment, subject, reason)
                                             },
@@ -618,7 +656,7 @@ private fun CustomerOverviewTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Luxury Black Titanium & 24K Champagne Gold Contract Credit Card + Shield Pill
+        // Royal Cobalt & Midnight Slate Contract Card + Shield Pill
         item(key = "customer_black_titanium_card", contentType = "titanium_contract_card") {
             val isLocked = customer.deviceLockStatus == DeviceLockStatus.LOCKED.name
             val isReleased = customer.deviceLockStatus == DeviceLockStatus.RELEASED.name
@@ -629,14 +667,14 @@ private fun CustomerOverviewTab(
             }
             val pillColor = when {
                 isLocked -> StatusCrimsonAlert
-                isReleased -> ChampagneGold
+                isReleased -> ElectricCyan
                 else -> LuxuryEmerald
             }
 
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, GoldBorderStrong),
+                border = BorderStroke(1.dp, SlateBorderDark),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
@@ -646,7 +684,7 @@ private fun CustomerOverviewTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(BlackTitaniumGradient)
+                        .background(SlateCardGradient)
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -659,12 +697,12 @@ private fun CustomerOverviewTab(
                             Text(
                                 text = shopName.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ChampagneGold
+                                color = ElectricCyan
                             )
                             Text(
                                 text = "${customer.mobileBrand} ${customer.mobileModel}",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = CrispOffWhite,
+                                color = PlatinumWhite,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -708,15 +746,15 @@ private fun CustomerOverviewTab(
                             Text(
                                 text = "REMAINING BALANCE",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SlateMutedText
+                                color = MutedSlateDark
                             )
                             Text(
                                 text = InstallmentCalculator.formatPkr(customer.remainingBalancePkr),
                                 style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontFamily = MonoFontFamily,
+                                    fontFamily = NeoBankSansFontFamily,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = CrispOffWhite,
+                                color = PlatinumWhite,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -724,10 +762,10 @@ private fun CustomerOverviewTab(
                             Text(
                                 text = "Next Due: ${formatDateShort(customer.nextPaymentDateEpochMs)}",
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = MonoFontFamily,
+                                    fontFamily = NeoBankSansFontFamily,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = ChampagneGoldBright
+                                color = PlatinumBlueTint
                             )
                         }
 
@@ -737,53 +775,53 @@ private fun CustomerOverviewTab(
                             centerSecondary = "Paid",
                             size = 92.dp,
                             strokeWidth = 9.dp,
-                            progressColor = ChampagneGold,
-                            trackColor = Color(0xFF1F273B),
-                            centerTextColor = ChampagneGoldBright,
-                            centerSubtextColor = SlateMutedText,
+                            progressColor = CobaltBrightBlue,
+                            trackColor = Color(0xFF1E293B),
+                            centerTextColor = PlatinumWhite,
+                            centerSubtextColor = MutedSlateDark,
                             useGoldGlow = true
                         )
                     }
 
-                    HorizontalDivider(color = GoldHairlineBorder)
+                    HorizontalDivider(color = SlateBorderDark)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("MONTHLY EMI", style = MaterialTheme.typography.labelSmall, color = SlateMutedText)
+                            Text("MONTHLY EMI", style = MaterialTheme.typography.labelSmall, color = MutedSlateDark)
                             Text(
                                 text = InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr),
                                 style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = MonoFontFamily,
+                                    fontFamily = NeoBankSansFontFamily,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = CrispOffWhite,
+                                color = PlatinumWhite,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("INSTALLMENTS", style = MaterialTheme.typography.labelSmall, color = SlateMutedText)
+                            Text("INSTALLMENTS", style = MaterialTheme.typography.labelSmall, color = MutedSlateDark)
                             Text(
                                 text = "${customer.paidInstallments}/${customer.totalInstallments}",
                                 style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = MonoFontFamily,
+                                    fontFamily = NeoBankSansFontFamily,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = ChampagneGoldBright,
+                                color = PlatinumBlueTint,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("CONTRACT ID", style = MaterialTheme.typography.labelSmall, color = SlateMutedText)
+                            Text("CONTRACT ID", style = MaterialTheme.typography.labelSmall, color = MutedSlateDark)
                             Text(
                                 text = customer.customerCode,
                                 style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = MonoFontFamily,
+                                    fontFamily = NeoBankSansFontFamily,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = ChampagneGold,
+                                color = ElectricCyan,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -826,7 +864,7 @@ private fun CustomerOverviewTab(
             item(key = "customer_enable_dpc_banner", contentType = "action_banner") {
                 LuxuryGlassCard(
                     cornerRadius = 16.dp,
-                    borderColor = GoldBorderStrong
+                    borderColor = neoBankBorderColor()
                 ) {
                     Row(
                         modifier = Modifier
@@ -840,7 +878,7 @@ private fun CustomerOverviewTab(
                                 text = "Enable Device Protection",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = ChampagneGold
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = "Activate Device Admin protection for your installment agreement.",
@@ -920,11 +958,7 @@ private fun CustomerOverviewTab(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(ObsidianBg.copy(alpha = 0.94f), Color(0x990B3B2E))
-                                    )
-                                )
+                                .background(HeroPortfolioGradient.let { DeepSpaceNavy.copy(alpha = 0.85f) })
                                 .padding(16.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.CenterStart)) {
@@ -939,12 +973,12 @@ private fun CustomerOverviewTab(
                                     )
                                 } else {
                                     Surface(
-                                        color = GoldAccent,
+                                        color = CobaltBrightBlue,
                                         shape = CircleShape,
                                         modifier = Modifier.size(64.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Person, contentDescription = "Customer avatar", tint = Color(0xFF231800), modifier = Modifier.size(34.dp))
+                                            Icon(Icons.Default.Person, contentDescription = "Customer avatar", tint = Color.White, modifier = Modifier.size(34.dp))
                                         }
                                     }
                                 }
@@ -961,10 +995,10 @@ private fun CustomerOverviewTab(
                                     Text(
                                         text = "Customer ID: ${customer.customerCode}",
                                         style = MaterialTheme.typography.labelLarge.copy(
-                                            fontFamily = MonoFontFamily,
+                                            fontFamily = NeoBankSansFontFamily,
                                             fontFeatureSettings = "tnum"
                                         ),
-                                        color = GoldAccent
+                                        color = ElectricCyan
                                     )
                                 }
                             }
@@ -987,7 +1021,7 @@ private fun CustomerOverviewTab(
                         Text(
                             text = "IMEI Number: ${customer.imei1}",
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = MonoFontFamily,
+                                fontFamily = NeoBankSansFontFamily,
                                 fontFeatureSettings = "tnum"
                             )
                         )
@@ -1015,10 +1049,10 @@ private fun CustomerOverviewTab(
                             Text(
                                 text = countdownLabel,
                                 style = MaterialTheme.typography.labelLarge.copy(
-                                    fontFamily = MonoFontFamily,
+                                    fontFamily = NeoBankSansFontFamily,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = if (countdownLabel.startsWith("OVERDUE")) StatusCrimsonAlert else GoldAccent
+                                color = if (countdownLabel.startsWith("OVERDUE")) StatusCrimsonAlert else SkyCobalt
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
@@ -1063,7 +1097,7 @@ private fun CustomerOverviewTab(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, GoldHairlineBorder),
+                border = BorderStroke(1.dp, neoBankBorderColor()),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
@@ -1155,11 +1189,13 @@ private fun CustomerOverviewTab(
 private fun CustomerPaymentsTab(
     customer: CustomerRecord,
     payments: List<PaymentRecord>,
+    shopName: String = "Smart Mobile Finance",
     onSubmitDispute: (PaymentRecord?, String, String) -> Unit,
     onMessage: (String) -> Unit = {},
     onSubmitPaymentProof: ((Long, PaymentMethod, String, String, Uri?) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val haptic = rememberAppHaptic()
     var disputeTarget by remember { mutableStateOf<Pair<PaymentRecord?, String>?>(null) }
     var showUploadProofDialog by remember { mutableStateOf(false) }
 
@@ -1184,7 +1220,10 @@ private fun CustomerPaymentsTab(
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedButton(
-                        onClick = { disputeTarget = null to "Balance / Account Review" },
+                        onClick = {
+                            haptic.tap()
+                            disputeTarget = null to "Balance / Account Review"
+                        },
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("customer_dispute_btn")
@@ -1196,7 +1235,10 @@ private fun CustomerPaymentsTab(
                 }
                 if (onSubmitPaymentProof != null && customer.remainingBalancePkr > 0L) {
                     Button(
-                        onClick = { showUploadProofDialog = true },
+                        onClick = {
+                            haptic.tap()
+                            showUploadProofDialog = true
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -1243,9 +1285,10 @@ private fun CustomerPaymentsTab(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
-                                    ReportExporter.exportPaymentReceiptPdf(context, customer, p).onSuccess { file ->
-                                        val shareChooser = ReportExporter.buildShareChooserIntent(context, file, "application/pdf", "Share Official Receipt PDF")
-                                        launchActivitySafely(context, shareChooser, onMessage)
+                                    haptic.tap()
+                                    ReportExporter.exportPaymentReceiptPdf(context, customer, p, shopName).onSuccess { file ->
+                                        val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                        launchActivitySafely(context, Intent.createChooser(share, "Share Official Receipt PDF"), onMessage)
                                     }.onFailure { err ->
                                         onMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
                                     }
@@ -1259,7 +1302,10 @@ private fun CustomerPaymentsTab(
                                 Text("Receipt")
                             }
                             OutlinedButton(
-                                onClick = { disputeTarget = p to "Receipt ${p.receiptNumber} Dispute" },
+                                onClick = {
+                                    haptic.tap()
+                                    disputeTarget = p to "Receipt ${p.receiptNumber} Dispute"
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -1501,7 +1547,7 @@ private fun CustomerDeviceAndGpsTab(
         if (customer.deviceLockStatus != DeviceLockStatus.RELEASED.name) {
             item(key = "customer_security_setup_card", contentType = "security_setup") {
                 val adminReady = localDpcStatus?.isDeviceAdminActive == true || localDpcStatus?.isDeviceOwner == true
-                LuxuryGlassCard(cornerRadius = 18.dp, borderColor = GoldBorderStrong) {
+                LuxuryGlassCard(cornerRadius = 18.dp, borderColor = neoBankBorderColor()) {
                     Column(
                         modifier = Modifier
                             .padding(16.dp)
@@ -1509,7 +1555,7 @@ private fun CustomerDeviceAndGpsTab(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Security, contentDescription = null, tint = ChampagneGold)
+                            Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text("3-Step Device Protection Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         Text(
@@ -1940,7 +1986,7 @@ fun UnlinkedCustomerScreen(
                 Icon(
                     imageVector = Icons.Default.Warning,
                     contentDescription = null,
-                    tint = if (isSuspended) StatusCrimsonAlert else GoldAccent,
+                    tint = if (isSuspended) StatusCrimsonAlert else CobaltBrightBlue,
                     modifier = Modifier.size(44.dp)
                 )
                 Text(
@@ -1970,7 +2016,7 @@ fun UnlinkedCustomerScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Firebase Auth UID (for Staff/Co-Admin setup):",
+                                text = "Account ID (for Staff / Co-Admin linking):",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1981,12 +2027,12 @@ fun UnlinkedCustomerScreen(
                             )
                             TextButton(
                                 onClick = {
-                                    BusinessContactInfo.copyAccountNumber(context, "Firebase Auth UID", accountUid)
+                                    BusinessContactInfo.copyAccountNumber(context, "Account ID", accountUid)
                                     uidCopied = true
                                 },
                                 modifier = Modifier.testTag("unlinked_copy_uid_btn")
                             ) {
-                                Text(if (uidCopied) "UID Copied" else "Copy Account UID")
+                                Text(if (uidCopied) "Account ID Copied" else "Copy Account ID")
                             }
                         }
                     }

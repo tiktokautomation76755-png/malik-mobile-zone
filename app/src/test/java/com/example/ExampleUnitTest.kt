@@ -637,4 +637,54 @@ class ExampleUnitTest {
             config.webClientId
         )
     }
+
+    @Test
+    fun `ImageCompressor stripDataUriPrefix handles Data-URIs and legacy raw Base64`() {
+        val samplePayload = "SGVsbG8="
+        assertEquals(
+            samplePayload,
+            com.example.util.ImageCompressor.stripDataUriPrefix("data:image/jpeg;base64,$samplePayload")
+        )
+        assertEquals(
+            samplePayload,
+            com.example.util.ImageCompressor.stripDataUriPrefix("data:image/png;base64,$samplePayload")
+        )
+        assertEquals(
+            samplePayload,
+            com.example.util.ImageCompressor.stripDataUriPrefix("  DATA:IMAGE/WEBP;BASE64, $samplePayload ")
+        )
+        assertEquals(
+            samplePayload,
+            com.example.util.ImageCompressor.stripDataUriPrefix("  $samplePayload  ")
+        )
+        assertEquals(800, com.example.util.ImageCompressor.DEFAULT_MAX_LONGEST_EDGE_PX)
+        assertEquals(65, com.example.util.ImageCompressor.DEFAULT_INITIAL_QUALITY)
+    }
+
+    @Test
+    fun `InAppUpdateManager isMasterAppOwner restricts release manager strictly to master owner email`() {
+        assertTrue(com.example.update.InAppUpdateManager.isMasterAppOwner("malikshaheen76755@gmail.com"))
+        assertTrue(com.example.update.InAppUpdateManager.isMasterAppOwner("  MALIKSHAHEEN76755@GMAIL.COM  "))
+        assertFalse(com.example.update.InAppUpdateManager.isMasterAppOwner("other.shop.owner@gmail.com"))
+        assertFalse(com.example.update.InAppUpdateManager.isMasterAppOwner(""))
+        assertFalse(com.example.update.InAppUpdateManager.isMasterAppOwner(null))
+    }
+
+    @Test
+    fun `AppReleaseInfo supports playStoreUrl fallback and preserves apkChecksum`() {
+        val playOnlyRelease = AppReleaseInfo(
+            versionCode = 5,
+            versionName = "1.3.0",
+            apkUrl = "",
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.aistudio.smartmobilefinance.pkzmxq",
+            apkChecksum = "SHA256_URLSAFE_CHECKSUM_SAMPLE",
+            releaseNotes = "Play Store rollout",
+            forceUpdate = true
+        )
+        assertFalse(playOnlyRelease.hasValidApkUrl())
+        assertTrue(playOnlyRelease.hasValidPlayStoreUrl())
+        assertTrue(playOnlyRelease.isUpdateAvailable(currentVersionCode = 2))
+        assertFalse(playOnlyRelease.isUpdateAvailable(currentVersionCode = 5))
+        assertEquals("SHA256_URLSAFE_CHECKSUM_SAMPLE", playOnlyRelease.apkChecksum)
+    }
 }

@@ -227,7 +227,7 @@ fun Modifier.staggeredSpringEntrance(index: Int = 0): Modifier = composed {
 }
 
 /**
- * Luxury brushed champagne gold button with high-contrast midnight black text and spring press.
+ * Royal Cobalt gradient primary action button with crisp white text and spring press.
  */
 @Composable
 fun LuxuryGoldButton(
@@ -242,13 +242,11 @@ fun LuxuryGoldButton(
     val gradient = remember(isDark, enabled) {
         if (!enabled) {
             Brush.horizontalGradient(listOf(Color(0xFF475569), Color(0xFF334155)))
-        } else if (isDark) {
-            BrushedGoldGradient
         } else {
-            DeepGoldGradient
+            RoyalCobaltGradient
         }
     }
-    val textColor = if (!enabled) Color(0xFFCBD5E1) else if (isDark) RoyalMidnightBlack else Color.White
+    val textColor = if (!enabled) Color(0xFFCBD5E1) else Color.White
 
     Surface(
         modifier = modifier
@@ -259,7 +257,7 @@ fun LuxuryGoldButton(
         color = Color.Transparent,
         border = BorderStroke(
             width = 1.dp,
-            color = if (enabled) ChampagneGoldBright.copy(alpha = 0.45f) else Color.Transparent
+            color = if (enabled) CobaltBrightBlue.copy(alpha = 0.45f) else Color.Transparent
         )
     ) {
         Box(
@@ -280,14 +278,14 @@ fun LuxuryGoldButton(
 }
 
 /**
- * Frosted carbon glass / warm pearl card with subtle 1.dp champagne gold hairline border.
+ * Frosted Midnight Slate / Pure White card with subtle 1.dp border.
  */
 @Composable
 fun LuxuryGlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 20.dp,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = luxuryGoldBorderColor(),
+    borderColor: Color = neoBankBorderColor(),
     content: @Composable () -> Unit
 ) {
     Surface(
@@ -300,7 +298,7 @@ fun LuxuryGlassCard(
 }
 
 /**
- * TopAppBar Dark / Light luxury theme toggle button.
+ * TopAppBar Dark / Light theme toggle button.
  */
 @Composable
 fun ThemeToggleIconButton(
@@ -322,7 +320,7 @@ fun ThemeToggleIconButton(
 }
 
 /**
- * Animated circular progress ring with optional glowing champagne gold halo.
+ * Animated circular progress ring with optional glowing Royal Cobalt & Cyan halo.
  */
 @Composable
 fun AnimatedCircularProgressRing(
@@ -370,7 +368,7 @@ fun AnimatedCircularProgressRing(
             )
             if (useGoldGlow && animatedProgress > 0.01f) {
                 drawArc(
-                    color = ChampagneGold.copy(alpha = 0.25f),
+                    color = ElectricCyan.copy(alpha = 0.24f),
                     startAngle = -90f,
                     sweepAngle = 360f * animatedProgress,
                     useCenter = false,
@@ -380,7 +378,7 @@ fun AnimatedCircularProgressRing(
                 )
                 drawArc(
                     brush = Brush.sweepGradient(
-                        listOf(ChampagneGold, ChampagneGoldBright, ChampagneGold)
+                        listOf(RoyalCobaltBlue, ElectricCyan, SkyCobalt)
                     ),
                     startAngle = -90f,
                     sweepAngle = 360f * animatedProgress,
@@ -405,7 +403,7 @@ fun AnimatedCircularProgressRing(
             Text(
                 text = centerPrimary,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = MonoFontFamily,
+                    fontFamily = NeoBankSansFontFamily,
                     fontFeatureSettings = "tnum"
                 ),
                 fontWeight = FontWeight.Bold,

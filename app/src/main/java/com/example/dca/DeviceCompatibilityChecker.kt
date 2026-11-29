@@ -89,12 +89,12 @@ object DeviceCompatibilityChecker {
                     "Supported uninstall block & clean remote relinquish/release"
                 ),
                 limitations = listOf(
-                    "Hardware anti-reset lock requires commercial Knox Guard licenses (~$4-$6/device) uploaded by an authorized Samsung reseller.",
-                    "Free Android Enterprise QR mode works without Knox licensing after factory reset, but can be reset via Recovery/Odin without KME."
+                    "Hardware anti-reset lock requires an active Samsung Knox Guard enterprise license uploaded by an authorized distributor.",
+                    "Built-in Android Enterprise QR protection works directly without extra license fees."
                 ),
                 externalRequirements = listOf(
-                    "Samsung Knox Partner Portal approval + authorized Pakistan reseller IMEI upload for Knox Guard/KME.",
-                    "Or factory-reset 6-tap QR provisioning for free Android Enterprise Device Owner mode."
+                    "Samsung Knox Partner Portal approval + authorized distributor IMEI upload for hardware protection.",
+                    "Or factory-reset 6-tap QR provisioning for built-in Device Protection mode."
                 )
             )
 
