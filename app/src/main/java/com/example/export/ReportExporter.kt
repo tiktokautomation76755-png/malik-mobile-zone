@@ -540,7 +540,10 @@ object ReportExporter {
 
     private fun decodeDocumentBitmapForPdf(rawOrUrl: String, maxEdge: Int): Bitmap? {
         if (rawOrUrl.isBlank()) return null
-        if (!ImageCompressor.isHttpUrl(rawOrUrl)) {
+        val trimmed = rawOrUrl.trim()
+        val isHttpUrl = trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        if (!isHttpUrl) {
             return ImageCompressor.decodeBase64ToBitmap(rawOrUrl, maxEdge)
         }
         return runCatching {
