@@ -58,10 +58,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -129,9 +131,11 @@ import com.example.data.model.AppNotification
 import com.example.data.model.CustomerDocType
 import com.example.data.model.CustomerDocument
 import com.example.data.model.CustomerRecord
+import com.example.data.model.DcaProviderType
 import com.example.data.model.DeviceLockStatus
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.KhataEntryType
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
 import com.example.dca.DeviceControlManager
@@ -181,6 +185,7 @@ import com.example.ui.theme.SlateCardGradient
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.TealEmerald
 import com.example.ui.theme.ThemeToggleIconButton
 import com.example.ui.theme.neoBankBorderColor
 import com.example.ui.theme.rememberAppHaptic
@@ -559,6 +564,7 @@ fun CustomerPortalContent(
                                         CustomerPaymentsTab(
                                             customer = cust,
                                             payments = payments,
+                                            notifications = notifications,
                                             shopName = businessContact.shopName,
                                             onSubmitDispute = { payment, subject, reason ->
                                                 onSubmitDispute(cust, payment, subject, reason)
@@ -700,10 +706,17 @@ private fun CustomerOverviewTab(
                                 color = ElectricCyan
                             )
                             Text(
-                                text = "${customer.mobileBrand} ${customer.mobileModel}",
+                                text = customer.fullName,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = PlatinumWhite,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${customer.mobileBrand} ${customer.mobileModel}".trim(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PlatinumBlueTint,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -985,7 +998,7 @@ private fun CustomerOverviewTab(
                                 Spacer(Modifier.width(14.dp))
                                 Column {
                                     Text(
-                                        text = customer.fullName,
+                                        text = "Holder: ${customer.fullName}",
                                         style = MaterialTheme.typography.titleLarge,
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
@@ -1189,6 +1202,7 @@ private fun CustomerOverviewTab(
 private fun CustomerPaymentsTab(
     customer: CustomerRecord,
     payments: List<PaymentRecord>,
+    notifications: List<AppNotification> = emptyList(),
     shopName: String = "Smart Mobile Finance",
     onSubmitDispute: (PaymentRecord?, String, String) -> Unit,
     onMessage: (String) -> Unit = {},
@@ -1199,6 +1213,15 @@ private fun CustomerPaymentsTab(
     var disputeTarget by remember { mutableStateOf<Pair<PaymentRecord?, String>?>(null) }
     var showUploadProofDialog by remember { mutableStateOf(false) }
 
+    val udhaarEntries = remember(notifications) {
+        notifications
+            .filter { it.category == "KHATA_UDHAAR" }
+            .mapNotNull { InstallmentCalculator.parseUdhaarPayload(it.message) }
+    }
+    val khataTimeline = remember(customer, payments, udhaarEntries) {
+        InstallmentCalculator.buildKhataTimeline(customer, payments, udhaarEntries)
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1207,7 +1230,7 @@ private fun CustomerPaymentsTab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "customer_payments_header", contentType = "section_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1233,26 +1256,127 @@ private fun CustomerPaymentsTab(
                         Text("Dispute")
                     }
                 }
-                if (onSubmitPaymentProof != null && customer.remainingBalancePkr > 0L) {
-                    Button(
-                        onClick = {
-                            haptic.tap()
-                            showUploadProofDialog = true
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("customer_upload_proof_btn"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Upload Payment Receipt Proof")
+
+                // Customer DigiKhata Summary Card
+                LuxuryGlassCard(cornerRadius = 18.dp) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text("Total Sale", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = InstallmentCalculator.formatPkr(customer.totalPricePkr),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = TealEmerald.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text("Total Jama", style = MaterialTheme.typography.labelSmall, color = TealEmerald)
+                                    Text(
+                                        text = InstallmentCalculator.formatPkr(customer.totalPaidPkr),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = TealEmerald,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = if (customer.remainingBalancePkr > 0L) StatusCrimsonAlert.copy(alpha = 0.12f) else TealEmerald.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                val baqiColor = if (customer.remainingBalancePkr > 0L) StatusCrimsonAlert else TealEmerald
+                                Column(Modifier.padding(10.dp)) {
+                                    Text("Net Baqi", style = MaterialTheme.typography.labelSmall, color = baqiColor)
+                                    Text(
+                                        text = InstallmentCalculator.formatPkr(customer.remainingBalancePkr),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = baqiColor,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    haptic.tap()
+                                    ReportExporter.exportCustomerKhataPdf(
+                                        context = context,
+                                        shopName = shopName,
+                                        customer = customer,
+                                        timelineRows = khataTimeline
+                                    ).onSuccess { file ->
+                                        val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                        launchActivitySafely(context, Intent.createChooser(share, "Share Khata PDF"), onMessage)
+                                    }.onFailure { err ->
+                                        onMessage(err.localizedMessage ?: "Failed generating Khata PDF.")
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("customer_khata_pdf_btn")
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Khata PDF", maxLines = 1)
+                            }
+                            if (onSubmitPaymentProof != null && customer.remainingBalancePkr > 0L) {
+                                Button(
+                                    onClick = {
+                                        haptic.tap()
+                                        showUploadProofDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.4f)
+                                        .height(48.dp)
+                                        .testTag("customer_upload_proof_btn"),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Upload Payment Proof", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        if (payments.isEmpty()) {
+        if (payments.isEmpty() && udhaarEntries.isEmpty()) {
             item(key = "customer_payments_empty", contentType = "empty_state") {
                 LuxuryGlassCard(cornerRadius = 16.dp) {
                     Column(Modifier.padding(18.dp)) {
@@ -1260,29 +1384,89 @@ private fun CustomerPaymentsTab(
                     }
                 }
             }
-        } else {
-            items(
-                items = payments,
-                key = { it.id },
-                contentType = { "payment_ledger_item" }
-            ) { p ->
-                LuxuryGlassCard(cornerRadius = 16.dp) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${p.receiptNumber} • Installment #${p.installmentNumber}", fontWeight = FontWeight.Bold)
-                            StatusPill(p.verificationStatus, statusColorFor(p.verificationStatus))
+        }
+        items(
+            items = khataTimeline,
+            key = { it.id },
+            contentType = { "khata_ledger_item" }
+        ) { row ->
+            val p = row.paymentRecord
+            val entryColor = when (row.type) {
+                KhataEntryType.JAMA -> TealEmerald
+                KhataEntryType.UDHAAR -> StatusCrimsonAlert
+                KhataEntryType.SALE_OPENING -> MaterialTheme.colorScheme.onSurface
+            }
+            val signPrefix = when (row.type) {
+                KhataEntryType.JAMA -> "- "
+                KhataEntryType.UDHAAR -> "+ "
+                KhataEntryType.SALE_OPENING -> ""
+            }
+            LuxuryGlassCard(cornerRadius = 16.dp) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(row.title, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = row.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatDateTime(row.timestampEpochMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text(
-                            text = "${InstallmentCalculator.formatPkr(p.amountPkr)} via ${PaymentMethod.fromRaw(p.paymentMethod).label}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (p.referenceNumber.isNotBlank()) {
-                            Text("Ref: ${p.referenceNumber}", style = MaterialTheme.typography.bodyMedium)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "$signPrefix${InstallmentCalculator.formatPkr(row.amountPkr)}",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = NeoBankSansFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = entryColor,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Baqi: ${InstallmentCalculator.formatPkr(row.runningBalancePkr)}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = NeoBankSansFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text(formatDateTime(p.paidAtEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    }
+                    if (p != null) {
+                        StatusPill(p.verificationStatus, statusColorFor(p.verificationStatus))
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (row.type != KhataEntryType.SALE_OPENING) {
+                            OutlinedButton(
+                                onClick = {
+                                    haptic.tap()
+                                    ReportExporter.exportDigitalParchiImage(context, shopName, customer, row).onSuccess { file ->
+                                        val share = ReportExporter.buildShareFileIntent(context, file, "image/png")
+                                        launchActivitySafely(context, Intent.createChooser(share, "Share Parchi"), onMessage)
+                                    }.onFailure { err ->
+                                        onMessage(err.localizedMessage ?: "Failed generating Parchi.")
+                                    }
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Share Parchi", maxLines = 1)
+                            }
+                        }
+                        if (p != null) {
                             OutlinedButton(
                                 onClick = {
                                     haptic.tap()
@@ -1293,13 +1477,11 @@ private fun CustomerPaymentsTab(
                                         onMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
                                     }
                                 },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
+                                modifier = Modifier.height(48.dp)
                             ) {
                                 Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Receipt")
+                                Text("Receipt", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -1307,13 +1489,12 @@ private fun CustomerPaymentsTab(
                                     disputeTarget = p to "Receipt ${p.receiptNumber} Dispute"
                                 },
                                 modifier = Modifier
-                                    .weight(1f)
                                     .height(48.dp)
                                     .testTag("dispute_payment_${p.receiptNumber}")
                             ) {
                                 Icon(Icons.Default.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Review")
+                                Text("Review", maxLines = 1)
                             }
                         }
                     }
@@ -1609,18 +1790,18 @@ private fun CustomerDeviceAndGpsTab(
             LuxuryGlassCard(cornerRadius = 18.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Device Control & Enterprise Status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Device Protection & Security Status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         IconButton(onClick = onRefreshDpc) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh DPC status")
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh device protection status")
                         }
                     }
                     SummaryRow("Account Status", customer.deviceLockStatus)
-                    SummaryRow("Enrollment Status", customer.enrollmentStatus)
-                    SummaryRow("DCA Provider", customer.dcaProvider)
+                    SummaryRow("Protection Status", customer.enrollmentStatus)
+                    SummaryRow("Protection Mode", DcaProviderType.fromRaw(customer.dcaProvider).label)
                     SummaryRow("Compatibility Tier", customer.compatibilityTier)
                     if (localDpcStatus != null) {
                         SummaryRow("This Handset", "${localDpcStatus.manufacturer} ${localDpcStatus.model} (Android ${localDpcStatus.androidRelease})")
-                        SummaryRow("Device Owner Mode", if (localDpcStatus.isDeviceOwner) "Active (Full DPC)" else "Not Provisioned")
+                        SummaryRow("Device Owner Mode", if (localDpcStatus.isDeviceOwner) "Active (Full Protection)" else "Standard")
                         SummaryRow("Device Admin Policy", if (localDpcStatus.isDeviceAdminActive) "Active" else "Inactive")
                         SummaryRow("Uninstall Protection", if (localDpcStatus.isUninstallBlocked) "Blocked" else "Standard")
                         SummaryRow("Factory Reset Block", if (localDpcStatus.isFactoryResetBlocked) "Enforced" else "Standard")

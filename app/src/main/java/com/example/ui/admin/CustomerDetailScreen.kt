@@ -1,13 +1,16 @@
 package com.example.ui.admin
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,10 +30,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
@@ -40,6 +46,8 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +55,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
@@ -62,6 +72,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,19 +83,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AuditLog
 import com.example.data.model.CustomerDocType
 import com.example.data.model.CustomerDocument
 import com.example.data.model.CustomerRecord
+import com.example.data.model.DcaProviderType
 import com.example.data.model.DeviceConditionType
 import com.example.data.model.DeviceLockStatus
+import com.example.data.model.EnrollmentMethod
+import com.example.data.model.EnrollmentStatus
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.KhataEntryType
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentRecord
@@ -102,11 +119,17 @@ import com.example.ui.components.formatDateShort
 import com.example.ui.components.formatDateTime
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
+import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.TealEmerald
 import com.example.ui.theme.rememberAppHaptic
+import com.example.util.SimSmsHelper
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -153,7 +176,10 @@ fun CustomerDetailScreen(
     onActionMessage: (String) -> Unit = {},
     shopName: String = "Smart Mobile Finance",
     onRecordPaymentDetailed: ((Long, PaymentMethod, String, String, Boolean, Long, Boolean) -> Unit)? = null,
-    onClearTamperAlert: () -> Unit = {}
+    onClearTamperAlert: () -> Unit = {},
+    auditLogs: List<AuditLog> = emptyList(),
+    onRecordKhataPayment: ((Long, Long, PaymentMethod, String, String, Boolean, Long, Boolean, Uri?) -> Unit)? = null,
+    onAddUdhaarCharge: ((Long, Long, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = rememberAppHaptic()
@@ -162,6 +188,9 @@ fun CustomerDetailScreen(
     }
 
     var showPaymentDialog by remember { mutableStateOf(false) }
+    var showUdhaarDialog by remember { mutableStateOf(false) }
+    var showSimSmsDialog by remember { mutableStateOf(false) }
+    var pendingSmsText by remember { mutableStateOf("") }
     var showEditDialog by remember { mutableStateOf(false) }
     var showEditDeviceDialog by remember { mutableStateOf(false) }
     var showEditPlanDialog by remember { mutableStateOf(false) }
@@ -171,6 +200,40 @@ fun CustomerDetailScreen(
     var showCorrectDialog by remember { mutableStateOf<PaymentRecord?>(null) }
     var previewKycDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingKycDocType by remember { mutableStateOf(CustomerDocType.CUSTOMER_PHOTO) }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (pendingSmsText.isNotBlank()) {
+            if (granted) {
+                SimSmsHelper.sendDirectSimSms(context, customer.primaryPhone, pendingSmsText)
+                    .onSuccess { onActionMessage("SMS Vasooli sent via SIM to ${customer.primaryPhone}") }
+                    .onFailure {
+                        launchActivitySafely(
+                            context,
+                            SimSmsHelper.buildSmsComposerIntent(customer.primaryPhone, pendingSmsText),
+                            onActionMessage
+                        )
+                    }
+            } else {
+                launchActivitySafely(
+                    context,
+                    SimSmsHelper.buildSmsComposerIntent(customer.primaryPhone, pendingSmsText),
+                    onActionMessage
+                )
+            }
+            pendingSmsText = ""
+        }
+    }
+
+    val udhaarEntries = remember(auditLogs) {
+        auditLogs
+            .filter { it.entityType == "KHATA_UDHAAR" && it.entityId == customer.id }
+            .mapNotNull { InstallmentCalculator.parseUdhaarPayload(it.summary) }
+    }
+    val khataTimeline = remember(customer, payments, udhaarEntries) {
+        InstallmentCalculator.buildKhataTimeline(customer, payments, udhaarEntries)
+    }
 
     val kycPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -320,6 +383,17 @@ fun CustomerDetailScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("WhatsApp", maxLines = 1)
                         }
+                        OutlinedButton(
+                            onClick = {
+                                haptic.tap()
+                                showSimSmsDialog = true
+                            },
+                            modifier = Modifier.height(48.dp).testTag("detail_sim_sms_btn")
+                        ) {
+                            Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("SIM SMS", maxLines = 1)
+                        }
                     }
                     Text("Portal Email: ${customer.customerEmail}", style = MaterialTheme.typography.bodyMedium)
                     Text("Address: ${customer.address}", style = MaterialTheme.typography.bodyMedium)
@@ -347,43 +421,162 @@ fun CustomerDetailScreen(
                 }
             }
 
-            // Financial Ledger & Installment Plan Card
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Installment Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    DetailLine("Total Price", InstallmentCalculator.formatPkr(customer.totalPricePkr))
+            // DigiKhata Summary + 2-Button Khata Controls
+            LuxuryGlassCard(cornerRadius = 20.dp) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Digital Khata Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("Total Sale", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = InstallmentCalculator.formatPkr(customer.totalPricePkr),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = TealEmerald.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("Total Jama", style = MaterialTheme.typography.labelSmall, color = TealEmerald)
+                                Text(
+                                    text = InstallmentCalculator.formatPkr(customer.totalPaidPkr),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = TealEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (customer.remainingBalancePkr > 0L) StatusCrimsonAlert.copy(alpha = 0.12f) else TealEmerald.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val baqiColor = if (customer.remainingBalancePkr > 0L) StatusCrimsonAlert else TealEmerald
+                            Column(Modifier.padding(10.dp)) {
+                                Text("Net Baqi", style = MaterialTheme.typography.labelSmall, color = baqiColor)
+                                Text(
+                                    text = InstallmentCalculator.formatPkr(customer.remainingBalancePkr),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = baqiColor,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // 2-Button DigiKhata Action Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                haptic.tap()
+                                showPaymentDialog = true
+                            },
+                            enabled = !isBusy && customer.remainingBalancePkr > 0L,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = TealEmerald,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("detail_record_payment_btn")
+                        ) {
+                            Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("+ Jama Karein", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                haptic.tap()
+                                showUdhaarDialog = true
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = StatusCrimsonAlert,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("detail_add_udhaar_btn")
+                        ) {
+                            Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("+ Udhaar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    HorizontalDivider()
                     DetailLine("Down Payment", InstallmentCalculator.formatPkr(customer.downPaymentPkr))
-                    DetailLine("Total Paid", InstallmentCalculator.formatPkr(customer.totalPaidPkr))
-                    DetailLine("Remaining Balance", InstallmentCalculator.formatPkr(customer.remainingBalancePkr))
                     DetailLine("Monthly Installment", InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr))
                     DetailLine("Installments", "${customer.paidInstallments} paid / ${customer.remainingInstallments()} remaining (of ${customer.totalInstallments})")
                     DetailLine("Due Day / Grace", "Day ${customer.dueDayOfMonth} • ${customer.gracePeriodDays} grace days")
                     DetailLine("Next Payment Date", formatDateShort(customer.nextPaymentDateEpochMs))
                     DetailLine("Final Payment Date", formatDateShort(customer.finalPaymentDateEpochMs))
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { showPaymentDialog = true },
-                            enabled = !isBusy && customer.remainingBalancePkr > 0L,
-                            modifier = Modifier.height(48.dp).testTag("detail_record_payment_btn")
-                        ) {
-                            Icon(Icons.Default.Payments, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Add Payment", maxLines = 1)
-                        }
+                    Spacer(Modifier.height(4.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(
                             onClick = {
                                 haptic.tap()
                                 onSendReminder()
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.height(48.dp)
+                            modifier = Modifier.weight(1f).height(48.dp)
                         ) {
                             Text("Send Reminder", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                haptic.tap()
+                                ReportExporter.exportCustomerKhataPdf(
+                                    context = context,
+                                    shopName = shopName,
+                                    customer = customer,
+                                    timelineRows = khataTimeline
+                                ).onSuccess { file ->
+                                    val share = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                    launchActivitySafely(context, Intent.createChooser(share, "Share Khata PDF"), onActionMessage)
+                                }.onFailure { err ->
+                                    onActionMessage(err.localizedMessage ?: "Failed generating Khata PDF.")
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_khata_pdf_btn")
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Khata PDF", maxLines = 1)
                         }
                     }
                     OutlinedButton(
@@ -473,10 +666,10 @@ fun CustomerDetailScreen(
                         }
                         StatusPill(accessLabel, accessColor)
                     }
-                    DetailLine("Google Sign-In Email", customer.customerEmail)
+                    DetailLine("Sign-In Email", customer.customerEmail)
                     DetailLine(
-                        "Bound Google UID",
-                        if (customer.customerUid.isNotBlank()) "Linked (${customer.customerUid.take(10)}...)" else "Awaiting First Sign-In"
+                        "Portal Account",
+                        if (customer.customerUid.isNotBlank()) "Linked" else "Awaiting First Sign-In"
                     )
                     OutlinedButton(
                         onClick = { showManageLoginDialog = true },
@@ -493,12 +686,12 @@ fun CustomerDetailScreen(
                 }
             }
 
-            // Device Control (DCA) Card
+            // Device Protection & Lock Card
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Device Control (DCA)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Device Protection & Lock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        "Provider: ${customer.dcaProvider} • Method: ${customer.enrollmentMethod} • Enrollment: ${customer.enrollmentStatus}",
+                        "Protection: ${DcaProviderType.fromRaw(customer.dcaProvider).label} • Setup: ${EnrollmentMethod.fromRaw(customer.enrollmentMethod).label} • ${EnrollmentStatus.fromRaw(customer.enrollmentStatus).label}",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -652,26 +845,112 @@ fun CustomerDetailScreen(
                 }
             }
 
-            // Payment History
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Payment History (${payments.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (payments.isEmpty()) {
-                        Text("No installment payments recorded yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        payments.forEach { p ->
-                            HorizontalDivider()
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${p.receiptNumber} • #${p.installmentNumber}", fontWeight = FontWeight.Bold)
-                                    StatusPill(p.verificationStatus, statusColorFor(p.verificationStatus))
+            // Chronological Running-Balance DigiKhata Timeline
+            LuxuryGlassCard(cornerRadius = 20.dp) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "DigiKhata Ledger (${payments.size} Payments)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        StatusPill(
+                            label = "Baqi ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}",
+                            color = if (customer.remainingBalancePkr > 0L) StatusCrimsonAlert else TealEmerald
+                        )
+                    }
+                    khataTimeline.forEach { row ->
+                        val p = row.paymentRecord
+                        val entryColor = when (row.type) {
+                            KhataEntryType.JAMA -> TealEmerald
+                            KhataEntryType.UDHAAR -> StatusCrimsonAlert
+                            KhataEntryType.SALE_OPENING -> MaterialTheme.colorScheme.onSurface
+                        }
+                        val signPrefix = when (row.type) {
+                            KhataEntryType.JAMA -> "- "
+                            KhataEntryType.UDHAAR -> "+ "
+                            KhataEntryType.SALE_OPENING -> ""
+                        }
+                        HorizontalDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = row.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = row.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = formatDateTime(row.timestampEpochMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                Text("${InstallmentCalculator.formatPkr(p.amountPkr)} via ${p.paymentMethod} (${p.referenceNumber.ifBlank { "Cash" }})")
-                                Text(formatDateTime(p.paidAtEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "$signPrefix${InstallmentCalculator.formatPkr(row.amountPkr)}",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = entryColor,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Baqi: ${InstallmentCalculator.formatPkr(row.runningBalancePkr)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (row.type != KhataEntryType.SALE_OPENING) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptic.tap()
+                                            ReportExporter.exportDigitalParchiImage(
+                                                context = context,
+                                                shopName = shopName,
+                                                customer = customer,
+                                                row = row
+                                            ).onSuccess { file ->
+                                                val share = ReportExporter.buildShareFileIntent(context, file, "image/png")
+                                                launchActivitySafely(
+                                                    context,
+                                                    Intent.createChooser(share, "Share Digital Parchi"),
+                                                    onActionMessage
+                                                )
+                                            }.onFailure { err ->
+                                                onActionMessage(err.localizedMessage ?: "Failed creating Parchi image.")
+                                            }
+                                        },
+                                        modifier = Modifier.height(48.dp).testTag("khata_share_parchi_${row.id}")
+                                    ) {
+                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Share Parchi", maxLines = 1)
+                                    }
+                                }
+                                if (p != null) {
                                     if (p.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name) {
                                         FilledTonalButton(
                                             onClick = {
@@ -786,6 +1065,85 @@ fun CustomerDetailScreen(
                 } else {
                     onRecordPayment(amt, method, ref, notes, verify)
                 }
+            },
+            onConfirmKhata = if (onRecordKhataPayment != null) {
+                { amt, paidAt, method, ref, notes, verify, lateFee, isPartial, proofUri ->
+                    showPaymentDialog = false
+                    onRecordKhataPayment(amt, paidAt, method, ref, notes, verify, lateFee, isPartial, proofUri)
+                }
+            } else null
+        )
+    }
+
+    if (showUdhaarDialog) {
+        AddUdhaarChargeDialog(
+            onDismiss = { showUdhaarDialog = false },
+            onConfirm = { amt, chargeDate, reason ->
+                showUdhaarDialog = false
+                if (onAddUdhaarCharge != null) {
+                    onAddUdhaarCharge(amt, chargeDate, reason)
+                } else {
+                    onActionMessage("Udhaar entry recorded.")
+                }
+            }
+        )
+    }
+
+    if (showSimSmsDialog) {
+        val defaultSms = remember(customer, shopName) {
+            SimSmsHelper.buildKhataReminderSms(
+                shopName = shopName,
+                customerName = customer.fullName,
+                remainingPkr = customer.remainingBalancePkr,
+                dueDateLabel = formatDateShort(customer.nextPaymentDateEpochMs)
+            )
+        }
+        var smsBody by remember { mutableStateOf(defaultSms) }
+        AlertDialog(
+            onDismissRequest = { showSimSmsDialog = false },
+            modifier = Modifier.testTag("sim_sms_vasooli_dialog"),
+            title = { Text("Send SIM SMS Vasooli") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Send offline SMS reminder directly to ${customer.primaryPhone}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = smsBody,
+                        onValueChange = { smsBody = it },
+                        label = { Text("SMS Message") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSimSmsDialog = false
+                        val textToSend = smsBody.trim().ifBlank { defaultSms }
+                        if (SimSmsHelper.hasSendSmsPermission(context)) {
+                            SimSmsHelper.sendDirectSimSms(context, customer.primaryPhone, textToSend)
+                                .onSuccess { onActionMessage("SMS Vasooli sent via SIM to ${customer.primaryPhone}") }
+                                .onFailure {
+                                    launchActivitySafely(
+                                        context,
+                                        SimSmsHelper.buildSmsComposerIntent(customer.primaryPhone, textToSend),
+                                        onActionMessage
+                                    )
+                                }
+                        } else {
+                            pendingSmsText = textToSend
+                            smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_send_sim_sms_btn")
+                ) { Text("Send SMS") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSimSmsDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -1386,13 +1744,15 @@ private fun DetailLine(label: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecordPaymentDialog(
     defaultAmount: Long,
     onDismiss: () -> Unit,
     onConfirm: (Long, PaymentMethod, String, String, Boolean) -> Unit,
     maxAmountPkr: Long? = null,
-    onConfirmDetailed: ((Long, PaymentMethod, String, String, Boolean, Long, Boolean) -> Unit)? = null
+    onConfirmDetailed: ((Long, PaymentMethod, String, String, Boolean, Long, Boolean) -> Unit)? = null,
+    onConfirmKhata: ((Long, Long, PaymentMethod, String, String, Boolean, Long, Boolean, Uri?) -> Unit)? = null
 ) {
     var amountText by remember { mutableStateOf(defaultAmount.toString()) }
     var lateFeeText by remember { mutableStateOf("0") }
@@ -1401,11 +1761,48 @@ fun RecordPaymentDialog(
     var reference by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var verifyNow by remember { mutableStateOf(true) }
+    var paidDateEpochMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var receiptProofUri by remember { mutableStateOf<Uri?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val proofPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) receiptProofUri = uri
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = paidDateEpochMs)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { utcMillis ->
+                            paidDateEpochMs = Instant.ofEpochMilli(utcMillis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                                .atTime(10, 0)
+                                .atZone(ZoneId.systemDefault())
+                                .toInstant()
+                                .toEpochMilli()
+                        }
+                        showDatePicker = false
+                    }
+                ) { Text("Select") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Record Installment Payment") },
+        title = { Text("Jama Karein (Receive Payment)") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1421,6 +1818,14 @@ fun RecordPaymentDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Date: ${formatDateShort(paidDateEpochMs)}", maxLines = 1)
+                }
                 OutlinedTextField(
                     value = lateFeeText,
                     onValueChange = { lateFeeText = it.filter { ch -> ch.isDigit() } },
@@ -1451,7 +1856,17 @@ fun RecordPaymentDialog(
                     }
                 }
                 OutlinedTextField(value = reference, onValueChange = { reference = it }, label = { Text("Transaction Ref / IBFT / Wallet ID") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Note / Description") }, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(
+                    onClick = {
+                        proofPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (receiptProofUri != null) "Receipt Photo Attached (Change)" else "Attach Receipt Photo (Optional)")
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = verifyNow, onClick = { verifyNow = true }, label = { Text("Verify Now") })
                     FilterChip(selected = !verifyNow, onClick = { verifyNow = false }, label = { Text("Pending Verify") })
@@ -1469,11 +1884,133 @@ fun RecordPaymentDialog(
                     amt <= 0L -> errorMsg = "Enter a payment amount greater than zero."
                     maxAmountPkr != null && amt > maxAmountPkr ->
                         errorMsg = "Amount cannot exceed remaining balance (${InstallmentCalculator.formatPkr(maxAmountPkr)})."
+                    onConfirmKhata != null -> onConfirmKhata(
+                        amt,
+                        paidDateEpochMs,
+                        method,
+                        reference,
+                        notes,
+                        verifyNow,
+                        lateFee,
+                        isPartialPayment,
+                        receiptProofUri
+                    )
                     onConfirmDetailed != null -> onConfirmDetailed(amt, method, reference, notes, verifyNow, lateFee, isPartialPayment)
                     else -> onConfirm(amt, method, reference, notes, verifyNow)
                 }
             }) { Text("Save Payment") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun AddUdhaarChargeDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long, String) -> Unit
+) {
+    var amountText by remember { mutableStateOf("") }
+    var reasonText by remember { mutableStateOf("") }
+    var chargeDateEpochMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = chargeDateEpochMs)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { utcMillis ->
+                            chargeDateEpochMs = Instant.ofEpochMilli(utcMillis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                                .atTime(10, 0)
+                                .atZone(ZoneId.systemDefault())
+                                .toInstant()
+                                .toEpochMilli()
+                        }
+                        showDatePicker = false
+                    }
+                ) { Text("Select") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("add_udhaar_dialog"),
+        title = { Text("Add Udhaar / Extra Charge") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = {
+                        amountText = it.filter(Char::isDigit)
+                        errorMsg = null
+                    },
+                    label = { Text("Charge Amount (PKR) *") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("udhaar_amount_input")
+                )
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Date: ${formatDateShort(chargeDateEpochMs)}", maxLines = 1)
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Late Fee", "Screen Repair", "Charger / Accessories").forEach { preset ->
+                        FilterChip(
+                            selected = reasonText == preset,
+                            onClick = { reasonText = preset; errorMsg = null },
+                            label = { Text(preset) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = reasonText,
+                    onValueChange = { reasonText = it; errorMsg = null },
+                    label = { Text("Reason / Note *") },
+                    modifier = Modifier.fillMaxWidth().testTag("udhaar_reason_input")
+                )
+                errorMsg?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amt = amountText.toLongOrNull() ?: 0L
+                    when {
+                        amt <= 0L -> errorMsg = "Enter charge amount greater than zero."
+                        reasonText.trim().length < 2 -> errorMsg = "Enter reason or select a quick tag."
+                        else -> onConfirm(amt, chargeDateEpochMs, reasonText.trim())
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = StatusCrimsonAlert),
+                modifier = Modifier.testTag("confirm_add_udhaar_btn")
+            ) { Text("Save Udhaar") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
     )
 }

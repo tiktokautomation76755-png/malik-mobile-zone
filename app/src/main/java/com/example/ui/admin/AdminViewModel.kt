@@ -860,6 +860,102 @@ class AdminViewModel(
         }
     }
 
+    fun recordKhataPayment(
+        context: Context,
+        customer: CustomerRecord,
+        amountPkr: Long,
+        paidAtEpochMs: Long,
+        method: PaymentMethod,
+        reference: String,
+        notes: String,
+        verifyImmediately: Boolean,
+        lateFeePkr: Long = 0L,
+        isPartialPayment: Boolean = false,
+        receiptProofUri: Uri? = null
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val effectiveTime = paidAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val receiptNo = "RCPT-${System.currentTimeMillis().toString().takeLast(7)}"
+            val proofBase64 = receiptProofUri?.let { uri ->
+                runCatching { repository.compressImageUriToBase64(context, uri) }.getOrNull()
+            }
+            val res = repository.recordInstallmentPayment(
+                customer = customer,
+                amountPkr = amountPkr,
+                method = method,
+                referenceNumber = reference,
+                notes = notes,
+                verifyImmediately = verifyImmediately,
+                receiptNoOverride = receiptNo,
+                lateFeePkr = lateFeePkr,
+                isPartialPayment = isPartialPayment,
+                paidAtEpochMs = effectiveTime,
+                receiptProofBase64 = proofBase64
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                if (proofBase64 != null) {
+                    loadCustomerDocuments(customer.id)
+                }
+                if (verifyImmediately) {
+                    val projected = InstallmentCalculator.applyVerifiedPaymentMath(
+                        totalPricePkr = customer.totalPricePkr,
+                        downPaymentPkr = customer.downPaymentPkr,
+                        currentTotalPaidPkr = customer.totalPaidPkr,
+                        currentRemainingBalancePkr = customer.remainingBalancePkr,
+                        currentPaidInstallments = customer.paidInstallments,
+                        totalInstallments = customer.totalInstallments,
+                        dueDayOfMonth = customer.dueDayOfMonth,
+                        currentNextPaymentDateEpochMs = customer.nextPaymentDateEpochMs,
+                        paymentAmountPkr = amountPkr,
+                        nowEpochMs = effectiveTime,
+                        isPartialPayment = isPartialPayment
+                    )
+                    _latestPaymentReceipt.value = PaymentReceiptSummary(
+                        shopName = businessContactState.value.shopName.ifBlank { "Smart Mobile Finance" },
+                        customerName = customer.fullName,
+                        customerPhone = customer.primaryPhone,
+                        mobileDevice = "${customer.mobileBrand} ${customer.mobileModel}".trim(),
+                        paidAmountPkr = amountPkr,
+                        remainingBalancePkr = (projected["remainingBalancePkr"] as? Long)
+                            ?: (customer.remainingBalancePkr - amountPkr).coerceAtLeast(0L),
+                        nextDueEpochMs = (projected["nextPaymentDateEpochMs"] as? Long)
+                            ?: customer.nextPaymentDateEpochMs,
+                        receiptNumber = receiptNo
+                    )
+                    _actionBanner.value = "Jama ${InstallmentCalculator.formatPkr(amountPkr)} saved to Khata."
+                } else {
+                    _actionBanner.value = "Jama entry saved as Pending Verification."
+                }
+            }.onFailure { err ->
+                _actionBanner.value = "Jama failed: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun addCustomerUdhaarCharge(
+        customer: CustomerRecord,
+        amountPkr: Long,
+        chargeDateEpochMs: Long,
+        reason: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.addCustomerUdhaarCharge(
+                customer = customer,
+                amountPkr = amountPkr,
+                chargeDateEpochMs = chargeDateEpochMs,
+                reason = reason
+            ).onSuccess {
+                _actionBanner.value = "Udhaar ${InstallmentCalculator.formatPkr(amountPkr)} added to ${customer.fullName}'s Khata."
+            }.onFailure { err ->
+                _actionBanner.value = "Udhaar charge failed: ${err.localizedMessage}"
+            }
+            _isBusy.value = false
+        }
+    }
+
     fun verifyPayment(payment: PaymentRecord, customer: CustomerRecord) {
         viewModelScope.launch {
             _isBusy.value = true

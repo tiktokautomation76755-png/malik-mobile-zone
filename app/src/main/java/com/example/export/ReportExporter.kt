@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.data.model.CustomerDocType
@@ -15,6 +17,8 @@ import com.example.data.model.CustomerDocument
 import com.example.data.model.CustomerRecord
 import com.example.data.model.ExpenseRecord
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.KhataEntryType
+import com.example.data.model.KhataLedgerRow
 import com.example.data.model.PaymentRecord
 import com.example.util.ImageCompressor
 import java.io.File
@@ -532,6 +536,240 @@ object ReportExporter {
             }
             val file = File(getExportsDir(context), "ShopKhata_${System.currentTimeMillis()}.csv")
             file.writeText(sb.toString())
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun exportCustomerKhataPdf(
+        context: Context,
+        shopName: String,
+        customer: CustomerRecord,
+        timelineRows: List<KhataLedgerRow>
+    ): Result<File> {
+        return try {
+            val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }
+            val doc = PdfDocument()
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            var page = doc.startPage(pageInfo)
+            var canvas = page.canvas
+
+            val headerBgPaint = Paint().apply { color = Color.rgb(17, 24, 39) }
+            val titlePaint = Paint().apply {
+                color = Color.WHITE
+                textSize = 18f
+                isFakeBoldText = true
+            }
+            val subHeaderPaint = Paint().apply {
+                color = Color.rgb(209, 213, 219)
+                textSize = 10.5f
+            }
+            val sectionPaint = Paint().apply {
+                color = Color.rgb(13, 148, 136)
+                textSize = 12f
+                isFakeBoldText = true
+            }
+            val bodyPaint = Paint().apply {
+                color = Color.rgb(17, 24, 39)
+                textSize = 10f
+            }
+            val jamaPaint = Paint().apply {
+                color = Color.rgb(13, 148, 136)
+                textSize = 10f
+                isFakeBoldText = true
+            }
+            val udhaarPaint = Paint().apply {
+                color = Color.rgb(220, 38, 38)
+                textSize = 10f
+                isFakeBoldText = true
+            }
+            val mutedPaint = Paint().apply {
+                color = Color.rgb(107, 114, 128)
+                textSize = 9f
+            }
+            val linePaint = Paint().apply {
+                color = Color.rgb(229, 231, 235)
+                strokeWidth = 1f
+            }
+
+            canvas.drawRect(0f, 0f, 595f, 92f, headerBgPaint)
+            canvas.drawText(effectiveShop.uppercase(Locale.US), 32f, 38f, titlePaint)
+            canvas.drawText("DIGITAL KHATA STATEMENT  •  ${formatTimestamp()}", 32f, 58f, subHeaderPaint)
+            canvas.drawText("${customer.fullName} (${customer.customerCode})  •  ${customer.primaryPhone}", 32f, 76f, subHeaderPaint)
+
+            var y = 120f
+            canvas.drawText("ACCOUNT SUMMARY", 32f, y, sectionPaint)
+            y += 18f
+            canvas.drawText("Handset: ${customer.mobileBrand} ${customer.mobileModel}  •  IMEI: ${customer.imei1}", 32f, y, bodyPaint)
+            y += 16f
+            canvas.drawText(
+                "Total Sale: ${InstallmentCalculator.formatPkr(customer.totalPricePkr)}   |   Total Jama: ${InstallmentCalculator.formatPkr(customer.totalPaidPkr)}   |   Net Baqi: ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}",
+                32f,
+                y,
+                bodyPaint
+            )
+            y += 24f
+            canvas.drawText("KHATA TRANSACTIONS", 32f, y, sectionPaint)
+            y += 12f
+            canvas.drawLine(32f, y, 563f, y, linePaint)
+            y += 16f
+
+            var pageNum = 1
+            timelineRows.forEach { row ->
+                if (y > 780f) {
+                    doc.finishPage(page)
+                    pageNum++
+                    val nextPageInfo = PdfDocument.PageInfo.Builder(595, 842, pageNum).create()
+                    page = doc.startPage(nextPageInfo)
+                    canvas = page.canvas
+                    y = 48f
+                }
+                val signPrefix = when (row.type) {
+                    KhataEntryType.JAMA -> "- "
+                    KhataEntryType.UDHAAR -> "+ "
+                    KhataEntryType.SALE_OPENING -> ""
+                }
+                val amountPaint = when (row.type) {
+                    KhataEntryType.JAMA -> jamaPaint
+                    KhataEntryType.UDHAAR -> udhaarPaint
+                    KhataEntryType.SALE_OPENING -> bodyPaint
+                }
+                canvas.drawText(row.title.take(44), 32f, y, bodyPaint)
+                canvas.drawText("$signPrefix${InstallmentCalculator.formatPkr(row.amountPkr)}", 325f, y, amountPaint)
+                canvas.drawText("Baqi: ${InstallmentCalculator.formatPkr(row.runningBalancePkr)}", 445f, y, bodyPaint)
+                y += 13f
+                canvas.drawText("${formatTimestamp(row.timestampEpochMs)}  •  ${row.subtitle.take(64)}", 32f, y, mutedPaint)
+                y += 10f
+                canvas.drawLine(32f, y, 563f, y, linePaint)
+                y += 15f
+            }
+
+            doc.finishPage(page)
+            val file = File(getExportsDir(context), "Khata_${customer.customerCode}_${System.currentTimeMillis()}.pdf")
+            FileOutputStream(file).use { out -> doc.writeTo(out) }
+            doc.close()
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun exportDigitalParchiImage(
+        context: Context,
+        shopName: String,
+        customer: CustomerRecord,
+        row: KhataLedgerRow
+    ): Result<File> {
+        return try {
+            val width = 900
+            val height = 1080
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+
+            // Warm Pearl background
+            canvas.drawColor(Color.rgb(246, 247, 249))
+
+            val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            canvas.drawRoundRect(RectF(40f, 40f, 860f, 1040f), 40f, 40f, cardPaint)
+
+            val isJama = row.type == KhataEntryType.JAMA
+            val isUdhaar = row.type == KhataEntryType.UDHAAR
+            val accentColor = when {
+                isJama -> Color.rgb(13, 148, 136)
+                isUdhaar -> Color.rgb(220, 38, 38)
+                else -> Color.rgb(17, 24, 39)
+            }
+
+            val topHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(17, 24, 39) }
+            canvas.drawRoundRect(RectF(40f, 40f, 860f, 240f), 40f, 40f, topHeaderPaint)
+            canvas.drawRect(40f, 190f, 860f, 240f, topHeaderPaint)
+
+            val shopTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 36f
+                isFakeBoldText = true
+            }
+            val subWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(209, 213, 219)
+                textSize = 24f
+            }
+            val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+            val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 24f
+                isFakeBoldText = true
+            }
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(107, 114, 128)
+                textSize = 24f
+            }
+            val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(17, 24, 39)
+                textSize = 28f
+                isFakeBoldText = true
+            }
+            val heroAmountPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentColor
+                textSize = 62f
+                isFakeBoldText = true
+            }
+            val dividerPaint = Paint().apply {
+                color = Color.rgb(229, 231, 235)
+                strokeWidth = 2f
+            }
+
+            val effectiveShop = shopName.ifBlank { "Smart Mobile Finance" }
+            canvas.drawText(effectiveShop.take(28), 84f, 120f, shopTitlePaint)
+            canvas.drawText("DIGITAL KHATA PARCHI  •  VERIFIED ENTRY", 84f, 168f, subWhitePaint)
+
+            val pillText = when (row.type) {
+                KhataEntryType.JAMA -> "JAMA / RECEIVED"
+                KhataEntryType.UDHAAR -> "UDHAAR / CHARGE"
+                KhataEntryType.SALE_OPENING -> "OPENING SALE"
+            }
+            canvas.drawRoundRect(RectF(84f, 276f, 410f, 336f), 30f, 30f, badgePaint)
+            canvas.drawText(pillText, 112f, 315f, badgeTextPaint)
+
+            val signPrefix = when (row.type) {
+                KhataEntryType.JAMA -> "- "
+                KhataEntryType.UDHAAR -> "+ "
+                KhataEntryType.SALE_OPENING -> ""
+            }
+            canvas.drawText("$signPrefix${InstallmentCalculator.formatPkr(row.amountPkr)}", 84f, 424f, heroAmountPaint)
+            canvas.drawText(row.title.take(40), 84f, 472f, valuePaint)
+            canvas.drawText(formatTimestamp(row.timestampEpochMs), 84f, 514f, labelPaint)
+
+            canvas.drawLine(84f, 550f, 816f, 550f, dividerPaint)
+
+            var cy = 606f
+            listOf(
+                "Customer" to "${customer.fullName} (${customer.customerCode})",
+                "Phone" to customer.primaryPhone,
+                "Device" to "${customer.mobileBrand} ${customer.mobileModel}".trim(),
+                "Details" to row.subtitle.take(36),
+                "Reference" to row.reference.ifBlank { "KHATA" }
+            ).forEach { (k, v) ->
+                canvas.drawText(k, 84f, cy, labelPaint)
+                canvas.drawText(v, 310f, cy, valuePaint)
+                cy += 58f
+            }
+
+            val summaryBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(246, 247, 249) }
+            canvas.drawRoundRect(RectF(84f, 902f, 816f, 998f), 24f, 24f, summaryBg)
+            canvas.drawText("Remaining Net Baqi", 112f, 944f, labelPaint)
+            val baqiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (customer.remainingBalancePkr > 0L) Color.rgb(220, 38, 38) else Color.rgb(13, 148, 136)
+                textSize = 36f
+                isFakeBoldText = true
+            }
+            canvas.drawText(InstallmentCalculator.formatPkr(row.runningBalancePkr), 460f, 962f, baqiPaint)
+
+            val file = File(getExportsDir(context), "Parchi_${customer.customerCode}_${System.currentTimeMillis()}.png")
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+            if (!bitmap.isRecycled) bitmap.recycle()
             Result.success(file)
         } catch (e: Exception) {
             Result.failure(e)

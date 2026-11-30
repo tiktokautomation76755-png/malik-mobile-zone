@@ -82,12 +82,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.net.Uri
 import com.example.data.model.BusinessContactConfig
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceLockStatus
 import com.example.data.model.ExpenseRecord
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
 import com.example.export.StorageHealthStats
 import com.example.ui.components.GpsCoordinateRadarCard
@@ -104,15 +106,16 @@ import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.CrispMint
 import com.example.ui.theme.DashboardShimmerSkeleton
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.HeroPortfolioGradient
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.LuxuryGoldButton
 import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.RoyalCobaltBlue
 import com.example.ui.theme.SkyCobalt
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusSlateReleased
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.TealEmerald
 import com.example.ui.theme.neoBankBorderColor
 import com.example.ui.theme.rememberAppHaptic
 import com.example.ui.theme.staggeredSpringEntrance
@@ -143,12 +146,14 @@ fun AdminDashboardScreen(
     onOpenInventory: () -> Unit = {},
     onOpenExpenses: () -> Unit = {},
     onOpenEmiCalculator: () -> Unit = {},
-    isMasterAppOwner: Boolean = false
+    isMasterAppOwner: Boolean = false,
+    onRecordQuickPayment: (CustomerRecord, Long, Long, PaymentMethod, String, String, Boolean, Uri?) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val haptic = rememberAppHaptic()
     var dashboardSearch by remember { mutableStateOf("") }
     var quickFilter by remember { mutableStateOf("ALL") }
+    var quickReceiveCustomer by remember { mutableStateOf<CustomerRecord?>(null) }
 
     when (customersState) {
         is UiState.Loading -> {
@@ -210,6 +215,17 @@ fun AdminDashboardScreen(
                 }
             }
 
+            val dueOrOverdueToday = remember(customers) {
+                val now = System.currentTimeMillis()
+                customers.filter { c ->
+                    !c.archived && c.remainingBalancePkr > 0L && (
+                        InstallmentCalculator.isInstallmentDueToday(c, now) ||
+                            c.financingStatus == FinancingStatus.OVERDUE.name ||
+                            InstallmentCalculator.computeOverdueStatus(c, now).first == FinancingStatus.OVERDUE
+                        )
+                }.sortedBy { it.nextPaymentDateEpochMs }.take(8)
+            }
+
             val quickCustomers = remember(customers, dashboardSearch, quickFilter) {
                 val q = dashboardSearch.trim().lowercase()
                 val now = System.currentTimeMillis()
@@ -236,23 +252,19 @@ fun AdminDashboardScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Sleek Flagship Neo-Bank Hero Portfolio Card
+                // Wise / SadaPay Open-Balance Hero Card
                 item(key = "admin_hero_card", contentType = "hero") {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    LuxuryGlassCard(
+                        cornerRadius = 24.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
                             .staggeredSpringEntrance(0)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(HeroPortfolioGradient)
                                 .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -262,81 +274,63 @@ fun AdminDashboardScreen(
                                 Text(
                                     text = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White.copy(alpha = 0.9f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Surface(
-                                    color = Color.White.copy(alpha = 0.18f),
-                                    shape = RoundedCornerShape(999.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Smartphone,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "${m.totalMobileSalesCount} Active Handsets",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
+                                StatusPill(
+                                    label = "${m.totalMobileSalesCount} Active Phones",
+                                    color = TealEmerald
+                                )
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Total Portfolio",
+                                    text = "Pending Receivable",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White.copy(alpha = 0.8f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
                                 )
                                 Text(
-                                    text = InstallmentCalculator.formatPkr(m.totalSalesRevenuePkr),
+                                    text = InstallmentCalculator.formatPkr(m.totalRemainingBalancePkr),
                                     style = MaterialTheme.typography.displaySmall.copy(
                                         fontFamily = NeoBankSansFontFamily,
                                         fontFeatureSettings = "tnum"
                                     ),
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                LinearProgressIndicator(
-                                    progress = { animatedRatio },
-                                    color = Color(0xFF34D399),
-                                    trackColor = Color.White.copy(alpha = 0.24f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            LinearProgressIndicator(
+                                progress = { animatedRatio },
+                                color = TealEmerald,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = TealEmerald.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(Modifier.weight(1f)) {
+                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                                         Text(
                                             text = "Collected",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            maxLines = 1
+                                            color = TealEmerald
                                         )
                                         Text(
                                             text = InstallmentCalculator.formatPkr(m.totalPaymentsReceivedPkr),
@@ -344,34 +338,69 @@ fun AdminDashboardScreen(
                                                 fontFamily = NeoBankSansFontFamily,
                                                 fontFeatureSettings = "tnum"
                                             ),
-                                            color = Color(0xFFA7F3D0),
+                                            color = TealEmerald,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        horizontalAlignment = Alignment.End
-                                    ) {
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                                         Text(
-                                            text = "Pending Balance",
+                                            text = "Total Portfolio",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            maxLines = 1
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = InstallmentCalculator.formatPkr(m.totalRemainingBalancePkr),
+                                            text = InstallmentCalculator.formatPkr(m.totalSalesRevenuePkr),
                                             style = MaterialTheme.typography.titleSmall.copy(
                                                 fontFamily = NeoBankSansFontFamily,
                                                 fontFeatureSettings = "tnum"
                                             ),
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                LuxuryGoldButton(
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenRegisterCustomer()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.4f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("hero_new_sale_btn")
+                                ) {
+                                    Text("+ New Installment Sale", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        haptic.tap()
+                                        onOpenEnrollmentCenter()
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("hero_qr_lock_btn")
+                                ) {
+                                    Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("QR Lock", maxLines = 1)
                                 }
                             }
                         }
@@ -384,8 +413,7 @@ fun AdminDashboardScreen(
                     item(key = "tamper_alert_banner", contentType = "alert_banner") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF3B1220),
-                            border = BorderStroke(1.dp, StatusCrimsonAlert),
+                            color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectCustomer(flagged) }
@@ -396,18 +424,18 @@ fun AdminDashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFFFDA4AF))
+                                Icon(Icons.Default.Security, contentDescription = null, tint = StatusCrimsonAlert)
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         text = "${tamperCustomers.size} Security Tamper Alert(s)",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = "${flagged.fullName}: ${flagged.tamperReason.ifBlank { "Device protection tamper detected" }}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFFFE4E6),
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -417,92 +445,117 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                // Overdue Alert Banner
-                if (overdueCustomers.isNotEmpty()) {
-                    val urgent = overdueCustomers.first()
+                // Due & Overdue Today 1-Tap Vasooli Section
+                if (dueOrOverdueToday.isNotEmpty()) {
                     val shopTitle = businessContact.shopName.ifBlank { "Smart Mobile Finance" }
-                    item(key = "overdue_alert_banner", contentType = "alert_banner") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF2D101B),
-                            border = BorderStroke(1.dp, StatusCrimsonAlert.copy(alpha = 0.55f)),
+                    item(key = "due_today_header", contentType = "section_header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Due & Overdue Today",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            StatusPill(
+                                label = "${dueOrOverdueToday.size} Due",
+                                color = StatusCrimsonAlert
+                            )
+                        }
+                    }
+                    items(
+                        items = dueOrOverdueToday,
+                        key = { "due_today_${it.id}" },
+                        contentType = { "due_today_card" }
+                    ) { dueCust ->
+                        val duePkr = dueCust.overdueAmountPkr
+                            .coerceAtLeast(dueCust.monthlyInstallmentPkr)
+                            .coerceAtMost(dueCust.remainingBalancePkr)
+                        LuxuryGlassCard(
+                            cornerRadius = 18.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .staggeredSpringEntrance(1)
-                                .testTag("dashboard_overdue_banner")
+                                .clickable { onSelectCustomer(dueCust) }
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFDA4AF))
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
+                                    Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = "${overdueCustomers.size} Overdue Installment(s)",
+                                            text = dueCust.fullName,
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${urgent.fullName} • ${InstallmentCalculator.formatPkr(urgent.overdueAmountPkr.coerceAtLeast(urgent.monthlyInstallmentPkr))}",
+                                            text = "${dueCust.mobileBrand} ${dueCust.mobileModel} • ${formatDateShort(dueCust.nextPaymentDateEpochMs)}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFFFFE4E6),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Text(
+                                        text = InstallmentCalculator.formatPkr(duePkr),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = NeoBankSansFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = StatusCrimsonAlert,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    FilledTonalButton(
+                                    Button(
                                         onClick = {
                                             haptic.tap()
-                                            val dueText = InstallmentCalculator.formatPkr(
-                                                urgent.overdueAmountPkr.coerceAtLeast(urgent.monthlyInstallmentPkr)
-                                            )
-                                            val msg = "Assalam-o-Alaikum ${urgent.fullName}, your installment of $dueText for ${urgent.mobileBrand} ${urgent.mobileModel} ($shopTitle) is overdue. Please settle promptly to keep your phone unlocked."
-                                            launchActivitySafely(
-                                                context,
-                                                buildWhatsAppIntent(urgent.primaryPhone, msg),
-                                                onActionMessage
-                                            )
+                                            quickReceiveCustomer = dueCust
                                         },
-                                        modifier = Modifier.heightIn(min = 48.dp)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = TealEmerald,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("dashboard_receive_${dueCust.customerCode}")
                                     ) {
-                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("WhatsApp", maxLines = 1)
-                                    }
-                                    FilledTonalButton(
-                                        onClick = {
-                                            haptic.tap()
-                                            launchActivitySafely(
-                                                context,
-                                                buildDialIntent(urgent.primaryPhone),
-                                                onActionMessage
-                                            )
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Call", maxLines = 1)
+                                        Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Receive", maxLines = 1)
                                     }
                                     OutlinedButton(
                                         onClick = {
                                             haptic.tap()
-                                            onSendReminder(urgent)
+                                            val dueText = InstallmentCalculator.formatPkr(duePkr)
+                                            val msg = "Assalam-o-Alaikum ${dueCust.fullName}, gentle reminder from $shopTitle: your installment of $dueText for ${dueCust.mobileBrand} ${dueCust.mobileModel} is due. Please transfer and share your receipt."
+                                            launchActivitySafely(
+                                                context,
+                                                buildWhatsAppIntent(dueCust.primaryPhone, msg),
+                                                onActionMessage
+                                            )
                                         },
-                                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
-                                        modifier = Modifier.heightIn(min = 48.dp)
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
                                     ) {
-                                        Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricCyan)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Notify", color = ElectricCyan, maxLines = 1)
+                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("WhatsApp", maxLines = 1)
                                     }
                                 }
                             }
@@ -1350,6 +1403,40 @@ fun AdminDashboardScreen(
                         }
                     }
                 }
+            }
+
+            quickReceiveCustomer?.let { targetCustomer ->
+                RecordPaymentDialog(
+                    defaultAmount = targetCustomer.monthlyInstallmentPkr.coerceAtMost(targetCustomer.remainingBalancePkr),
+                    maxAmountPkr = targetCustomer.remainingBalancePkr,
+                    onDismiss = { quickReceiveCustomer = null },
+                    onConfirm = { amt, method, ref, notes, verify ->
+                        quickReceiveCustomer = null
+                        onRecordQuickPayment(
+                            targetCustomer,
+                            amt,
+                            System.currentTimeMillis(),
+                            method,
+                            ref,
+                            notes,
+                            verify,
+                            null
+                        )
+                    },
+                    onConfirmKhata = { amt, paidAt, method, ref, notes, verify, _, _, proofUri ->
+                        quickReceiveCustomer = null
+                        onRecordQuickPayment(
+                            targetCustomer,
+                            amt,
+                            paidAt,
+                            method,
+                            ref,
+                            notes,
+                            verify,
+                            proofUri
+                        )
+                    }
+                )
             }
         }
     }

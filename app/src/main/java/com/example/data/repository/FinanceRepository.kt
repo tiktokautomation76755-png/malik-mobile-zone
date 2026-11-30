@@ -1348,7 +1348,9 @@ class FinanceRepository(
         verifyImmediately: Boolean,
         receiptNoOverride: String? = null,
         lateFeePkr: Long = 0L,
-        isPartialPayment: Boolean = false
+        isPartialPayment: Boolean = false,
+        paidAtEpochMs: Long = 0L,
+        receiptProofBase64: String? = null
     ): Result<String> {
         var path = "payments"
         return try {
@@ -1365,6 +1367,7 @@ class FinanceRepository(
                 ?: "RCPT-${System.currentTimeMillis().toString().takeLast(7)}"
             val status = if (verifyImmediately) PaymentVerificationStatus.VERIFIED else PaymentVerificationStatus.PENDING_VERIFICATION
             val now = System.currentTimeMillis()
+            val effectivePaidAt = paidAtEpochMs.takeIf { it > 0L } ?: now
 
             val outcome = if (verifyImmediately) {
                 db.runTransaction { tx ->
@@ -1385,7 +1388,7 @@ class FinanceRepository(
                         dueDayOfMonth = liveCust.dueDayOfMonth,
                         currentNextPaymentDateEpochMs = liveCust.nextPaymentDateEpochMs,
                         paymentAmountPkr = amountPkr,
-                        nowEpochMs = now,
+                        nowEpochMs = effectivePaidAt,
                         isPartialPayment = isPartialPayment
                     )
                     tx.set(
@@ -1408,7 +1411,7 @@ class FinanceRepository(
                             "notes" to notes.trim(),
                             "recordedByUid" to adminUid,
                             "verifiedByUid" to adminUid,
-                            "paidAtEpochMs" to now,
+                            "paidAtEpochMs" to effectivePaidAt,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -1445,13 +1448,23 @@ class FinanceRepository(
                             "notes" to notes.trim(),
                             "recordedByUid" to adminUid,
                             "verifiedByUid" to "",
-                            "paidAtEpochMs" to now,
+                            "paidAtEpochMs" to effectivePaidAt,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
                     Triple(liveCust, liveCust.remainingBalancePkr, emptyMap<String, Any>())
                 }.await()
+            }
+
+            if (!receiptProofBase64.isNullOrBlank()) {
+                runCatching {
+                    uploadCustomerKycDocument(
+                        customer = outcome.first,
+                        docType = CustomerDocType.PAYMENT_PROOF,
+                        base64Data = receiptProofBase64
+                    )
+                }
             }
 
             if (verifyImmediately) {
@@ -1493,6 +1506,90 @@ class FinanceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addCustomerUdhaarCharge(
+        customer: CustomerRecord,
+        amountPkr: Long,
+        chargeDateEpochMs: Long,
+        reason: String
+    ): Result<Unit> {
+        val path = "customers/${customer.id}"
+        return try {
+            val adminUid = requireUserId()
+            val ownerUid = customer.ownerUid.ifBlank { resolveAdminOwnerScopeUid() }
+            if (amountPkr <= 0L) {
+                throw IllegalArgumentException("Charge amount must be greater than zero.")
+            }
+            val cleanReason = reason.trim().ifBlank { "Extra Charge / Udhaar" }
+            val effectiveDate = chargeDateEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val custRef = db.collection("customers").document(customer.id)
+            val now = System.currentTimeMillis()
+
+            val (newTotal, newRemaining, newStatus) = db.runTransaction { tx ->
+                val snap = tx.get(custRef)
+                val live = snap.toObject(CustomerRecord::class.java)
+                    ?: throw IllegalStateException("Customer record ${customer.id} not found.")
+                val updatedTotal = live.totalPricePkr + amountPkr
+                val updatedRemaining = live.remainingBalancePkr + amountPkr
+                val (status, overduePkr, _) = InstallmentCalculator.computeOverdueStatus(
+                    live.copy(
+                        totalPricePkr = updatedTotal,
+                        remainingBalancePkr = updatedRemaining
+                    ),
+                    now
+                )
+                tx.update(
+                    custRef,
+                    mapOf(
+                        "totalPricePkr" to updatedTotal,
+                        "remainingBalancePkr" to updatedRemaining,
+                        "financingStatus" to status.name,
+                        "overdueAmountPkr" to overduePkr,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                Triple(updatedTotal, updatedRemaining, status.name)
+            }.await()
+
+            syncContractFields(
+                customer.id,
+                mapOf(
+                    "totalPricePkr" to newTotal,
+                    "remainingBalancePkr" to newRemaining,
+                    "financingStatus" to newStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            logAuditInternal(
+                entityType = "KHATA_UDHAAR",
+                entityId = customer.id,
+                action = "UDHAAR_ADDED",
+                summary = "UDHAAR|$amountPkr|$effectiveDate|${cleanReason.take(400)}",
+                actorUid = adminUid,
+                ownerUid = ownerUid
+            )
+            if (customer.customerUid.isNotBlank() || customer.customerEmail.isNotBlank()) {
+                runCatching {
+                    createNotificationInternal(
+                        recipientRole = "CUSTOMER",
+                        customerId = customer.id,
+                        customerUid = customer.customerUid,
+                        customerEmail = customer.customerEmail,
+                        category = "KHATA_UDHAAR",
+                        title = "Extra Charge: ${InstallmentCalculator.formatPkr(amountPkr)}",
+                        message = "UDHAAR|$amountPkr|$effectiveDate|${cleanReason.take(300)}",
+                        ownerUid = ownerUid
+                    )
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

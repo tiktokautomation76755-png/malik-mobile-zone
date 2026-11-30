@@ -227,26 +227,28 @@ fun Modifier.staggeredSpringEntrance(index: Int = 0): Modifier = composed {
 }
 
 /**
- * Royal Cobalt gradient primary action button with crisp white text and spring press.
+ * Minimalist Fintech Pill Action Button with crisp contrast and spring press.
  */
 @Composable
 fun LuxuryGoldButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: RoundedCornerShape = RoundedCornerShape(14.dp),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(999.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
-    val gradient = remember(isDark, enabled) {
-        if (!enabled) {
-            Brush.horizontalGradient(listOf(Color(0xFF475569), Color(0xFF334155)))
-        } else {
-            RoyalCobaltGradient
-        }
+    val bgColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        isDark -> TealEmeraldDark
+        else -> DeepNavyText
     }
-    val textColor = if (!enabled) Color(0xFFCBD5E1) else Color.White
+    val textColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        isDark -> Color(0xFF042F2E)
+        else -> Color.White
+    }
 
     Surface(
         modifier = modifier
@@ -254,16 +256,11 @@ fun LuxuryGoldButton(
             .subtlePressScale()
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         shape = shape,
-        color = Color.Transparent,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (enabled) CobaltBrightBlue.copy(alpha = 0.45f) else Color.Transparent
-        )
+        color = bgColor,
+        shadowElevation = if (enabled && !isDark) 2.dp else 0.dp
     ) {
         Box(
-            modifier = Modifier
-                .background(gradient)
-                .padding(contentPadding),
+            modifier = Modifier.padding(contentPadding),
             contentAlignment = Alignment.Center
         ) {
             CompositionLocalProvider(LocalContentColor provides textColor) {
@@ -278,21 +275,24 @@ fun LuxuryGoldButton(
 }
 
 /**
- * Frosted Midnight Slate / Pure White card with subtle 1.dp border.
+ * Clean White (Light) / Elevated Slate (Dark) surface card with soft tonal separation and zero heavy borders.
  */
 @Composable
 fun LuxuryGlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 18.dp,
     containerColor: Color = MaterialTheme.colorScheme.surface,
     borderColor: Color = neoBankBorderColor(),
     content: @Composable () -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = if (isDark) 1.dp else 0.dp,
+        shadowElevation = if (isDark) 0.dp else 1.5.dp,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(0.75.dp, borderColor),
         content = content
     )
 }
@@ -303,7 +303,7 @@ fun LuxuryGlassCard(
 @Composable
 fun ThemeToggleIconButton(
     modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.primary
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     val isDark = LocalIsDarkTheme.current
     val onToggle = LocalToggleTheme.current

@@ -23,21 +23,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -132,6 +141,7 @@ private const val ROUTE_CONTACT_US = "admin_contact_us"
 private const val ROUTE_ADMIN_SETTINGS = "admin_settings"
 private const val ROUTE_INVENTORY = "admin_inventory"
 private const val ROUTE_EXPENSES = "admin_expenses"
+private const val ROUTE_MORE = "admin_more"
 
 private data class AdminNavItem(
     val route: String,
@@ -143,9 +153,8 @@ private data class AdminNavItem(
 private val adminNavItems = listOf(
     AdminNavItem(ROUTE_DASHBOARD, "Home", Icons.Default.Dashboard, "nav_admin_dashboard"),
     AdminNavItem(ROUTE_CUSTOMERS, "Clients", Icons.Default.Group, "nav_admin_customers"),
-    AdminNavItem(ROUTE_PAYMENTS, "Payments", Icons.Default.Payments, "nav_admin_payments"),
-    AdminNavItem(ROUTE_DCA_CENTER, "Devices", Icons.Default.PhonelinkLock, "nav_admin_dca"),
-    AdminNavItem(ROUTE_GPS_FLEET, "GPS", Icons.Default.LocationOn, "nav_admin_gps")
+    AdminNavItem(ROUTE_PAYMENTS, "Khata", Icons.Default.Payments, "nav_admin_payments"),
+    AdminNavItem(ROUTE_MORE, "More", Icons.Default.Apps, "nav_admin_more")
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -233,6 +242,7 @@ fun AdminShell(
         ROUTE_DASHBOARD,
         ROUTE_CUSTOMERS,
         ROUTE_PAYMENTS,
+        ROUTE_MORE,
         ROUTE_DCA_CENTER,
         ROUTE_GPS_FLEET,
         ROUTE_REPORTS,
@@ -420,7 +430,20 @@ fun AdminShell(
                                 onOpenInventory = { navController.navigate(ROUTE_INVENTORY) { launchSingleTop = true } },
                                 onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) { launchSingleTop = true } },
                                 onOpenEmiCalculator = { showEmiCalculatorDialog = true },
-                                isMasterAppOwner = isMasterAppOwner
+                                isMasterAppOwner = isMasterAppOwner,
+                                onRecordQuickPayment = { cust, amt, paidAt, method, ref, notes, verify, proofUri ->
+                                    viewModel.recordKhataPayment(
+                                        context = context,
+                                        customer = cust,
+                                        amountPkr = amt,
+                                        paidAtEpochMs = paidAt,
+                                        method = method,
+                                        reference = ref,
+                                        notes = notes,
+                                        verifyImmediately = verify,
+                                        receiptProofUri = proofUri
+                                    )
+                                }
                             )
                         }
                         composable(ROUTE_CUSTOMERS) {
@@ -519,6 +542,7 @@ fun AdminShell(
                             val customerId = entry.arguments?.getString("customerId").orEmpty()
                             val customer = (customersState as? UiState.Success)?.data?.firstOrNull { it.id == customerId }
                             val customerPayments = (paymentsState as? UiState.Success)?.data?.filter { it.customerId == customerId } ?: emptyList()
+                            val customerAuditLogs = (auditLogsState as? UiState.Success)?.data?.filter { it.entityId == customerId } ?: emptyList()
 
                             if (customer != null) {
                                 CustomerDetailScreen(
@@ -582,7 +606,26 @@ fun AdminShell(
                                     onRecordPaymentDetailed = { amt, method, ref, notes, verify, lateFee, isPartial ->
                                         viewModel.recordPayment(customer, amt, method, ref, notes, verify, lateFee, isPartial)
                                     },
-                                    onClearTamperAlert = { viewModel.clearTamperAlert(customer) }
+                                    onClearTamperAlert = { viewModel.clearTamperAlert(customer) },
+                                    auditLogs = customerAuditLogs,
+                                    onRecordKhataPayment = { amt, paidAt, method, ref, notes, verify, lateFee, isPartial, proofUri ->
+                                        viewModel.recordKhataPayment(
+                                            context = context,
+                                            customer = customer,
+                                            amountPkr = amt,
+                                            paidAtEpochMs = paidAt,
+                                            method = method,
+                                            reference = ref,
+                                            notes = notes,
+                                            verifyImmediately = verify,
+                                            lateFeePkr = lateFee,
+                                            isPartialPayment = isPartial,
+                                            receiptProofUri = proofUri
+                                        )
+                                    },
+                                    onAddUdhaarCharge = { amt, chargeDate, reason ->
+                                        viewModel.addCustomerUdhaarCharge(customer, amt, chargeDate, reason)
+                                    }
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize().padding(24.dp)) {
@@ -604,6 +647,21 @@ fun AdminShell(
                                 onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                                 shopName = businessContact.shopName,
                                 onRecordPaymentDetailed = viewModel::recordPayment
+                            )
+                        }
+                        composable(ROUTE_MORE) {
+                            AdminMoreScreen(
+                                shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
+                                isMasterAppOwner = isMasterAppOwner,
+                                onOpenDeviceLock = { navController.navigate(ROUTE_DCA_CENTER) { launchSingleTop = true } },
+                                onOpenGps = { navController.navigate(ROUTE_GPS_FLEET) { launchSingleTop = true } },
+                                onOpenReports = { navController.navigate(ROUTE_REPORTS) { launchSingleTop = true } },
+                                onOpenInventory = { navController.navigate(ROUTE_INVENTORY) { launchSingleTop = true } },
+                                onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) { launchSingleTop = true } },
+                                onOpenEmiCalculator = { showEmiCalculatorDialog = true },
+                                onOpenAccounts = { navController.navigate(ROUTE_CONTACT_US) { launchSingleTop = true } },
+                                onOpenSettings = { navController.navigate(ROUTE_ADMIN_SETTINGS) { launchSingleTop = true } },
+                                onOpenReleaseManager = { showReleaseManagerDialog = true }
                             )
                         }
                         composable(ROUTE_DCA_CENTER) {
@@ -797,9 +855,9 @@ fun AdminShell(
         }
         AlertDialog(
             onDismissRequest = { viewModel.clearLatestPaymentReceipt() },
-            containerColor = MidnightSlate,
-            titleContentColor = PlatinumWhite,
-            textContentColor = PlatinumWhite,
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag("whatsapp_payment_receipt_dialog"),
             icon = {
                 Icon(
@@ -812,16 +870,15 @@ fun AdminShell(
             title = {
                 Text(
                     text = "Digital Receipt Ready",
-                    fontWeight = FontWeight.Bold,
-                    color = PlatinumWhite
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = DeepSpaceNavy,
-                        border = BorderStroke(1.dp, SlateBorderDark)
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Text(
                             text = receiptText,
@@ -829,10 +886,9 @@ fun AdminShell(
                                 fontFamily = NeoBankSansFontFamily,
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = PlatinumWhite,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(SlateCardGradient)
                                 .padding(14.dp)
                         )
                     }
@@ -860,15 +916,14 @@ fun AdminShell(
                             clipboard?.setPrimaryClip(ClipData.newPlainText("Payment Receipt", receiptText))
                             Toast.makeText(context, "Receipt copied to clipboard.", Toast.LENGTH_SHORT).show()
                         },
-                        border = BorderStroke(1.dp, SlateBorderDark),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("copy_whatsapp_receipt_btn")
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Copy Receipt Text", color = PlatinumWhite, maxLines = 1)
+                        Text("Copy Receipt Text", maxLines = 1)
                     }
                 }
             },
@@ -877,7 +932,7 @@ fun AdminShell(
                     onClick = { viewModel.clearLatestPaymentReceipt() },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Done", color = MutedSlateDark, maxLines = 1)
+                    Text("Done", maxLines = 1)
                 }
             }
         )
@@ -885,6 +940,172 @@ fun AdminShell(
 
     if (showEmiCalculatorDialog) {
         EmiCalculatorDialog(onDismiss = { showEmiCalculatorDialog = false })
+    }
+}
+
+@Composable
+private fun AdminMoreScreen(
+    shopName: String,
+    isMasterAppOwner: Boolean,
+    onOpenDeviceLock: () -> Unit,
+    onOpenGps: () -> Unit,
+    onOpenReports: () -> Unit,
+    onOpenInventory: () -> Unit,
+    onOpenExpenses: () -> Unit,
+    onOpenEmiCalculator: () -> Unit,
+    onOpenAccounts: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenReleaseManager: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("admin_more_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "$shopName Tools",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        MoreMenuCard(
+            title = "Device Lock & QR",
+            subtitle = "QR setup, remote lock/unlock & protection logs",
+            icon = Icons.Default.PhonelinkLock,
+            tint = MaterialTheme.colorScheme.primary,
+            onClick = onOpenDeviceLock,
+            testTag = "more_device_lock_btn"
+        )
+        MoreMenuCard(
+            title = "Live GPS",
+            subtitle = "Track last reported locations across active handsets",
+            icon = Icons.Default.LocationOn,
+            tint = LuxuryEmerald,
+            onClick = onOpenGps,
+            testTag = "more_gps_btn"
+        )
+        MoreMenuCard(
+            title = "Reports & Exports",
+            subtitle = "PDF statements, Excel ledger & Khata CSV export",
+            icon = Icons.Default.Assessment,
+            tint = CobaltBrightBlue,
+            onClick = onOpenReports,
+            testTag = "more_reports_btn"
+        )
+        MoreMenuCard(
+            title = "Inventory",
+            subtitle = "Manage stock handsets, purchase cost & IMEI records",
+            icon = Icons.Default.Inventory2,
+            tint = MaterialTheme.colorScheme.secondary,
+            onClick = onOpenInventory,
+            testTag = "more_inventory_btn"
+        )
+        MoreMenuCard(
+            title = "Expenses & Net Profit",
+            subtitle = "Shop overheads & true monthly net profit summary",
+            icon = Icons.Default.TrendingUp,
+            tint = MaterialTheme.colorScheme.error,
+            onClick = onOpenExpenses,
+            testTag = "more_expenses_btn"
+        )
+        MoreMenuCard(
+            title = "EMI Calculator",
+            subtitle = "Quick monthly installment planner for walk-in buyers",
+            icon = Icons.Default.Calculate,
+            tint = MaterialTheme.colorScheme.primary,
+            onClick = onOpenEmiCalculator,
+            testTag = "more_emi_btn"
+        )
+        MoreMenuCard(
+            title = "Shop Payment Accounts",
+            subtitle = "JazzCash, Easypaisa, Bank IBAN & owner helpline",
+            icon = Icons.Default.AccountBalanceWallet,
+            tint = LuxuryEmerald,
+            onClick = onOpenAccounts,
+            testTag = "more_accounts_btn"
+        )
+        MoreMenuCard(
+            title = "Shop Profile & Security",
+            subtitle = "Shop details, staff access, Master PIN & sign out",
+            icon = Icons.Default.Settings,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            onClick = onOpenSettings,
+            testTag = "more_settings_btn"
+        )
+        if (isMasterAppOwner) {
+            MoreMenuCard(
+                title = "App Updates & Release Manager",
+                subtitle = "Publish signed APK or Play Store update for all users",
+                icon = Icons.Default.SystemUpdate,
+                tint = MaterialTheme.colorScheme.primary,
+                onClick = onOpenReleaseManager,
+                testTag = "more_release_manager_btn"
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoreMenuCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    LuxuryGlassCard(
+        cornerRadius = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Surface(
+            color = Color.Transparent,
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    color = tint.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = null, tint = tint)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = title,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -920,7 +1141,7 @@ private fun OwnerBiometricVaultOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DeepSpaceNavy)
+            .background(MaterialTheme.colorScheme.background)
             .padding(24.dp)
             .testTag("owner_biometric_vault_overlay"),
         contentAlignment = Alignment.Center
@@ -934,7 +1155,7 @@ private fun OwnerBiometricVaultOverlay(
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Owner Vault Locked",
-                    tint = CobaltBrightBlue,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(44.dp)
                 )
                 Text(

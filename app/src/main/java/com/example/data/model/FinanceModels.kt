@@ -50,11 +50,11 @@ enum class CompatibilityTier(val label: String) {
 }
 
 enum class EnrollmentMethod(val label: String) {
-    ANDROID_ENTERPRISE_QR("Android Enterprise QR"),
+    ANDROID_ENTERPRISE_QR("Quick QR Protection"),
     ZERO_TOUCH("Google Zero-Touch"),
-    KNOX_GUARD("Samsung Knox Guard"),
-    OEM_DPC("OEM / Managed DPC"),
-    UNSUPPORTED("Unsupported");
+    KNOX_GUARD("Samsung Protection"),
+    OEM_DPC("Built-In Protection"),
+    UNSUPPORTED("Standard Mode");
 
     companion object {
         fun fromRaw(raw: String): EnrollmentMethod =
@@ -63,9 +63,9 @@ enum class EnrollmentMethod(val label: String) {
 }
 
 enum class EnrollmentStatus(val label: String) {
-    PENDING("Pending Enrollment"),
+    PENDING("Pending Setup"),
     QR_GENERATED("QR Ready"),
-    ENROLLED("Enrolled (DPC Active)"),
+    ENROLLED("Protected (Active)"),
     RELEASED("Released");
 
     companion object {
@@ -88,10 +88,10 @@ enum class DeviceLockStatus(val label: String) {
 }
 
 enum class DcaProviderType(val label: String) {
-    ANDROID_DPC_LOCAL("Android Enterprise Local DPC"),
-    NUOVOPAY("NuovoPay (Promobi)"),
-    TRUSTONIC("Trustonic TTP"),
-    KNOX_GUARD("Samsung Knox Guard");
+    ANDROID_DPC_LOCAL("Built-In Device Protection"),
+    NUOVOPAY("NuovoPay Protection"),
+    TRUSTONIC("Trustonic Protection"),
+    KNOX_GUARD("Samsung Guard");
 
     companion object {
         fun fromRaw(raw: String): DcaProviderType =
@@ -578,6 +578,30 @@ data class PaymentReceiptSummary(
     val receiptNumber: String
 )
 
+enum class KhataEntryType {
+    SALE_OPENING,
+    JAMA,
+    UDHAAR
+}
+
+data class ParsedUdhaarCharge(
+    val amountPkr: Long,
+    val chargeDateEpochMs: Long,
+    val reason: String
+)
+
+data class KhataLedgerRow(
+    val id: String,
+    val type: KhataEntryType,
+    val title: String,
+    val subtitle: String,
+    val amountPkr: Long,
+    val runningBalancePkr: Long,
+    val timestampEpochMs: Long,
+    val paymentRecord: PaymentRecord? = null,
+    val reference: String = ""
+)
+
 object InstallmentCalculator {
     fun calculatePlan(
         totalPricePkr: Long,
@@ -904,6 +928,141 @@ object InstallmentCalculator {
             WhatsAppReminderTemplate.LOCK_NOTICE ->
                 "FINAL LOCK NOTICE — $effectiveShop: Dear ${customer.fullName}, your $device (${customer.customerCode}) is scheduled for remote installment lock due to overdue balance of ${formatPkr(customer.remainingBalancePkr)}. Pay ${formatPkr(installmentPkr)} now and upload the receipt screenshot to keep your device unlocked."
         }
+    }
+
+    fun parseUdhaarPayload(raw: String): ParsedUdhaarCharge? {
+        if (!raw.startsWith("UDHAAR|")) return null
+        val parts = raw.split("|", limit = 4)
+        if (parts.size < 4) return null
+        val amount = parts[1].toLongOrNull()?.takeIf { it > 0L } ?: return null
+        val epoch = parts[2].toLongOrNull()?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val reason = parts[3].trim().ifBlank { "Extra Charge / Udhaar" }
+        return ParsedUdhaarCharge(amountPkr = amount, chargeDateEpochMs = epoch, reason = reason)
+    }
+
+    fun buildKhataTimeline(
+        customer: CustomerRecord,
+        payments: List<PaymentRecord>,
+        udhaarCharges: List<ParsedUdhaarCharge>
+    ): List<KhataLedgerRow> {
+        data class RawEvent(
+            val id: String,
+            val type: KhataEntryType,
+            val title: String,
+            val subtitle: String,
+            val amountPkr: Long,
+            val timestampEpochMs: Long,
+            val creditsBalance: Boolean,
+            val sortOrder: Int,
+            val paymentRecord: PaymentRecord? = null,
+            val reference: String = ""
+        )
+
+        val saleBaseTime = customer.saleDateEpochMs.takeIf { it > 0L }
+            ?: customer.createdAt?.toDate()?.time
+            ?: System.currentTimeMillis()
+        val totalUdhaarSum = udhaarCharges.sumOf { it.amountPkr.coerceAtLeast(0L) }
+        val openingSalePrice = (customer.totalPricePkr - totalUdhaarSum).coerceAtLeast(0L)
+
+        val rawEvents = mutableListOf<RawEvent>()
+        rawEvents += RawEvent(
+            id = "opening_${customer.id}",
+            type = KhataEntryType.SALE_OPENING,
+            title = "Mobile Sale (${customer.mobileBrand} ${customer.mobileModel})".trim(),
+            subtitle = "Opening Khata Total • ${customer.totalInstallments} monthly installments",
+            amountPkr = openingSalePrice,
+            timestampEpochMs = saleBaseTime,
+            creditsBalance = true,
+            sortOrder = 0,
+            reference = customer.customerCode
+        )
+
+        if (customer.downPaymentPkr > 0L) {
+            rawEvents += RawEvent(
+                id = "down_${customer.id}",
+                type = KhataEntryType.JAMA,
+                title = "Down Payment (Jama)",
+                subtitle = "Cash at sale counter • Verified",
+                amountPkr = customer.downPaymentPkr,
+                timestampEpochMs = saleBaseTime + 1L,
+                creditsBalance = true,
+                sortOrder = 1,
+                reference = "${customer.customerCode}-DP"
+            )
+        }
+
+        payments.forEach { payment ->
+            val isCredited = payment.verificationStatus == PaymentVerificationStatus.VERIFIED.name ||
+                payment.verificationStatus == PaymentVerificationStatus.CORRECTED.name
+            val methodLabel = PaymentMethod.fromRaw(payment.paymentMethod).label
+            val statusSuffix = when (payment.verificationStatus) {
+                PaymentVerificationStatus.PENDING_VERIFICATION.name -> "Pending Verification"
+                PaymentVerificationStatus.CORRECTED.name -> "Corrected"
+                else -> "Verified"
+            }
+            val detailParts = buildList {
+                add(methodLabel)
+                add(statusSuffix)
+                if (payment.referenceNumber.isNotBlank()) add("Ref: ${payment.referenceNumber}")
+                if (payment.notes.isNotBlank()) add(payment.notes)
+            }
+            val effectiveTs = payment.paidAtEpochMs.takeIf { it > 0L }
+                ?: payment.createdAt?.toDate()?.time
+                ?: saleBaseTime + 2L
+            rawEvents += RawEvent(
+                id = "pay_${payment.id.ifBlank { payment.receiptNumber }}",
+                type = KhataEntryType.JAMA,
+                title = "Jama • ${payment.receiptNumber.ifBlank { "Payment" }}",
+                subtitle = detailParts.joinToString(" • "),
+                amountPkr = payment.amountPkr,
+                timestampEpochMs = effectiveTs,
+                creditsBalance = isCredited,
+                sortOrder = 2,
+                paymentRecord = payment,
+                reference = payment.receiptNumber
+            )
+        }
+
+        udhaarCharges.forEachIndexed { index, charge ->
+            rawEvents += RawEvent(
+                id = "udhaar_${index}_${charge.chargeDateEpochMs}",
+                type = KhataEntryType.UDHAAR,
+                title = "Udhaar / Extra Charge",
+                subtitle = charge.reason,
+                amountPkr = charge.amountPkr,
+                timestampEpochMs = charge.chargeDateEpochMs,
+                creditsBalance = true,
+                sortOrder = 3,
+                reference = "UDHAAR-${index + 1}"
+            )
+        }
+
+        val sorted = rawEvents.sortedWith(
+            compareBy<RawEvent> { it.timestampEpochMs }.thenBy { it.sortOrder }
+        )
+
+        var running = 0L
+        val chronological = sorted.map { ev ->
+            if (ev.creditsBalance) {
+                running = when (ev.type) {
+                    KhataEntryType.SALE_OPENING -> running + ev.amountPkr
+                    KhataEntryType.UDHAAR -> running + ev.amountPkr
+                    KhataEntryType.JAMA -> (running - ev.amountPkr).coerceAtLeast(0L)
+                }
+            }
+            KhataLedgerRow(
+                id = ev.id,
+                type = ev.type,
+                title = ev.title,
+                subtitle = ev.subtitle,
+                amountPkr = ev.amountPkr,
+                runningBalancePkr = running,
+                timestampEpochMs = ev.timestampEpochMs,
+                paymentRecord = ev.paymentRecord,
+                reference = ev.reference
+            )
+        }
+        return chronological.asReversed()
     }
 
     fun computeShopFinancialSummary(

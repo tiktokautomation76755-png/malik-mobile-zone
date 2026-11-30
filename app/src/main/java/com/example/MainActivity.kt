@@ -97,8 +97,9 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.w("MainActivity", "InstallmentCheckWorker scheduling skipped: ${e.message}")
         }
+        enableHighRefreshRateMode()
         setContent {
-            var isDarkTheme by rememberSaveable { mutableStateOf(true) }
+            var isDarkTheme by rememberSaveable { mutableStateOf(false) }
             SmartMobileFinanceTheme(
                 darkTheme = isDarkTheme,
                 onToggleTheme = { isDarkTheme = !isDarkTheme }
@@ -109,6 +110,29 @@ class MainActivity : ComponentActivity() {
                 ) {
                     SmartMobileFinanceRoot()
                 }
+            }
+        }
+    }
+
+    private fun enableHighRefreshRateMode() {
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                val params = window.attributes
+                params.preferredDisplayModeId = bestMode.modeId
+                window.attributes = params
             }
         }
     }

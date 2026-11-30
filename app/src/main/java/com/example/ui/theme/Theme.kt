@@ -12,41 +12,39 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-val LocalIsDarkTheme = staticCompositionLocalOf { true }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 val LocalToggleTheme = staticCompositionLocalOf<() -> Unit> { {} }
 
 val RoyalCobaltGradient = Brush.horizontalGradient(
-    colors = listOf(RoyalCobaltBlue, CobaltBrightBlue)
+    colors = listOf(TealEmerald, Color(0xFF0F766E))
 )
 
 val HeroPortfolioGradient = Brush.linearGradient(
-    colors = listOf(RoyalIndigo, RoyalCobaltBlue, SkyCobalt)
+    colors = listOf(Color(0xFF111827), Color(0xFF1F2937))
 )
 
 val SlateCardGradient = Brush.linearGradient(
-    colors = listOf(MidnightSlate, SlateElevated, Color(0xFF0B132B))
+    colors = listOf(MidnightSlate, SlateElevated, Color(0xFF111827))
 )
 
-// Backwards-compatible gradient names mapped to Royal Cobalt & Midnight Slate
+// Backwards-compatible gradient names
 val BrushedGoldGradient = RoyalCobaltGradient
-val DeepGoldGradient = Brush.horizontalGradient(
-    colors = listOf(RoyalIndigo, RoyalCobaltBlue)
-)
+val DeepGoldGradient = RoyalCobaltGradient
 val BlackTitaniumGradient = SlateCardGradient
 
 private val LightColorScheme = lightColorScheme(
-    primary = RoyalCobaltBlue,
+    primary = DeepNavyText,
     onPrimary = Color.White,
-    primaryContainer = CobaltContainerLight,
-    onPrimaryContainer = OnCobaltContainerLight,
-    secondary = LuxuryEmerald,
+    primaryContainer = LightSurfaceVariant,
+    onPrimaryContainer = DeepNavyText,
+    secondary = TealEmerald,
     onSecondary = Color.White,
-    secondaryContainer = CrispMintContainer,
-    onSecondaryContainer = Color(0xFF032E20),
-    tertiary = ElectricCyan,
+    secondaryContainer = TealContainerLight,
+    onSecondaryContainer = OnTealContainerLight,
+    tertiary = SkyCobalt,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFCFFAFE),
-    onTertiaryContainer = Color(0xFF083344),
+    tertiaryContainer = Color(0xFFE0F2FE),
+    onTertiaryContainer = Color(0xFF0C4A6E),
     background = PearlWhiteBg,
     onBackground = DeepNavyText,
     surface = PureWhiteCard,
@@ -57,22 +55,22 @@ private val LightColorScheme = lightColorScheme(
     error = StatusCrimsonAlert,
     onError = Color.White,
     errorContainer = StatusCrimsonContainer,
-    onErrorContainer = Color(0xFF881337)
+    onErrorContainer = Color(0xFF991B1B)
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = CobaltBrightBlue,
-    onPrimary = Color.White,
-    primaryContainer = CobaltContainerDark,
+    primary = TealEmeraldDark,
+    onPrimary = Color(0xFF042F2E),
+    primaryContainer = TealContainerDark,
     onPrimaryContainer = PlatinumBlueTint,
-    secondary = LuxuryEmerald,
-    onSecondary = Color(0xFF022C22),
-    secondaryContainer = Color(0xFF0A2E23),
+    secondary = TealEmeraldDark,
+    onSecondary = Color(0xFF042F2E),
+    secondaryContainer = Color(0xFF0F2E2B),
     onSecondaryContainer = CrispMintContainer,
-    tertiary = ElectricCyan,
+    tertiary = SkyCobalt,
     onTertiary = DeepSpaceNavy,
-    tertiaryContainer = Color(0xFF0B2F3D),
-    onTertiaryContainer = Color(0xFFA5F3FC),
+    tertiaryContainer = Color(0xFF0F2B3D),
+    onTertiaryContainer = Color(0xFFBAE6FD),
     background = DeepSpaceNavy,
     onBackground = PlatinumWhite,
     surface = MidnightSlate,
@@ -80,21 +78,21 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = SlateElevated,
     onSurfaceVariant = MutedSlateDark,
     outline = SlateBorderDark,
-    error = StatusCrimsonAlert,
+    error = Color(0xFFEF4444),
     onError = Color.White,
-    errorContainer = Color(0xFF3F1221),
-    onErrorContainer = Color(0xFFFFE4E6)
+    errorContainer = Color(0xFF3F1518),
+    onErrorContainer = Color(0xFFFEE2E2)
 )
 
 val AppShapes = Shapes(
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp)
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp)
 )
 
 @Composable
 fun neoBankBorderColor(isDark: Boolean = LocalIsDarkTheme.current): Color =
-    if (isDark) SlateBorderDark else LightBorder
+    if (isDark) SlateBorderDark.copy(alpha = 0.65f) else Color.Transparent
 
 @Composable
 fun luxuryGoldBorderColor(isDark: Boolean = LocalIsDarkTheme.current): Color =
@@ -102,7 +100,7 @@ fun luxuryGoldBorderColor(isDark: Boolean = LocalIsDarkTheme.current): Color =
 
 @Composable
 fun SmartMobileFinanceTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = false,
     onToggleTheme: () -> Unit = {},
     content: @Composable () -> Unit
 ) {

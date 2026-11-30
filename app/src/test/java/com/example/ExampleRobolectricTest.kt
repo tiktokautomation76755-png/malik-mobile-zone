@@ -1030,4 +1030,59 @@ class ExampleRobolectricTest {
         assertTrue(com.google.firebase.FirebaseApp.getApps(context).isNotEmpty())
         assertFalse(DeviceControlManager(context).isDeviceOwnerApp())
     }
+
+    @Test
+    fun `InstallmentCalculator parses Udhaar payloads and reconciles DigiKhata running balances`() {
+        val parsed = com.example.data.model.InstallmentCalculator.parseUdhaarPayload("UDHAAR|2500|1760005000000|Screen Protector")
+        assertNotNull(parsed)
+        assertEquals(2_500L, parsed!!.amountPkr)
+        assertEquals(1_760_005_000_000L, parsed.chargeDateEpochMs)
+        assertEquals("Screen Protector", parsed.reason)
+        assertEquals(null, com.example.data.model.InstallmentCalculator.parseUdhaarPayload("INVALID|100"))
+
+        val customer = CustomerRecord(
+            id = "cust_khata_1",
+            customerCode = "SMF-2026-7777",
+            fullName = "Bilal Khan",
+            mobileBrand = "Samsung",
+            mobileModel = "Galaxy A55",
+            totalPricePkr = 102_500L, // 100,000 sale + 2,500 udhaar
+            downPaymentPkr = 20_000L,
+            totalPaidPkr = 30_000L,
+            remainingBalancePkr = 72_500L,
+            totalInstallments = 8L,
+            saleDateEpochMs = 1_760_000_000_000L
+        )
+        val payments = listOf(
+            PaymentRecord(
+                id = "pay_v",
+                receiptNumber = "RCPT-1",
+                amountPkr = 10_000L,
+                verificationStatus = "VERIFIED",
+                paidAtEpochMs = 1_760_002_000_000L
+            ),
+            PaymentRecord(
+                id = "pay_p",
+                receiptNumber = "RCPT-2",
+                amountPkr = 10_000L,
+                verificationStatus = "PENDING_VERIFICATION",
+                paidAtEpochMs = 1_760_003_000_000L
+            )
+        )
+
+        val timeline = com.example.data.model.InstallmentCalculator.buildKhataTimeline(
+            customer = customer,
+            payments = payments,
+            udhaarCharges = listOf(parsed)
+        )
+        // Newest-first: Udhaar (+2,500 -> 72,500), Pending Jama (not credited -> 70,000), Verified Jama (-10,000 -> 70,000), Down (-20,000 -> 80,000), Sale (+100,000 -> 100,000)
+        assertEquals(5, timeline.size)
+        assertEquals(com.example.data.model.KhataEntryType.UDHAAR, timeline[0].type)
+        assertEquals(72_500L, timeline[0].runningBalancePkr)
+        assertEquals(70_000L, timeline[1].runningBalancePkr) // Pending did not reduce running balance
+        assertEquals(70_000L, timeline[2].runningBalancePkr)
+        assertEquals(80_000L, timeline[3].runningBalancePkr)
+        assertEquals(com.example.data.model.KhataEntryType.SALE_OPENING, timeline[4].type)
+        assertEquals(100_000L, timeline[4].runningBalancePkr)
+    }
 }

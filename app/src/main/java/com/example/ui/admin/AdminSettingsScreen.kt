@@ -339,7 +339,7 @@ fun AdminSettingsScreen(
                                 val jazzPartial = (jazzTitle.isNotBlank() && jazzNumber.isBlank()) || (jazzNumber.isNotBlank() && jazzTitle.isBlank())
                                 val easyPartial = (easyTitle.isNotBlank() && easyNumber.isBlank()) || (easyNumber.isNotBlank() && easyTitle.isBlank())
                                 val err = when {
-                                    shopName.trim().length < 2 -> "Enter valid Shop Name."
+                                    shopName.isNotBlank() && shopName.trim().length < 2 -> "Enter valid Shop Name."
                                     ownerName.isNotBlank() && ownerName.trim().length < 2 -> "Enter valid Owner Name."
                                     ownerPhone.isNotBlank() && ownerPhone.trim().length < 7 -> "Enter valid Owner Phone."
                                     jazzPartial || (jazzNumber.isNotBlank() && jazzNumber.trim().length < 7) -> "Enter both JazzCash Title and valid Number."
