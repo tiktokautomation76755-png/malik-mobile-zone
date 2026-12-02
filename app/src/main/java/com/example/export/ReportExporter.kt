@@ -11,6 +11,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.FileProvider
 import com.example.data.model.CustomerDocType
 import com.example.data.model.CustomerDocument
@@ -332,12 +334,14 @@ object ReportExporter {
             y += 10f
             canvas.drawText("2. DEVICE & FINANCIAL SCHEDULE", 36f, y, sectionPaint)
             y += 16f
+            val startLabel = if (customer.nextPaymentDateEpochMs > 0L) formatTimestamp(customer.nextPaymentDateEpochMs) else "As scheduled"
+            val endLabel = if (customer.finalPaymentDateEpochMs > 0L) formatTimestamp(customer.finalPaymentDateEpochMs) else "As scheduled"
             listOf(
                 "Mobile: ${customer.mobileBrand} ${customer.mobileModel} (${customer.deviceConditionType})",
                 "IMEI 1: ${customer.imei1} | Serial: ${customer.serialNumber}",
                 "Total Plan Price: ${InstallmentCalculator.formatPkr(customer.totalPricePkr)} | Down Payment: ${InstallmentCalculator.formatPkr(customer.downPaymentPkr)}",
                 "Monthly Installment: ${InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr)} x ${customer.totalInstallments} months",
-                "Due Day: ${customer.dueDayOfMonth} of month | Grace Period: ${customer.gracePeriodDays} day(s)",
+                "First Installment: $startLabel | Final Date: $endLabel (Grace: ${customer.gracePeriodDays}d)",
                 "Total Paid: ${InstallmentCalculator.formatPkr(customer.totalPaidPkr)} | Remaining: ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}"
             ).forEach {
                 canvas.drawText(it, 36f, y, bodyPaint)
@@ -382,20 +386,25 @@ object ReportExporter {
                 y += 20f
             }
 
-            canvas.drawText("CUSTOMER DIGITAL SIGNATURE", 36f, y, sectionPaint)
+            val sigHeading = if (customer.signatureVerificationType() == "THUMBPRINT") {
+                "CUSTOMER THUMB IMPRESSION (ANGOOTHA)"
+            } else {
+                "CUSTOMER SIGNATURE / THUMB IMPRESSION"
+            }
+            canvas.drawText(sigHeading, 36f, y, sectionPaint)
             y += 10f
             val sigDoc = documents.firstOrNull { it.docType == CustomerDocType.CUSTOMER_SIGNATURE.name }
             if (sigDoc != null) {
                 decodeDocumentBitmapForPdf(sigDoc.base64Data, 360)?.let { bmp ->
-                    val top = y.toInt().coerceAtMost(720)
-                    canvas.drawBitmap(bmp, null, Rect(36, top, 256, top + 85), null)
+                    val top = y.toInt().coerceAtMost(715)
+                    canvas.drawBitmap(bmp, null, Rect(36, top, 276, top + 90), null)
                     if (!bmp.isRecycled) bmp.recycle()
-                    y = (top + 100).toFloat()
+                    y = (top + 104).toFloat()
                 }
             } else {
                 canvas.drawText(
                     if (customer.agreementSigned) "Digitally Accepted (${formatTimestamp(customer.agreementSignedEpochMs)})"
-                    else "Pending Customer Signature",
+                    else "Pending Customer Signature / Thumb Impression",
                     36f,
                     y + 14f,
                     bodyPaint
@@ -770,6 +779,24 @@ object ReportExporter {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
             }
             if (!bitmap.isRecycled) bitmap.recycle()
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun saveQrCodePng(
+        context: Context,
+        qrBitmap: ImageBitmap,
+        fileNamePrefix: String
+    ): Result<File> {
+        return try {
+            val safePrefix = fileNamePrefix.trim().replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "DeviceOwner" }
+            val file = File(getExportsDir(context), "QR_${safePrefix}_${System.currentTimeMillis()}.png")
+            val androidBmp = qrBitmap.asAndroidBitmap()
+            FileOutputStream(file).use { out ->
+                androidBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
             Result.success(file)
         } catch (e: Exception) {
             Result.failure(e)

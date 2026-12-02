@@ -1,6 +1,9 @@
 package com.example.ui.admin
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -29,10 +32,12 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AdminUser
 import com.example.data.model.BusinessContactConfig
+import com.example.data.model.ShopReminderSettings
 import com.example.data.repository.FinanceRepository
 import com.example.dca.DpcLocalPolicyStore
 import com.example.ui.components.StatusPill
@@ -77,6 +83,8 @@ import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.update.InAppUpdateManager
+import com.example.util.SimSmsHelper
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -96,7 +104,11 @@ fun AdminSettingsScreen(
     onOpenReports: () -> Unit,
     onOpenAuditLogs: () -> Unit,
     onOpenDcaConfig: () -> Unit,
-    onSignOut: () -> Unit = {}
+    onSignOut: () -> Unit = {},
+    shopReminderSettings: ShopReminderSettings? = null,
+    onSaveShopReminderSettings: (ShopReminderSettings) -> Unit = {},
+    isCentralSmsGatewayActive: Boolean = false,
+    onToggleCentralSmsGateway: (Boolean) -> Boolean = { false }
 ) {
     val admins = (adminsState as? UiState.Success)?.data ?: emptyList()
     val currentAdmin = admins.firstOrNull {
@@ -136,6 +148,49 @@ fun AdminSettingsScreen(
     var newMasterPin by remember { mutableStateOf("") }
     var confirmMasterPin by remember { mutableStateOf("") }
     var masterPinError by remember { mutableStateOf<String?>(null) }
+
+    val initialReminderSettings = remember(context, shopReminderSettings) {
+        shopReminderSettings ?: DpcLocalPolicyStore(context).readShopReminderSettings()
+    }
+    var reminderPhone by remember(initialReminderSettings) {
+        mutableStateOf(initialReminderSettings.shopContactPhone.ifBlank { businessContact.ownerPhone })
+    }
+    var autoSimReminders by remember(initialReminderSettings) {
+        mutableStateOf(initialReminderSettings.autoSendSimReminders)
+    }
+    var whatsappRemindersEnabled by remember(initialReminderSettings) {
+        mutableStateOf(initialReminderSettings.whatsappRemindersEnabled)
+    }
+    var remindDaysBefore by remember(initialReminderSettings) {
+        mutableStateOf(initialReminderSettings.remindDaysBeforeDue)
+    }
+    var remindOnDueDate by remember(initialReminderSettings) {
+        mutableStateOf(initialReminderSettings.remindOnDueDate)
+    }
+    var remindOnOverdue by remember(initialReminderSettings) {
+        mutableStateOf(initialReminderSettings.remindOnOverdue)
+    }
+
+    val isMasterAppOwner = remember(currentAdminEmail) {
+        InAppUpdateManager.isMasterAppOwner(currentAdminEmail)
+    }
+    var centralGatewayActive by remember(isCentralSmsGatewayActive) {
+        mutableStateOf(isCentralSmsGatewayActive)
+    }
+    var pendingSmsAction by remember { mutableStateOf<String?>(null) }
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        when (pendingSmsAction) {
+            "SIM_REMINDER" -> {
+                autoSimReminders = granted
+            }
+            "MASTER_GATEWAY" -> {
+                centralGatewayActive = if (granted) onToggleCentralSmsGateway(true) else false
+            }
+        }
+        pendingSmsAction = null
+    }
 
     var showAddStaffDialog by remember { mutableStateOf(false) }
     var revokeTarget by remember { mutableStateOf<AdminUser?>(null) }
@@ -504,6 +559,204 @@ fun AdminSettingsScreen(
                             Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (hasPin) "Update Master PIN" else "Set Master PIN", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            // 2c. Shop Reminder Settings (Per-Shop SIM & WhatsApp)
+            item(key = "settings_shop_reminders", contentType = "settings_card") {
+                LuxuryGlassCard(
+                    cornerRadius = 18.dp,
+                    modifier = Modifier.testTag("shop_reminder_settings_card")
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Shop Reminder Settings",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            StatusPill(
+                                label = if (autoSimReminders) "SIM AUTO" else "WHATSAPP / MANUAL",
+                                color = if (autoSimReminders) StatusVerifiedGreen else StatusAmberDue
+                            )
+                        }
+                        Text(
+                            text = "Send installment due reminders from this shop's SIM card or 1-tap WhatsApp.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = reminderPhone,
+                            onValueChange = { reminderPhone = it },
+                            label = { Text("Shop Reminder Contact Phone") },
+                            placeholder = { Text("03001234567") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("shop_reminder_phone_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Auto-Send Reminders via My SIM", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Uses this shop phone's SIM SMS allowance automatically for due & overdue dates.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = autoSimReminders,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && !SimSmsHelper.hasSendSmsPermission(context)) {
+                                        pendingSmsAction = "SIM_REMINDER"
+                                        smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                                    } else {
+                                        autoSimReminders = enabled
+                                    }
+                                },
+                                modifier = Modifier.testTag("auto_sim_reminders_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("1-Tap WhatsApp Reminders", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Include formatted Urdu + English WhatsApp quick-share actions.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = whatsappRemindersEnabled,
+                                onCheckedChange = { whatsappRemindersEnabled = it },
+                                modifier = Modifier.testTag("whatsapp_reminders_switch")
+                            )
+                        }
+                        Text("Remind Before Due Date (Days)", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0, 1, 2, 3, 5, 7).forEach { days ->
+                                FilterChip(
+                                    selected = remindDaysBefore == days,
+                                    onClick = { remindDaysBefore = days },
+                                    label = { Text(if (days == 0) "Same Day" else "${days}d") }
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Remind on Due Date", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = remindOnDueDate, onCheckedChange = { remindOnDueDate = it })
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Remind on Overdue", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = remindOnOverdue, onCheckedChange = { remindOnOverdue = it })
+                        }
+                        Button(
+                            onClick = {
+                                onSaveShopReminderSettings(
+                                    ShopReminderSettings(
+                                        shopContactPhone = reminderPhone.trim(),
+                                        autoSendSimReminders = autoSimReminders,
+                                        whatsappRemindersEnabled = whatsappRemindersEnabled,
+                                        remindDaysBeforeDue = remindDaysBefore,
+                                        remindOnDueDate = remindOnDueDate,
+                                        remindOnOverdue = remindOnOverdue
+                                    )
+                                )
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("save_shop_reminder_settings_btn")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save Reminder Settings", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            if (isMasterAppOwner) {
+                item(key = "settings_central_sms_gateway", contentType = "settings_card") {
+                    LuxuryGlassCard(
+                        cornerRadius = 18.dp,
+                        modifier = Modifier.testTag("master_sms_gateway_card")
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Sms, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Master App Owner Central SMS Gateway",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                StatusPill(
+                                    label = if (centralGatewayActive) "ONLINE" else "OFFLINE",
+                                    color = if (centralGatewayActive) StatusVerifiedGreen else StatusAmberDue
+                                )
+                            }
+                            Text(
+                                text = "When enabled on your master device, queued customer OTP & portal PIN SMS requests from registered shops dispatch automatically via your SIM.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Run Central OTP SMS Relay", fontWeight = FontWeight.SemiBold)
+                                Switch(
+                                    checked = centralGatewayActive,
+                                    onCheckedChange = { enabled ->
+                                        if (enabled && !SimSmsHelper.hasSendSmsPermission(context)) {
+                                            pendingSmsAction = "MASTER_GATEWAY"
+                                            smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                                        } else {
+                                            centralGatewayActive = onToggleCentralSmsGateway(enabled)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("master_sms_gateway_switch")
+                                )
+                            }
                         }
                     }
                 }

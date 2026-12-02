@@ -1,11 +1,19 @@
 package com.example.ui.admin
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,23 +24,39 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,13 +66,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -57,11 +87,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DeviceConditionType
 import com.example.data.model.InstallmentCalculator
+import com.example.data.repository.CustomerAccountCreationResult
 import com.example.dca.DeviceCompatibilityChecker
+import com.example.ui.components.SignatureCaptureType
 import com.example.ui.components.SignaturePadCard
 import com.example.ui.components.StatusPill
-import com.example.ui.components.formatDateShort
 import com.example.ui.components.statusColorFor
+import com.example.ui.theme.CobaltBrightBlue
+import com.example.ui.theme.LuxuryEmerald
+import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.LuxuryGoldButton
+import com.example.ui.theme.NeoBankSansFontFamily
+import com.example.ui.theme.StatusAmberDue
+import com.example.ui.theme.neoBankBorderColor
+import com.example.util.SimSmsHelper
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -120,13 +163,26 @@ fun CustomerRegistrationScreen(
         cnicFrontUri: Uri?,
         cnicBackUri: Uri?,
         purchaseCostPkr: Long,
-        signatureBitmap: Bitmap?
-    ) -> Unit)? = null
+        signatureBitmap: Bitmap?,
+        saleDateEpochMs: Long,
+        firstStartDateEpochMs: Long,
+        finalEndDateEpochMs: Long,
+        signatureCaptureType: SignatureCaptureType
+    ) -> Unit)? = null,
+    otpState: CustomerCreationOtpState = CustomerCreationOtpState.Idle,
+    onSendOtp: (String) -> Unit = {},
+    onResetOtp: () -> Unit = {},
+    latestRegistrationResult: CustomerAccountCreationResult? = null,
+    onClearRegistrationResult: () -> Unit = {},
+    onOpenCustomerProfile: (String) -> Unit = {},
+    shopName: String = "Smart Mobile Finance"
 ) {
     val context = LocalContext.current
+
     var fullName by remember { mutableStateOf("") }
     var fatherName by remember { mutableStateOf("") }
     var primaryPhone by remember { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
     var secondaryPhone by remember { mutableStateOf("") }
     var cnicNumber by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
@@ -134,9 +190,9 @@ fun CustomerRegistrationScreen(
     var customerEmail by remember { mutableStateOf("") }
 
     var brandExpanded by remember { mutableStateOf(false) }
-    var mobileBrand by remember { mutableStateOf("Samsung") }
+    var mobileBrand by remember { mutableStateOf("") }
     var mobileModel by remember { mutableStateOf("") }
-    var androidVersionText by remember { mutableStateOf("14") }
+    var androidVersionText by remember { mutableStateOf("") }
     var imei1 by remember { mutableStateOf("") }
     var imei2 by remember { mutableStateOf("") }
     var serialNumber by remember { mutableStateOf("") }
@@ -144,18 +200,64 @@ fun CustomerRegistrationScreen(
     var conditionNotes by remember { mutableStateOf("") }
 
     var purchaseCostText by remember { mutableStateOf("") }
-    var totalPriceText by remember { mutableStateOf("85000") }
-    var downPaymentText by remember { mutableStateOf("25000") }
-    var durationText by remember { mutableStateOf("6") }
-    var dueDayText by remember { mutableStateOf("5") }
-    var graceDaysText by remember { mutableStateOf("3") }
+    var totalPriceText by remember { mutableStateOf("") }
+    var downPaymentText by remember { mutableStateOf("") }
+    var durationText by remember { mutableStateOf("") }
+    var graceDaysText by remember { mutableStateOf("") }
+
+    var saleDate by remember { mutableStateOf(LocalDate.now()) }
+    var saleTime by remember { mutableStateOf(LocalTime.now().withSecond(0).withNano(0)) }
+    var firstStartDate by remember { mutableStateOf(LocalDate.now().plusMonths(1)) }
+    var dueTime by remember { mutableStateOf(LocalTime.of(10, 0)) }
+    var finalEndDate by remember {
+        mutableStateOf(InstallmentCalculator.defaultFinalInstallmentDate(LocalDate.now().plusMonths(1), 6))
+    }
+    var finalEndOverridden by remember { mutableStateOf(false) }
+    var activeDatePicker by remember { mutableStateOf<String?>(null) } // SALE, START, END
+    var activeTimePicker by remember { mutableStateOf<String?>(null) } // SALE_TIME, DUE_TIME
 
     var photoUri by remember { mutableStateOf<Uri?>(null) }
     var cnicFrontUri by remember { mutableStateOf<Uri?>(null) }
     var cnicBackUri by remember { mutableStateOf<Uri?>(null) }
     var signatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var signatureCaptureType by remember { mutableStateOf(SignatureCaptureType.SIGNATURE) }
     var showSignaturePad by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var credentialsCopied by remember { mutableStateOf(false) }
+
+    var pendingSmsTargetPhone by remember { mutableStateOf("") }
+    var pendingSmsMessage by remember { mutableStateOf("") }
+    val sendSmsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val p = pendingSmsTargetPhone
+        val msg = pendingSmsMessage
+        if (p.isNotBlank() && msg.isNotBlank()) {
+            if (granted) {
+                SimSmsHelper.sendDirectSimSms(context, p, msg)
+                    .onSuccess { Toast.makeText(context, "SMS sent from your SIM.", Toast.LENGTH_SHORT).show() }
+                    .onFailure {
+                        runCatching { context.startActivity(SimSmsHelper.buildSmsComposerIntent(p, msg)) }
+                    }
+            } else {
+                runCatching { context.startActivity(SimSmsHelper.buildSmsComposerIntent(p, msg)) }
+            }
+        }
+    }
+
+    fun dispatchViaOwnSim(targetPhone: String, message: String) {
+        if (SimSmsHelper.hasSendSmsPermission(context)) {
+            SimSmsHelper.sendDirectSimSms(context, targetPhone, message)
+                .onSuccess { Toast.makeText(context, "SMS sent from your SIM.", Toast.LENGTH_SHORT).show() }
+                .onFailure {
+                    runCatching { context.startActivity(SimSmsHelper.buildSmsComposerIntent(targetPhone, message)) }
+                }
+        } else {
+            pendingSmsTargetPhone = targetPhone
+            pendingSmsMessage = message
+            sendSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) photoUri = uri
@@ -167,33 +269,101 @@ fun CustomerRegistrationScreen(
         if (uri != null) cnicBackUri = uri
     }
 
-    val totalPrice = totalPriceText.toLongOrNull() ?: 0L
-    val downPayment = downPaymentText.toLongOrNull() ?: 0L
-    val duration = (durationText.toIntOrNull() ?: 6).coerceIn(1, 60)
-    val dueDay = (dueDayText.toIntOrNull() ?: 5).coerceIn(1, 28)
-    val androidVer = (androidVersionText.toIntOrNull() ?: 14).coerceIn(6, 16)
+    val normalizedPrimaryPreview = remember(primaryPhone) {
+        InstallmentCalculator.normalizePakistanE164Phone(primaryPhone)
+    }
+    val phoneIsValid = remember(normalizedPrimaryPreview) {
+        InstallmentCalculator.isValidPakistanMobile(normalizedPrimaryPreview)
+    }
+    val isSendingOtp = otpState is CustomerCreationOtpState.Sending
+    val isOtpSent = otpState is CustomerCreationOtpState.CodeSent || otpState is CustomerCreationOtpState.FallbackReady
 
-    val calc = remember(totalPrice, downPayment, duration, dueDay) {
-        InstallmentCalculator.calculatePlan(totalPrice, downPayment, duration, dueDay, System.currentTimeMillis())
+    val totalPrice = totalPriceText.filter(Char::isDigit).toLongOrNull() ?: 0L
+    val downPayment = downPaymentText.filter(Char::isDigit).toLongOrNull() ?: 0L
+    val parsedMonths = durationText.filter(Char::isDigit).toIntOrNull() ?: 0
+    val androidVer = (androidVersionText.filter(Char::isDigit).toIntOrNull() ?: 14).coerceIn(6, 16)
+
+    val calc = remember(totalPrice, downPayment, parsedMonths, firstStartDate, finalEndDate, dueTime) {
+        if (totalPrice > 0L && downPayment <= totalPrice && parsedMonths in 1..60) {
+            InstallmentCalculator.calculatePlanWithExplicitDates(
+                totalPricePkr = totalPrice,
+                downPaymentPkr = downPayment,
+                durationMonths = parsedMonths,
+                firstStartDate = firstStartDate,
+                finalEndDate = finalEndDate,
+                dueTime = dueTime
+            )
+        } else {
+            null
+        }
     }
     val compat = remember(mobileBrand, mobileModel, androidVer) {
         DeviceCompatibilityChecker.evaluate(mobileBrand, mobileModel, androidVer)
     }
 
-    BackHandler(onBack = onBack)
+    fun resetForm() {
+        fullName = ""
+        fatherName = ""
+        primaryPhone = ""
+        otpCode = ""
+        secondaryPhone = ""
+        cnicNumber = ""
+        address = ""
+        emergencyContact = ""
+        customerEmail = ""
+        mobileBrand = ""
+        mobileModel = ""
+        androidVersionText = ""
+        imei1 = ""
+        imei2 = ""
+        serialNumber = ""
+        conditionType = DeviceConditionType.NEW
+        conditionNotes = ""
+        purchaseCostText = ""
+        totalPriceText = ""
+        downPaymentText = ""
+        durationText = ""
+        graceDaysText = ""
+        saleDate = LocalDate.now()
+        saleTime = LocalTime.now().withSecond(0).withNano(0)
+        firstStartDate = saleDate.plusMonths(1)
+        dueTime = LocalTime.of(10, 0)
+        finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, 6)
+        finalEndOverridden = false
+        photoUri = null
+        cnicFrontUri = null
+        cnicBackUri = null
+        signatureBitmap = null
+        signatureCaptureType = SignatureCaptureType.SIGNATURE
+        showSignaturePad = false
+        validationError = null
+        credentialsCopied = false
+    }
+
+    BackHandler {
+        onClearRegistrationResult()
+        onResetOtp()
+        onBack()
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = "Register Customer & Sale",
+                        text = if (latestRegistrationResult != null) "Customer Registered" else "Register Customer & Sale",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = {
+                            onClearRegistrationResult()
+                            onResetOtp()
+                            onBack()
+                        }
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 }
@@ -208,50 +378,417 @@ fun CustomerRegistrationScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("1. Personal & KYC Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Full Name *") }, modifier = Modifier.fillMaxWidth().testTag("reg_full_name"))
-            OutlinedTextField(value = fatherName, onValueChange = { fatherName = it }, label = { Text("Father's Name *") }, modifier = Modifier.fillMaxWidth().testTag("reg_father_name"))
-            val normalizedPrimaryPreview = remember(primaryPhone) {
-                InstallmentCalculator.normalizePakistanE164Phone(primaryPhone)
+            if (latestRegistrationResult != null) {
+                val result = latestRegistrationResult
+                val pinText = result.portalPin.ifBlank { otpCode.ifBlank { "Issued" } }
+                val welcomeMsg = SimSmsHelper.buildCustomerWelcomeSms(
+                    shopName = shopName,
+                    customerName = fullName.ifBlank { result.customerCode },
+                    customerCode = result.customerCode,
+                    mobile = result.phone,
+                    pinOrPassword = pinText,
+                    monthlyEmiPkr = calc?.monthlyInstallmentPkr ?: result.record.monthlyInstallmentPkr,
+                    firstDueDateLabel = InstallmentCalculator.formatLocalDate(firstStartDate)
+                )
+                val shareSummaryText = buildString {
+                    appendLine("$shopName — Customer Portal Access")
+                    appendLine("Code: ${result.customerCode}")
+                    appendLine("Mobile: ${result.phone}")
+                    appendLine("6-Digit Portal PIN: $pinText")
+                    if (result.email.isNotBlank() && result.password.isNotBlank()) {
+                        appendLine("Email: ${result.email}")
+                        appendLine("Password: ${result.password}")
+                    }
+                    if (calc != null) {
+                        appendLine("Monthly EMI: ${InstallmentCalculator.formatPkr(calc.monthlyInstallmentPkr)} x ${calc.totalInstallments} months")
+                        appendLine("First Due: ${InstallmentCalculator.formatLocalDate(firstStartDate)} (${InstallmentCalculator.formatLocalTime(dueTime)})")
+                    }
+                }.trim()
+
+                LuxuryGlassCard(
+                    cornerRadius = 18.dp,
+                    borderColor = LuxuryEmerald.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("registration_success_card")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = LuxuryEmerald,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Customer Registered!",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LuxuryEmerald
+                                )
+                                Text(
+                                    text = "Khata ledger, installment schedule & portal PIN are active.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, neoBankBorderColor())
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Customer Code: ${result.customerCode}", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Mobile: ${result.phone}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    )
+                                )
+                                Text(
+                                    text = "6-Digit Portal PIN: $pinText",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = LuxuryEmerald
+                                )
+                                if (calc != null) {
+                                    Text(
+                                        text = "Plan: ${InstallmentCalculator.formatPkr(calc.monthlyInstallmentPkr)}/mo × ${calc.totalInstallments} months • Start ${InstallmentCalculator.formatLocalDate(firstStartDate)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        LuxuryGoldButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("Customer Portal Credentials", shareSummaryText))
+                                credentialsCopied = true
+                                Toast.makeText(context, "Credentials copied!", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (credentialsCopied) "Credentials Copied!" else "Copy Portal Credentials", fontWeight = FontWeight.Bold)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { dispatchViaOwnSim(result.phone, welcomeMsg) },
+                                border = BorderStroke(1.dp, CobaltBrightBlue),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(50.dp)
+                            ) {
+                                Icon(Icons.Default.Sms, contentDescription = null, tint = CobaltBrightBlue, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Send via My SIM", maxLines = 1, overflow = TextOverflow.Ellipsis, color = CobaltBrightBlue)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val waIntent = SimSmsHelper.buildWhatsAppFallbackIntent(result.phone, shareSummaryText)
+                                    runCatching { context.startActivity(waIntent) }.onFailure {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(
+                                                    Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, shareSummaryText)
+                                                    },
+                                                    "Share Credentials"
+                                                )
+                                            )
+                                        }
+                                    }
+                                },
+                                border = BorderStroke(1.dp, LuxuryEmerald),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(50.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = LuxuryEmerald, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("WhatsApp", maxLines = 1, overflow = TextOverflow.Ellipsis, color = LuxuryEmerald)
+                            }
+                        }
+
+                        Button(
+                            onClick = { onOpenCustomerProfile(result.customerId) },
+                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("open_registered_profile_btn"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.Person, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open Customer Profile", fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                resetForm()
+                                onClearRegistrationResult()
+                                onResetOtp()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Register Another")
+                        }
+                    }
+                }
+                return@Column
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+            Text("1. Personal & KYC Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = fullName,
+                onValueChange = { fullName = it },
+                label = { Text("Full Name *") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("reg_full_name")
+            )
+            OutlinedTextField(
+                value = fatherName,
+                onValueChange = { fatherName = it },
+                label = { Text("Father's Name *") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("reg_father_name")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedTextField(
                     value = primaryPhone,
                     onValueChange = { primaryPhone = it },
                     label = { Text("Primary Mobile *") },
-                    placeholder = { Text("03001234567 or 3001234567") },
+                    placeholder = { Text("03001234567") },
                     supportingText = if (normalizedPrimaryPreview.isNotBlank()) {
-                        { Text("OTP Format: $normalizedPrimaryPreview") }
+                        { Text("Formatted: $normalizedPrimaryPreview") }
                     } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
                     modifier = Modifier.weight(1f).testTag("reg_primary_phone")
                 )
+                OutlinedButton(
+                    onClick = {
+                        validationError = null
+                        onSendOtp(primaryPhone)
+                    },
+                    enabled = !isBusy && !isSendingOtp && phoneIsValid,
+                    border = BorderStroke(1.dp, if (phoneIsValid) LuxuryEmerald else neoBankBorderColor()),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(54.dp).testTag("reg_send_otp_btn")
+                ) {
+                    if (isSendingOtp) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            Icons.Default.Sms,
+                            contentDescription = null,
+                            tint = if (phoneIsValid) LuxuryEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isOtpSent) "Resend" else "Send OTP",
+                            color = if (phoneIsValid) LuxuryEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            when (otpState) {
+                is CustomerCreationOtpState.Sending -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Sending via Master OTP Gateway (10s auto-fallback to SIM/WhatsApp)...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+                is CustomerCreationOtpState.CodeSent -> {
+                    Surface(
+                        color = LuxuryEmerald.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "OTP ${otpState.otpCode} sent to ${otpState.phoneE164}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LuxuryEmerald,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { otpCode = otpState.otpCode }) {
+                                Text("Use Code")
+                            }
+                        }
+                    }
+                }
+                is CustomerCreationOtpState.FallbackReady -> {
+                    Surface(
+                        color = StatusAmberDue.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StatusAmberDue.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("otp_fallback_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(otpState.reason, style = MaterialTheme.typography.bodySmall)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "6-Digit Code: ${otpState.otpCode}",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = NeoBankSansFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                TextButton(onClick = { otpCode = otpState.otpCode }) {
+                                    Text("Use Code")
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { dispatchViaOwnSim(otpState.phoneE164, otpState.messageText) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("My SIM", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val wa = SimSmsHelper.buildWhatsAppFallbackIntent(otpState.phoneE164, otpState.messageText)
+                                        runCatching { context.startActivity(wa) }.onFailure {
+                                            Toast.makeText(context, "WhatsApp not installed.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("WhatsApp", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                is CustomerCreationOtpState.Error -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = otpState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp)
+                        )
+                    }
+                }
+                CustomerCreationOtpState.Idle -> Unit
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = secondaryPhone,
                     onValueChange = { secondaryPhone = it },
                     label = { Text("Secondary Mobile") },
                     placeholder = { Text("03XX...") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
+                OutlinedTextField(
+                    value = otpCode,
+                    onValueChange = { otpCode = it.filter(Char::isDigit).take(6) },
+                    label = { Text("6-Digit PIN / OTP") },
+                    placeholder = { Text("Auto if blank") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("reg_otp_pin_input")
+                )
             }
+
             OutlinedTextField(
                 value = cnicNumber,
-                onValueChange = { cnicNumber = it },
+                onValueChange = { cnicNumber = InstallmentCalculator.formatCnicAuto(it) },
                 label = { Text("CNIC Number (e.g. 35202-1234567-1) *") },
+                placeholder = { Text("35202-1234567-1") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("reg_cnic")
             )
             OutlinedTextField(
                 value = customerEmail,
                 onValueChange = { customerEmail = it },
-                label = { Text("Customer Google Email (for Portal Login) *") },
+                label = { Text("Customer Email (Optional for Portal Sign-In)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("reg_email")
             )
-            OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Complete Address *") }, modifier = Modifier.fillMaxWidth().testTag("reg_address"))
-            OutlinedTextField(value = emergencyContact, onValueChange = { emergencyContact = it }, label = { Text("Emergency Contact (Optional)") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = address,
+                onValueChange = { address = it },
+                label = { Text("Complete Address *") },
+                modifier = Modifier.fillMaxWidth().testTag("reg_address")
+            )
+            OutlinedTextField(
+                value = emergencyContact,
+                onValueChange = { emergencyContact = it },
+                label = { Text("Guarantor / Emergency Contact (Optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-            Text("KYC Documents & Digital Signature", style = MaterialTheme.typography.labelLarge)
+            Text("KYC Documents, Signature & Thumb Impression", style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,20 +821,33 @@ fun CustomerRegistrationScreen(
                 OutlinedButton(
                     onClick = { showSignaturePad = !showSignaturePad },
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(48.dp)
+                    modifier = Modifier.height(48.dp).testTag("reg_signature_toggle_btn")
                 ) {
+                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (signatureBitmap != null) "Signature ✓" else "Add Signature",
+                        text = when {
+                            signatureBitmap == null -> "Signature / Angootha"
+                            signatureCaptureType == SignatureCaptureType.THUMBPRINT -> "Angootha ✓"
+                            else -> "Signature ✓"
+                        },
                         maxLines = 1,
                         softWrap = false
                     )
                 }
             }
-            if (showSignaturePad) {
+            AnimatedVisibility(visible = showSignaturePad) {
                 SignaturePadCard(
-                    title = "Customer Agreement Signature (Optional)",
+                    title = "Agreement Verification (Signature or Angootha)",
+                    customerCnic = cnicNumber,
                     onConfirmSignature = { bmp ->
                         signatureBitmap = bmp
+                        signatureCaptureType = SignatureCaptureType.SIGNATURE
+                        showSignaturePad = false
+                    },
+                    onConfirmCapture = { bmp, captureType ->
+                        signatureBitmap = bmp
+                        signatureCaptureType = captureType
                         showSignaturePad = false
                     }
                 )
@@ -311,8 +861,13 @@ fun CustomerRegistrationScreen(
                     value = mobileBrand,
                     onValueChange = { mobileBrand = it },
                     label = { Text("Mobile Brand *") },
+                    placeholder = { Text("e.g. Samsung, Apple, Vivo") },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = brandExpanded) },
-                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth()
+                    singleLine = true,
+                    modifier = Modifier
+                        .menuAnchor(MenuAnchorType.PrimaryEditable)
+                        .fillMaxWidth()
+                        .testTag("reg_brand")
                 )
                 ExposedDropdownMenu(expanded = brandExpanded, onDismissRequest = { brandExpanded = false }) {
                     DeviceCompatibilityChecker.supportedBrands.forEach { brand ->
@@ -325,24 +880,33 @@ fun CustomerRegistrationScreen(
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = mobileModel, onValueChange = { mobileModel = it }, label = { Text("Model *") }, modifier = Modifier.weight(2f).testTag("reg_model"))
+                OutlinedTextField(
+                    value = mobileModel,
+                    onValueChange = { mobileModel = it },
+                    label = { Text("Model *") },
+                    singleLine = true,
+                    modifier = Modifier.weight(2f).testTag("reg_model")
+                )
                 OutlinedTextField(
                     value = androidVersionText,
-                    onValueChange = { androidVersionText = it },
+                    onValueChange = { androidVersionText = it.filter(Char::isDigit).take(2) },
                     label = { Text("Android OS") },
+                    placeholder = { Text("14") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            // Live Device Compatibility Indicator
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill(compat.tier.label, statusColorFor(compat.tier.name))
-                        StatusPill(compat.recommendedMethod.label, MaterialTheme.colorScheme.primary)
+            if (mobileBrand.isNotBlank() || mobileModel.isNotBlank()) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusPill(compat.tier.label, statusColorFor(compat.tier.name))
+                            StatusPill(compat.recommendedMethod.label, MaterialTheme.colorScheme.primary)
+                        }
+                        Text(compat.summary, style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text(compat.summary, style = MaterialTheme.typography.bodyMedium)
                 }
             }
 
@@ -352,6 +916,7 @@ fun CustomerRegistrationScreen(
                     onValueChange = { imei1 = it.filter(Char::isDigit).take(15) },
                     label = { Text("IMEI 1 (15 digits) *") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                     modifier = Modifier.weight(1f).testTag("reg_imei1")
                 )
                 OutlinedTextField(
@@ -359,6 +924,7 @@ fun CustomerRegistrationScreen(
                     onValueChange = { imei2 = it.filter(Char::isDigit).take(15) },
                     label = { Text("IMEI 2 (Optional)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -375,7 +941,13 @@ fun CustomerRegistrationScreen(
                     color = if (validLuhn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            OutlinedTextField(value = serialNumber, onValueChange = { serialNumber = it }, label = { Text("Serial Number *") }, modifier = Modifier.fillMaxWidth().testTag("reg_serial"))
+            OutlinedTextField(
+                value = serialNumber,
+                onValueChange = { serialNumber = it },
+                label = { Text("Serial Number *") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("reg_serial")
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DeviceConditionType.entries.forEach { cond ->
@@ -388,25 +960,34 @@ fun CustomerRegistrationScreen(
                 }
             }
             if (conditionType == DeviceConditionType.USED) {
-                OutlinedTextField(value = conditionNotes, onValueChange = { conditionNotes = it }, label = { Text("Used Device Condition Notes (Battery, Screen, PTA status)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = conditionNotes,
+                    onValueChange = { conditionNotes = it },
+                    label = { Text("Used Device Condition Notes (Battery, Screen, PTA status)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(Modifier.height(6.dp))
-            Text("3. Installment Plan (PKR)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("3. Installment Plan & Schedule (PKR)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = totalPriceText,
-                    onValueChange = { totalPriceText = it },
+                    onValueChange = { totalPriceText = it.filter(Char::isDigit) },
                     label = { Text("Total Price (PKR) *") },
+                    placeholder = { Text("0") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                     modifier = Modifier.weight(1f).testTag("reg_total_price")
                 )
                 OutlinedTextField(
                     value = downPaymentText,
-                    onValueChange = { downPaymentText = it },
+                    onValueChange = { downPaymentText = it.filter(Char::isDigit) },
                     label = { Text("Down Payment *") },
+                    placeholder = { Text("0") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                     modifier = Modifier.weight(1f).testTag("reg_down_payment")
                 )
             }
@@ -415,39 +996,128 @@ fun CustomerRegistrationScreen(
                 onValueChange = { purchaseCostText = it.filter(Char::isDigit) },
                 label = { Text("Shop Purchase Cost (PKR, Optional for Profit)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("reg_purchase_cost")
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = durationText,
-                    onValueChange = { durationText = it },
+                    onValueChange = { raw ->
+                        durationText = raw.filter(Char::isDigit).take(2)
+                        val m = durationText.toIntOrNull()
+                        if (!finalEndOverridden && m != null && m in 1..60) {
+                            finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, m)
+                        }
+                    },
                     label = { Text("Months *") },
+                    placeholder = { Text("6") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = dueDayText,
-                    onValueChange = { dueDayText = it },
-                    label = { Text("Due Day (1-28)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f)
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("reg_duration_months")
                 )
                 OutlinedTextField(
                     value = graceDaysText,
-                    onValueChange = { graceDaysText = it },
+                    onValueChange = { graceDaysText = it.filter(Char::isDigit).take(2) },
                     label = { Text("Grace Days") },
+                    placeholder = { Text("3") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(3, 6, 9, 12).forEach { months ->
+                    FilterChip(
+                        selected = parsedMonths == months,
+                        onClick = {
+                            durationText = months.toString()
+                            if (!finalEndOverridden) {
+                                finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, months)
+                            }
+                        },
+                        label = { Text("${months}m") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
 
-            // Live Calculated Plan Preview
-            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(14.dp)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Auto-Calculated Installment Summary", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text("Financed Balance: ${InstallmentCalculator.formatPkr(calc.financedPrincipalPkr)}")
-                    Text("Monthly Installment: ${InstallmentCalculator.formatPkr(calc.monthlyInstallmentPkr)} x ${calc.totalInstallments} months", fontWeight = FontWeight.Bold)
-                    Text("Next Due: ${formatDateShort(calc.nextPaymentDateEpochMs)} • Final Date: ${formatDateShort(calc.finalPaymentDateEpochMs)}")
+            Text(
+                text = "Schedule Dates & Handover Time",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { activeDatePicker = "SALE" },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_sale_date_btn")
+                ) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Sale: ${InstallmentCalculator.formatLocalDate(saleDate)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = { activeTimePicker = "SALE_TIME" },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_sale_time_btn")
+                ) {
+                    Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Time: ${InstallmentCalculator.formatLocalTime(saleTime)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { activeDatePicker = "START" },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_start_date_btn")
+                ) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Start: ${InstallmentCalculator.formatLocalDate(firstStartDate)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = { activeTimePicker = "DUE_TIME" },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_due_time_btn")
+                ) {
+                    Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Due: ${InstallmentCalculator.formatLocalTime(dueTime)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            OutlinedButton(
+                onClick = { activeDatePicker = "END" },
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("reg_end_date_btn")
+            ) {
+                Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Final Installment End Date: ${InstallmentCalculator.formatLocalDate(finalEndDate)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            if (calc != null) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(14.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Auto-Calculated Installment Summary",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text("Financed Balance: ${InstallmentCalculator.formatPkr(calc.financedPrincipalPkr)}")
+                        Text(
+                            "Monthly Installment: ${InstallmentCalculator.formatPkr(calc.monthlyInstallmentPkr)} x ${calc.totalInstallments} months",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Start: ${InstallmentCalculator.formatLocalDate(firstStartDate)} (${InstallmentCalculator.formatLocalTime(dueTime)}) • End: ${InstallmentCalculator.formatLocalDate(finalEndDate)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
 
@@ -461,61 +1131,156 @@ fun CustomerRegistrationScreen(
                     val formattedSecondary = secondaryPhone.trim().takeIf { it.isNotEmpty() }?.let { rawSec ->
                         if (InstallmentCalculator.isValidPakistanMobile(rawSec)) {
                             InstallmentCalculator.normalizePakistanE164Phone(rawSec)
-                        } else rawSec
+                        } else {
+                            rawSec
+                        }
                     }
+                    val cleanEmail = customerEmail.trim()
                     val err = when {
                         fullName.trim().length < 2 -> "Enter customer's full name."
                         fatherName.trim().length < 2 -> "Enter father's name."
-                        !InstallmentCalculator.isValidPakistanMobile(formattedPrimary) -> "Enter a valid Pakistani mobile (03XXXXXXXXX, 3XXXXXXXXX, or +923XXXXXXXXX)."
-                        cnicNumber.trim().length < 13 -> "Enter a valid 13-digit CNIC (e.g. 35202-1234567-1)."
-                        !customerEmail.contains("@") -> "Enter customer's valid Google email for portal sign-in."
+                        !InstallmentCalculator.isValidPakistanMobile(formattedPrimary) ->
+                            "Enter a valid Pakistani mobile (03XXXXXXXXX, 3XXXXXXXXX, or +923XXXXXXXXX)."
+                        !InstallmentCalculator.isValidCnic(cnicNumber) ->
+                            "Enter a valid 13-digit CNIC (e.g. 35202-1234567-1)."
+                        cleanEmail.isNotBlank() && !cleanEmail.contains("@") ->
+                            "Enter a valid customer email or leave it blank."
                         address.trim().length < 4 -> "Enter complete address."
+                        mobileBrand.trim().isEmpty() -> "Select or enter mobile brand."
                         mobileModel.trim().isEmpty() -> "Enter mobile model."
                         !InstallmentCalculator.isValidImeiFormat(imei1) -> "Enter a valid 15-digit numeric IMEI 1."
-                        imei2.isNotBlank() && !InstallmentCalculator.isValidImeiFormat(imei2) -> "IMEI 2 must be 15 numeric digits if provided."
+                        imei2.isNotBlank() && !InstallmentCalculator.isValidImeiFormat(imei2) ->
+                            "IMEI 2 must be 15 numeric digits if provided."
                         serialNumber.trim().length < 3 -> "Enter device serial number."
                         totalPrice <= 0L || downPayment > totalPrice -> "Verify total price and down payment."
+                        parsedMonths !in 1..60 -> "Enter installment duration between 1 and 60 months."
+                        finalEndDate.isBefore(firstStartDate) -> "Final installment date cannot be before start date."
                         else -> null
                     }
                     if (err != null) {
                         validationError = err
                     } else {
                         validationError = null
-                        val grace = (graceDaysText.toIntOrNull() ?: 3).coerceIn(0, 30)
-                        val purchaseCost = purchaseCostText.toLongOrNull() ?: 0L
+                        val grace = (graceDaysText.filter(Char::isDigit).toIntOrNull() ?: 3).coerceIn(0, 30)
+                        val purchaseCost = purchaseCostText.filter(Char::isDigit).toLongOrNull() ?: 0L
+                        val computedDueDay = firstStartDate.dayOfMonth.coerceIn(1, 28)
+                        val saleEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(saleDate, saleTime)
+                        val firstStartEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(firstStartDate, dueTime)
+                        val finalEndEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(finalEndDate, dueTime)
                         val ext = onSubmitWithExtras
                         if (ext != null) {
                             ext(
                                 fullName, fatherName, formattedPrimary, formattedSecondary,
-                                cnicNumber, address, emergencyContact.ifBlank { null }, customerEmail,
+                                cnicNumber, address, emergencyContact.ifBlank { null }, cleanEmail,
                                 mobileBrand, mobileModel, androidVer, imei1, imei2.ifBlank { null },
                                 serialNumber, conditionType, conditionNotes.ifBlank { null },
-                                totalPrice, downPayment, duration, dueDay, grace,
+                                totalPrice, downPayment, parsedMonths, computedDueDay, grace,
                                 photoUri, cnicFrontUri, cnicBackUri,
-                                purchaseCost, signatureBitmap
+                                purchaseCost, signatureBitmap,
+                                saleEpoch, firstStartEpoch, finalEndEpoch, signatureCaptureType
                             )
                         } else {
                             onSubmit(
                                 fullName, fatherName, formattedPrimary, formattedSecondary,
-                                cnicNumber, address, emergencyContact.ifBlank { null }, customerEmail,
+                                cnicNumber, address, emergencyContact.ifBlank { null }, cleanEmail,
                                 mobileBrand, mobileModel, androidVer, imei1, imei2.ifBlank { null },
                                 serialNumber, conditionType, conditionNotes.ifBlank { null },
-                                totalPrice, downPayment, duration, dueDay, grace,
+                                totalPrice, downPayment, parsedMonths, computedDueDay, grace,
                                 photoUri, cnicFrontUri, cnicBackUri
                             )
                         }
                     }
                 },
-                enabled = !isBusy,
+                enabled = !isBusy && !isSendingOtp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag("submit_customer_registration"),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text(if (isBusy) "Saving to Cloud..." else "Register Customer & Generate Sale")
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Saving to Cloud...")
+                } else {
+                    Text("Register Customer & Generate Sale")
+                }
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    activeDatePicker?.let { mode ->
+        val initialLocal = when (mode) {
+            "SALE" -> saleDate
+            "START" -> firstStartDate
+            else -> finalEndDate
+        }
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = initialLocal.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { activeDatePicker = null },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ms = dateState.selectedDateMillis
+                        if (ms != null) {
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            when (mode) {
+                                "SALE" -> saleDate = picked
+                                "START" -> {
+                                    firstStartDate = picked
+                                    val m = parsedMonths.takeIf { it in 1..60 } ?: 6
+                                    if (!finalEndOverridden) {
+                                        finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(picked, m)
+                                    }
+                                }
+                                "END" -> {
+                                    finalEndDate = picked
+                                    finalEndOverridden = true
+                                }
+                            }
+                        }
+                        activeDatePicker = null
+                    }
+                ) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeDatePicker = null }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
+
+    activeTimePicker?.let { mode ->
+        val initTime = if (mode == "SALE_TIME") saleTime else dueTime
+        val timeState = rememberTimePickerState(
+            initialHour = initTime.hour,
+            initialMinute = initTime.minute,
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { activeTimePicker = null },
+            title = { Text(if (mode == "SALE_TIME") "Handover Time" else "Installment Due Time") },
+            text = { TimePicker(state = timeState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pickedTime = LocalTime.of(timeState.hour, timeState.minute)
+                        if (mode == "SALE_TIME") saleTime = pickedTime else dueTime = pickedTime
+                        activeTimePicker = null
+                    }
+                ) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeTimePicker = null }) { Text("Cancel") }
+            }
+        )
     }
 }

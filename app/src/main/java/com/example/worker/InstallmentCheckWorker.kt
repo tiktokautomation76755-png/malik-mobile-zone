@@ -106,6 +106,33 @@ class InstallmentCheckWorker(
                             // On Android 10+ background activity launch restrictions may block startActivity when backgrounded;
                             // high-priority notification & next foreground transition handle displaying the lock screen.
                         }
+                    } else if (updatedSnapshot.remainingBalancePkr > 0L && updatedSnapshot.nextPaymentDateEpochMs > 0L) {
+                        val reminderPrefs = policyStore.readShopReminderSettings()
+                        val daysAhead = reminderPrefs.remindDaysBeforeDue.coerceIn(0, 14)
+                        val startToday = startOfDayEpochMs(now)
+                        val dueDayStart = startOfDayEpochMs(updatedSnapshot.nextPaymentDateEpochMs)
+                        val diffDays = ((dueDayStart - startToday) / (24L * 60L * 60L * 1000L)).toInt()
+                        val shouldNotify = when {
+                            diffDays < 0 && reminderPrefs.remindOnOverdue -> true
+                            diffDays == 0 && reminderPrefs.remindOnDueDate -> true
+                            diffDays in 1..daysAhead -> true
+                            else -> false
+                        }
+                        if (shouldNotify && policyStore.markAlertSentToday("cust_due_reminder_${updatedSnapshot.customerId}_$diffDays")) {
+                            val dueLabel = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(updatedSnapshot.nextPaymentDateEpochMs))
+                            val statusTitle = when {
+                                diffDays < 0 -> "Installment Overdue Reminder"
+                                diffDays == 0 -> "Installment Due Today"
+                                else -> "Upcoming Installment in $diffDays Day(s)"
+                            }
+                            NotificationHelper.showCustomerDueReminderNotification(
+                                context = context,
+                                shopName = updatedSnapshot.shopName,
+                                amountPkr = updatedSnapshot.monthlyInstallmentPkr.coerceAtMost(updatedSnapshot.remainingBalancePkr),
+                                dueDateLabel = dueLabel,
+                                statusTitle = statusTitle
+                            )
+                        }
                     }
                 }
 
@@ -173,9 +200,12 @@ class InstallmentCheckWorker(
             now: Long = System.currentTimeMillis()
         ) {
             val dateFormatter = SimpleDateFormat("dd MMM yyyy", Locale.US)
+            val reminderSettings = policyStore.readShopReminderSettings()
+            val shopName = policyStore.readSnapshot().shopName.ifBlank { "Smart Mobile Finance" }
             val startOfToday = startOfDayEpochMs(now)
             val endOfToday = startOfToday + 24L * 60L * 60L * 1000L - 1L
-            val threeDaysAhead = startOfToday + 3L * 24L * 60L * 60L * 1000L
+            val daysAheadWindow = reminderSettings.remindDaysBeforeDue.coerceIn(0, 14)
+            val upcomingEnd = startOfToday + (daysAheadWindow.toLong() + 1L) * 24L * 60L * 60L * 1000L - 1L
 
             customers.forEach { customer ->
                 if (customer.archived ||
@@ -198,9 +228,9 @@ class InstallmentCheckWorker(
                 val dueLabel = dateFormatter.format(Date(dueEpoch))
 
                 val alertStatus: String? = when {
-                    computedStatus == FinancingStatus.OVERDUE || isPastGrace -> "OVERDUE"
-                    dueEpoch in startOfToday..endOfToday -> "DUE TODAY"
-                    dueEpoch in (endOfToday + 1L)..threeDaysAhead -> "UPCOMING"
+                    (computedStatus == FinancingStatus.OVERDUE || isPastGrace) && reminderSettings.remindOnOverdue -> "OVERDUE"
+                    dueEpoch in startOfToday..endOfToday && reminderSettings.remindOnDueDate -> "DUE TODAY"
+                    daysAheadWindow > 0 && dueEpoch in (endOfToday + 1L)..upcomingEnd -> "UPCOMING"
                     else -> null
                 }
 
@@ -230,6 +260,22 @@ class InstallmentCheckWorker(
                             message = "${InstallmentCalculator.formatPkr(amountDue)} due $dueLabel • Phone: ${customer.primaryPhone}" +
                                 (customer.secondaryPhone?.takeIf { it.isNotBlank() }?.let { " / $it" } ?: "")
                         )
+                        // Tier 2 Per-Shop Isolation: auto-dispatch customer reminder strictly from Shop Owner's own device SIM
+                        if (reminderSettings.autoSendSimReminders &&
+                            com.example.util.SimSmsHelper.hasSendSmsPermission(context)
+                        ) {
+                            val smsMsg = com.example.util.SimSmsHelper.buildKhataReminderSms(
+                                shopName = shopName,
+                                customerName = customer.fullName,
+                                remainingPkr = amountDue,
+                                dueDateLabel = dueLabel
+                            )
+                            com.example.util.SimSmsHelper.sendDirectSimSms(
+                                context = context,
+                                rawPhone = customer.primaryPhone,
+                                message = smsMsg
+                            )
+                        }
                     }
                 }
             }

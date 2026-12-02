@@ -9,6 +9,12 @@ import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -236,6 +242,16 @@ data class CustomerRecord(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun remainingInstallments(): Long = (totalInstallments - paidInstallments).coerceAtLeast(0L)
+
+    fun signatureVerificationType(): String =
+        if (agreementVersion.contains("THUMB", ignoreCase = true)) "THUMBPRINT" else "SIGNATURE"
+
+    fun signatureVerificationLabel(): String =
+        if (signatureVerificationType() == "THUMBPRINT") {
+            "Thumb Impression (Angootha)"
+        } else {
+            "Digital Signature"
+        }
 
     fun toCreateMap(adminUid: String, resolvedOwnerUid: String = adminUid): Map<String, Any> {
         val effectiveOwner = ownerUid.ifBlank { resolvedOwnerUid }.ifBlank { adminUid }
@@ -602,6 +618,15 @@ data class KhataLedgerRow(
     val reference: String = ""
 )
 
+data class ShopReminderSettings(
+    val shopContactPhone: String = "",
+    val autoSendSimReminders: Boolean = false,
+    val whatsappRemindersEnabled: Boolean = true,
+    val remindDaysBeforeDue: Int = 2,
+    val remindOnDueDate: Boolean = true,
+    val remindOnOverdue: Boolean = true
+)
+
 object InstallmentCalculator {
     fun calculatePlan(
         totalPricePkr: Long,
@@ -641,6 +666,85 @@ object InstallmentCalculator {
             nextPaymentDateEpochMs = nextDate,
             finalPaymentDateEpochMs = finalCal.timeInMillis
         )
+    }
+
+    fun defaultFinalInstallmentDate(firstStartDate: LocalDate, durationMonths: Int): LocalDate {
+        val safeMonths = durationMonths.coerceIn(1, 60)
+        return firstStartDate.plusMonths((safeMonths - 1).toLong().coerceAtLeast(0L))
+    }
+
+    fun calculatePlanWithExplicitDates(
+        totalPricePkr: Long,
+        downPaymentPkr: Long,
+        durationMonths: Int,
+        firstStartDate: LocalDate,
+        finalEndDate: LocalDate? = null,
+        dueTime: LocalTime = LocalTime.of(10, 0),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): InstallmentCalculationResult {
+        val safeTotal = totalPricePkr.coerceAtLeast(0L)
+        val safeDown = downPaymentPkr.coerceIn(0L, safeTotal)
+        val safeMonths = durationMonths.coerceIn(1, 60)
+        val remaining = (safeTotal - safeDown).coerceAtLeast(0L)
+        val monthly = if (remaining == 0L) 0L else ceil(remaining.toDouble() / safeMonths.toDouble()).toLong()
+        val resolvedEndDate = (finalEndDate ?: defaultFinalInstallmentDate(firstStartDate, safeMonths))
+            .let { candidate -> if (candidate.isBefore(firstStartDate)) firstStartDate else candidate }
+        val nextDateMs = firstStartDate.atTime(dueTime).atZone(zoneId).toInstant().toEpochMilli()
+        val finalDateMs = resolvedEndDate.atTime(dueTime).atZone(zoneId).toInstant().toEpochMilli()
+        return InstallmentCalculationResult(
+            totalPricePkr = safeTotal,
+            downPaymentPkr = safeDown,
+            financedPrincipalPkr = remaining,
+            monthlyInstallmentPkr = monthly,
+            totalInstallments = safeMonths.toLong(),
+            nextPaymentDateEpochMs = nextDateMs,
+            finalPaymentDateEpochMs = finalDateMs
+        )
+    }
+
+    fun epochMsToLocalDate(epochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): LocalDate {
+        val safeMs = if (epochMs > 0L) epochMs else System.currentTimeMillis()
+        return Instant.ofEpochMilli(safeMs).atZone(zoneId).toLocalDate()
+    }
+
+    fun epochMsToLocalTime(epochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): LocalTime {
+        val safeMs = if (epochMs > 0L) epochMs else System.currentTimeMillis()
+        return Instant.ofEpochMilli(safeMs).atZone(zoneId).toLocalTime()
+    }
+
+    fun combineDateAndTimeEpochMs(
+        date: LocalDate,
+        time: LocalTime,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Long = date.atTime(time).atZone(zoneId).toInstant().toEpochMilli()
+
+    fun formatLocalDate(date: LocalDate): String =
+        date.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.US))
+
+    fun formatLocalTime(time: LocalTime): String =
+        time.format(DateTimeFormatter.ofPattern("hh:mm a", Locale.US))
+
+    fun formatCnicAuto(raw: String): String {
+        val digits = raw.filter(Char::isDigit).take(13)
+        return buildString {
+            digits.forEachIndexed { idx, ch ->
+                if (idx == 5 || idx == 12) append('-')
+                append(ch)
+            }
+        }
+    }
+
+    fun isValidCnic(raw: String): Boolean = raw.filter(Char::isDigit).length == 13
+
+    fun buildPhonePortalEmail(rawPhone: String): String {
+        val e164 = normalizePakistanE164Phone(rawPhone)
+        val digits = e164.filter(Char::isDigit).ifBlank { rawPhone.filter(Char::isDigit) }
+        return "smf.$digits@portal.smartmobilefinance.pk"
+    }
+
+    fun derivePortalAuthSecret(sixDigitPin: String): String {
+        val clean = sixDigitPin.trim()
+        return "SmfPin#$clean"
     }
 
     fun recalculateAdjustedPlan(

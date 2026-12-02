@@ -115,6 +115,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enableHighRefreshRateMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         runCatching {
             val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 display

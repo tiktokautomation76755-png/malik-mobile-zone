@@ -1,5 +1,6 @@
 package com.example.ui.admin
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -73,8 +75,10 @@ import com.example.data.remote.DcaProviderDirectory
 import com.example.dca.DeviceCompatibilityChecker
 import com.example.dca.DeviceControlManager
 import com.example.dca.QrProvisioningGenerator
+import com.example.export.ReportExporter
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateTime
+import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
 import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.rememberAppHaptic
@@ -170,7 +174,7 @@ fun DeviceEnrollmentCenterScreen(
         }
 
         item(key = "dca_tabs_row", contentType = "tab_row") {
-            val dcaTabs = remember { listOf("QR" to "QR Setup", "COMPAT" to "Check Model", "PROVIDERS" to "DCA API", "LOGS" to "Logs") }
+            val dcaTabs = remember { listOf("QR" to "QR Setup", "COMPAT" to "Check Model", "PROVIDERS" to "Protection", "LOGS" to "Logs") }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(
                     items = dcaTabs,
@@ -266,46 +270,81 @@ fun DeviceEnrollmentCenterScreen(
                                 OutlinedTextField(value = wifiPass, onValueChange = { wifiPass = it }, label = { Text("Wi-Fi Password") }, singleLine = true, modifier = Modifier.weight(1f))
                             }
 
-                            if (selectedCustomer != null) {
-                                val qrJson = remember(
-                                    selectedCustomer.id,
-                                    apkUrl,
-                                    checksumOverride,
-                                    wifiSsid,
-                                    wifiPass,
-                                    businessContact
+                            val qrCustomerId = selectedCustomer?.id ?: "SHOP_TEMPLATE"
+                            val qrCustomerCode = selectedCustomer?.customerCode
+                                ?: businessContact.shopName.ifBlank { "SMART-FINANCE-SHOP" }
+                            val qrImei1 = selectedCustomer?.imei1 ?: "TEMPLATE_PROVISIONING"
+                            val qrJson = remember(
+                                qrCustomerId,
+                                qrCustomerCode,
+                                qrImei1,
+                                apkUrl,
+                                checksumOverride,
+                                wifiSsid,
+                                wifiPass,
+                                businessContact
+                            ) {
+                                QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
+                                    context = context,
+                                    customerId = qrCustomerId,
+                                    customerCode = qrCustomerCode,
+                                    imei1 = qrImei1,
+                                    apkDownloadUrl = apkUrl,
+                                    wifiSsid = wifiSsid,
+                                    wifiPassword = wifiPass,
+                                    overrideSignatureChecksum = checksumOverride,
+                                    masterPinHash = businessContact.masterPinHash,
+                                    shopName = businessContact.shopName,
+                                    adminPhone = businessContact.ownerPhone
+                                )
+                            }
+                            val qrBitmap = remember(qrJson) { QrProvisioningGenerator.generateQrBitmap(qrJson, 560) }
+                            if (qrBitmap != null) {
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
                                 ) {
-                                    QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
-                                        context = context,
-                                        customerId = selectedCustomer.id,
-                                        customerCode = selectedCustomer.customerCode,
-                                        imei1 = selectedCustomer.imei1,
-                                        apkDownloadUrl = apkUrl,
-                                        wifiSsid = wifiSsid,
-                                        wifiPassword = wifiPass,
-                                        overrideSignatureChecksum = checksumOverride,
-                                        masterPinHash = businessContact.masterPinHash,
-                                        shopName = businessContact.shopName,
-                                        adminPhone = businessContact.ownerPhone
+                                    Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = "Customer Device Enrollment QR Code",
+                                        modifier = Modifier
+                                            .size(240.dp)
+                                            .padding(14.dp)
+                                            .testTag("device_owner_qr_image")
                                     )
                                 }
-                                val qrBitmap = remember(qrJson) { QrProvisioningGenerator.generateQrBitmap(qrJson, 560) }
-                                if (qrBitmap != null) {
-                                    Surface(
-                                        color = Color.White,
-                                        shape = RoundedCornerShape(18.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                                    ) {
-                                        Image(
-                                            bitmap = qrBitmap,
-                                            contentDescription = "Customer Device Enrollment QR Code",
-                                            modifier = Modifier
-                                                .size(240.dp)
-                                                .padding(14.dp)
-                                        )
-                                    }
+                                OutlinedButton(
+                                    onClick = {
+                                        haptic.tap()
+                                        ReportExporter.saveQrCodePng(context, qrBitmap, qrCustomerCode)
+                                            .onSuccess { file ->
+                                                val chooser = ReportExporter.buildShareChooserIntent(
+                                                    context = context,
+                                                    file = file,
+                                                    mimeType = "image/png",
+                                                    title = "Share Device Owner QR"
+                                                )
+                                                launchActivitySafely(context, chooser) { msg ->
+                                                    Toast.makeText(context, "$msg (Saved as ${file.name})", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                Toast.makeText(context, err.localizedMessage ?: "Failed saving QR image.", Toast.LENGTH_SHORT).show()
+                                            }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("share_save_qr_btn")
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share / Save QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
+                            }
+                            if (selectedCustomer != null) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilledTonalButton(
                                         onClick = { onMarkQrGenerated(selectedCustomer) },
@@ -326,17 +365,11 @@ fun DeviceEnrollmentCenterScreen(
                                     }
                                 }
                             } else {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text(
-                                        text = "Add a customer account first to generate their personalized enrollment QR code.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
+                                Text(
+                                    text = "Add a customer anytime to link this QR to a specific client.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -404,7 +437,7 @@ fun DeviceEnrollmentCenterScreen(
                     )
                     LuxuryGlassCard(cornerRadius = 18.dp) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Honest OEM & Android Enterprise Compatibility Check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Phone Model Compatibility Check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             ExposedDropdownMenuBox(expanded = brandMenuExpanded, onExpandedChange = { brandMenuExpanded = !brandMenuExpanded }) {
                                 OutlinedTextField(
                                     value = compatBrand,
@@ -451,7 +484,7 @@ fun DeviceEnrollmentCenterScreen(
                 item(key = "dca_provider_config_card", contentType = "provider_config") {
                     LuxuryGlassCard(cornerRadius = 18.dp) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Active DCA / MDM Provider Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Device Protection & Lock Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             val hasConfiguredKey = BuildConfig.DCA_API_KEY.isNotBlank() && BuildConfig.DCA_API_KEY != "YOUR_DCA_API_KEY"
                             Text(
                                 text = "Protection Mode: " + if (hasConfiguredKey) {
@@ -472,8 +505,8 @@ fun DeviceEnrollmentCenterScreen(
                                     )
                                 }
                             }
-                            OutlinedTextField(value = baseUrlInput, onValueChange = { baseUrlInput = it }, label = { Text("External DCA Base HTTPS URL") }, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = webhookInput, onValueChange = { webhookInput = it }, label = { Text("Cloud Function Webhook Receiver URL") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = baseUrlInput, onValueChange = { baseUrlInput = it }, label = { Text("External Lock Server URL (Optional)") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = webhookInput, onValueChange = { webhookInput = it }, label = { Text("Status Webhook URL (Optional)") }, modifier = Modifier.fillMaxWidth())
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(value = graceInput, onValueChange = { graceInput = it }, label = { Text("Default Grace (Days)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                                 OutlinedTextField(value = autoLockInput, onValueChange = { autoLockInput = it }, label = { Text("Auto-Lock Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))

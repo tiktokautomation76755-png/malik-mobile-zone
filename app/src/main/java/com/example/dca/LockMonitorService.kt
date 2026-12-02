@@ -17,6 +17,7 @@ import android.os.Process
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.model.DeviceLockStatus
@@ -100,7 +101,7 @@ class LockMonitorService : Service() {
                         (snapshot.remainingBalancePkr > 0L || snapshot.shouldEnforceLock())
 
                     if (!hasActiveFinance) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        ServiceCompat.stopForeground(this@LockMonitorService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                         stopSelf()
                         return@launch
                     }
@@ -234,6 +235,7 @@ class LockMonitorService : Service() {
     }
 
     private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(

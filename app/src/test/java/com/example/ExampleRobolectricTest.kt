@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,11 +32,14 @@ import com.example.data.model.AppNotification
 import com.example.data.model.BusinessContactConfig
 import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceConditionType
+import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
+import com.example.data.model.ShopReminderSettings
 import com.example.data.repository.FinanceRepository
 import com.example.dca.DeviceControlManager
 import com.example.dca.DpcActionResult
+import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.QrProvisioningGenerator
 import com.example.export.ReportExporter
 import com.example.location.LocationTrackingManager
@@ -45,14 +49,19 @@ import com.example.ui.admin.AdminDashboardScreen
 import com.example.ui.admin.AdminSettingsScreen
 import com.example.ui.admin.CustomerDetailScreen
 import com.example.ui.admin.CustomerRegistrationScreen
+import com.example.ui.admin.DeviceEnrollmentCenterScreen
 import com.example.ui.admin.NotificationsScreen
 import com.example.ui.admin.PaymentsScreen
 import com.example.ui.admin.UiState
 import com.example.ui.components.BusinessContactInfo
 import com.example.ui.components.ContactAndPaymentScreen
+import com.example.ui.components.SignaturePadCard
+import com.example.ui.components.generateStampedThumbprintBitmap
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.customer.CustomerPortalContent
 import com.example.ui.theme.SmartMobileFinanceTheme
+import java.time.LocalDate
+import java.time.LocalTime
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -250,15 +259,20 @@ class ExampleRobolectricTest {
             }
         }
 
+        composeRule.onAllNodesWithText("Due Day (1-28)").assertCountEquals(0)
         composeRule.onNodeWithTag("reg_full_name").performTextInput("Ali Raza")
         composeRule.onNodeWithTag("reg_father_name").performTextInput("Muhammad Ashraf")
         composeRule.onNodeWithTag("reg_primary_phone").performTextInput("03001234567")
         composeRule.onNodeWithTag("reg_cnic").performTextInput("35202-1234567-1")
         composeRule.onNodeWithTag("reg_email").performTextInput("ali.raza@gmail.com")
         composeRule.onNodeWithTag("reg_address").performTextInput("Gulberg III Lahore")
+        composeRule.onNodeWithTag("reg_brand").performScrollTo().performTextInput("Samsung")
         composeRule.onNodeWithTag("reg_model").performScrollTo().performTextInput("Galaxy A35")
         composeRule.onNodeWithTag("reg_imei1").performScrollTo().performTextInput("12345") // Too short
         composeRule.onNodeWithTag("reg_serial").performScrollTo().performTextInput("SER9988")
+        composeRule.onNodeWithTag("reg_total_price").performScrollTo().performTextInput("85000")
+        composeRule.onNodeWithTag("reg_down_payment").performScrollTo().performTextInput("25000")
+        composeRule.onNodeWithTag("reg_duration_months").performScrollTo().performTextInput("6")
 
         composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -1084,5 +1098,131 @@ class ExampleRobolectricTest {
         assertEquals(80_000L, timeline[3].runningBalancePkr)
         assertEquals(com.example.data.model.KhataEntryType.SALE_OPENING, timeline[4].type)
         assertEquals(100_000L, timeline[4].runningBalancePkr)
+    }
+
+    @Test
+    fun `InstallmentCalculator computes explicit date schedules, CNIC formatting, and portal emails`() {
+        assertEquals("35202-1234567-1", InstallmentCalculator.formatCnicAuto("3520212345671"))
+        assertTrue(InstallmentCalculator.isValidCnic("35202-1234567-1"))
+        assertFalse(InstallmentCalculator.isValidCnic("35202-123"))
+
+        assertEquals(
+            "smf.923001234567@portal.smartmobilefinance.pk",
+            InstallmentCalculator.buildPhonePortalEmail("03001234567")
+        )
+
+        val startDate = LocalDate.of(2026, 6, 15)
+        val endDate = LocalDate.of(2026, 11, 15)
+        val plan = InstallmentCalculator.calculatePlanWithExplicitDates(
+            totalPricePkr = 120_000L,
+            downPaymentPkr = 30_000L,
+            durationMonths = 6,
+            firstStartDate = startDate,
+            finalEndDate = endDate,
+            dueTime = LocalTime.of(10, 30)
+        )
+        assertEquals(90_000L, plan.financedPrincipalPkr)
+        assertEquals(15_000L, plan.monthlyInstallmentPkr)
+        assertEquals(6L, plan.totalInstallments)
+        assertEquals(startDate, InstallmentCalculator.epochMsToLocalDate(plan.nextPaymentDateEpochMs))
+        assertEquals(endDate, InstallmentCalculator.epochMsToLocalDate(plan.finalPaymentDateEpochMs))
+    }
+
+    @Test
+    fun `SignaturePadCard switches to Thumb Angootha tab and generates crisp stamped thumbprint`() {
+        val stamped = generateStampedThumbprintBitmap(customerCnic = "35202-1234567-1")
+        assertTrue(stamped.width > 100 && stamped.height > 100)
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                SignaturePadCard(
+                    customerCnic = "35202-1234567-1",
+                    onConfirmSignature = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("signature_tab_thumb").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen_thumb_capture_box").assertIsDisplayed()
+        composeRule.onNodeWithTag("thumb_camera_scan_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("thumb_gallery_pick_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun `DeviceEnrollmentCenterScreen renders QR code and Share Save button even with empty customer list`() {
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                DeviceEnrollmentCenterScreen(
+                    customersState = UiState.Success(emptyList()),
+                    dcaLogsState = UiState.Success(emptyList()),
+                    dcaConfig = null,
+                    isBusy = false,
+                    onMarkQrGenerated = {},
+                    onEnrollDevice = {},
+                    onLockDevice = { _, _ -> },
+                    onUnlockDevice = { _, _ -> },
+                    onReleaseDevice = {},
+                    onSaveDcaConfig = { _, _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("device_owner_qr_image").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("share_save_qr_btn").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `AdminSettingsScreen gates Master Central SMS Gateway by email and persists ShopReminderSettings`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val policyStore = DpcLocalPolicyStore(context)
+        val savedSettings = ShopReminderSettings(
+            shopContactPhone = "03009998877",
+            autoSendSimReminders = true,
+            whatsappRemindersEnabled = true,
+            remindDaysBeforeDue = 3,
+            remindOnDueDate = true,
+            remindOnOverdue = true
+        )
+        policyStore.saveShopReminderSettings(savedSettings)
+        val restored = policyStore.readShopReminderSettings()
+        assertEquals("03009998877", restored.shopContactPhone)
+        assertTrue(restored.autoSendSimReminders)
+        assertEquals(3, restored.remindDaysBeforeDue)
+
+        val ownerEmailState = mutableStateOf(FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL)
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                AdminSettingsScreen(
+                    currentAdminUid = "uid_owner",
+                    currentAdminEmail = ownerEmailState.value,
+                    adminsState = UiState.Success(emptyList()),
+                    businessContact = BusinessContactConfig(),
+                    isBusy = false,
+                    onBack = {},
+                    onSaveOwnProfile = { _, _, _ -> },
+                    onSaveBusinessContact = {},
+                    onSaveStaffAdmin = { _, _, _, _ -> },
+                    onRevokeStaffAdmin = {},
+                    onOpenContactPreview = {},
+                    onOpenReports = {},
+                    onOpenAuditLogs = {},
+                    onOpenDcaConfig = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("shop_reminder_settings_card"))
+        composeRule.onNodeWithTag("shop_reminder_settings_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("master_sms_gateway_switch"))
+        composeRule.onNodeWithTag("master_sms_gateway_switch").assertIsDisplayed()
+
+        // Non-master shop owner email must NOT see the Master Central SMS Gateway toggle
+        composeRule.runOnUiThread {
+            ownerEmailState.value = "other.shop@example.com"
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("master_sms_gateway_switch").assertCountEquals(0)
     }
 }

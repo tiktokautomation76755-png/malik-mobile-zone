@@ -11,8 +11,8 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.smartmobilefinance.pkzmxq"
-    minSdk = 26
-    targetSdk = 35
+    minSdk = 24
+    targetSdk = 36
     versionCode = 2
     versionName = "1.1.0"
 
@@ -58,6 +58,12 @@ android {
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
+    isCoreLibraryDesugaringEnabled = true
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = false
+    }
   }
   buildFeatures {
     compose = true
@@ -100,6 +106,7 @@ if (file("google-services.json").exists()) {
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)

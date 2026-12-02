@@ -23,6 +23,14 @@ object NotificationHelper {
     const val CHANNEL_ADMIN_INSTALLMENTS = "admin_installments"
     const val CHANNEL_CUSTOMER_LOCK = "customer_lock_alerts"
     const val CHANNEL_GPS_SERVICE = "gps_protection_service"
+    const val CHANNEL_CUSTOMER_REMINDERS = "customer_due_reminders"
+
+    private fun pendingIntentImmutableFlag(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -53,7 +61,15 @@ object NotificationHelper {
             setShowBadge(false)
         }
 
-        nm.createNotificationChannels(listOf(adminChannel, lockChannel, gpsChannel))
+        val customerReminderChannel = NotificationChannel(
+            CHANNEL_CUSTOMER_REMINDERS,
+            "Installment Due Reminders",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Timely payment reminders before and on your monthly installment due date."
+        }
+
+        nm.createNotificationChannels(listOf(adminChannel, lockChannel, gpsChannel, customerReminderChannel))
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -76,12 +92,34 @@ object NotificationHelper {
             context,
             1001,
             openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            pendingIntentImmutableFlag()
         )
         return NotificationCompat.Builder(context, CHANNEL_GPS_SERVICE)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_shield)
             .setContentTitle(shopName.ifBlank { context.getString(R.string.gps_service_notification_title) })
             .setContentText(context.getString(R.string.gps_service_notification_body))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(contentPending)
+            .build()
+    }
+
+    fun buildGatewayForegroundNotification(context: Context, sentCount: Int): Notification {
+        ensureChannels(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val contentPending = PendingIntent.getActivity(
+            context,
+            1009,
+            openIntent,
+            pendingIntentImmutableFlag()
+        )
+        return NotificationCompat.Builder(context, CHANNEL_GPS_SERVICE)
+            .setSmallIcon(R.drawable.ic_notification_shield)
+            .setContentTitle("Central OTP SMS Gateway Active")
+            .setContentText("Dispatching verification OTP codes • $sentCount sent in this session")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -109,14 +147,14 @@ object NotificationHelper {
             context,
             notificationId,
             openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            pendingIntentImmutableFlag()
         )
 
         val title = "$statusLabel: $customerName ($customerCode)"
         val body = "${InstallmentCalculator.formatPkr(amountPkr)} due $dueDateLabel • Phone: $customerPhone"
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ADMIN_INSTALLMENTS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_shield)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -130,13 +168,51 @@ object NotificationHelper {
                 context,
                 notificationId + 50_000,
                 dialIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                pendingIntentImmutableFlag()
             )
             builder.addAction(0, "Call $customerPhone", dialPending)
         }
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showCustomerDueReminderNotification(
+        context: Context,
+        shopName: String,
+        amountPkr: Long,
+        dueDateLabel: String,
+        statusTitle: String
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            2005,
+            openIntent,
+            pendingIntentImmutableFlag()
+        )
+
+        val cleanShop = shopName.ifBlank { "Smart Mobile Finance" }
+        val body = "Qist of ${InstallmentCalculator.formatPkr(amountPkr)} is $dueDateLabel. Pay on time to keep your phone unlocked ($cleanShop)."
+        val notification = NotificationCompat.Builder(context, CHANNEL_CUSTOMER_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_shield)
+            .setContentTitle(statusTitle)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(2005, notification)
         } catch (_: SecurityException) {
         }
     }
@@ -157,12 +233,12 @@ object NotificationHelper {
             context,
             2002,
             lockIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            pendingIntentImmutableFlag()
         )
 
         val body = "Installment overdue (${InstallmentCalculator.formatPkr(overdueAmountPkr)}). Contact $shopName at $adminPhone to unlock."
         val notification = NotificationCompat.Builder(context, CHANNEL_CUSTOMER_LOCK)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_shield)
             .setContentTitle("Device Locked — Overdue Installment")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

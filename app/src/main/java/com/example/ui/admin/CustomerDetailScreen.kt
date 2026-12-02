@@ -542,8 +542,8 @@ fun CustomerDetailScreen(
                     DetailLine("Down Payment", InstallmentCalculator.formatPkr(customer.downPaymentPkr))
                     DetailLine("Monthly Installment", InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr))
                     DetailLine("Installments", "${customer.paidInstallments} paid / ${customer.remainingInstallments()} remaining (of ${customer.totalInstallments})")
-                    DetailLine("Due Day / Grace", "Day ${customer.dueDayOfMonth} • ${customer.gracePeriodDays} grace days")
-                    DetailLine("Next Payment Date", formatDateShort(customer.nextPaymentDateEpochMs))
+                    DetailLine("Grace Period", "${customer.gracePeriodDays} day(s)")
+                    DetailLine("Next Payment Date", formatDateTime(customer.nextPaymentDateEpochMs))
                     DetailLine("Final Payment Date", formatDateShort(customer.finalPaymentDateEpochMs))
                     Spacer(Modifier.height(4.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -800,7 +800,20 @@ fun CustomerDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(docType.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val docDisplayLabel = if (docType == CustomerDocType.CUSTOMER_SIGNATURE && doc != null) {
+                                    customer.signatureVerificationLabel()
+                                } else {
+                                    docType.label
+                                }
+                                Text(docDisplayLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                if (docType == CustomerDocType.CUSTOMER_SIGNATURE && doc != null) {
+                                    StatusPill(
+                                        label = if (customer.signatureVerificationType() == "THUMBPRINT") "ANGOOTHA VERIFIED" else "SIGNATURE VERIFIED",
+                                        color = TealEmerald
+                                    )
+                                }
+                            }
                             OutlinedButton(
                                 onClick = {
                                     pendingKycDocType = docType
@@ -1503,6 +1516,7 @@ private fun EditDeviceImeiDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditInstallmentPlanDialog(
     customer: CustomerRecord,
@@ -1511,20 +1525,22 @@ private fun EditInstallmentPlanDialog(
 ) {
     var totalInstText by remember { mutableStateOf(customer.totalInstallments.toString()) }
     var overrideMonthlyText by remember { mutableStateOf("") }
-    var dueDayText by remember { mutableStateOf(customer.dueDayOfMonth.toString()) }
     var graceDaysText by remember { mutableStateOf(customer.gracePeriodDays.toString()) }
-    var dueOffsetMode by remember { mutableIntStateOf(0) } // 0 = Keep current, 1 = +7d, 2 = +1 Month
+    var selectedNextDueMs by remember(customer.nextPaymentDateEpochMs) {
+        mutableStateOf(
+            if (customer.nextPaymentDateEpochMs > 0L) customer.nextPaymentDateEpochMs else System.currentTimeMillis()
+        )
+    }
+    var showNextDueDatePicker by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val baseDueMs = remember(dueOffsetMode, customer.nextPaymentDateEpochMs) {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = if (customer.nextPaymentDateEpochMs > 0L) customer.nextPaymentDateEpochMs else System.currentTimeMillis()
-        }
-        when (dueOffsetMode) {
-            1 -> cal.add(Calendar.DAY_OF_YEAR, 7)
-            2 -> cal.add(Calendar.MONTH, 1)
-        }
-        cal.timeInMillis
+    val derivedDueDay = remember(selectedNextDueMs) {
+        Instant.ofEpochMilli(selectedNextDueMs)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+            .dayOfMonth
+            .toLong()
+            .coerceIn(1L, 28L)
     }
 
     val preview = InstallmentCalculator.recalculateAdjustedPlan(
@@ -1532,9 +1548,9 @@ private fun EditInstallmentPlanDialog(
         paidInstallments = customer.paidInstallments,
         requestedTotalInstallments = totalInstText.toLongOrNull() ?: customer.totalInstallments,
         overrideMonthlyInstallmentPkr = overrideMonthlyText.toLongOrNull(),
-        dueDayOfMonth = dueDayText.toLongOrNull() ?: customer.dueDayOfMonth,
+        dueDayOfMonth = derivedDueDay,
         gracePeriodDays = graceDaysText.toLongOrNull() ?: customer.gracePeriodDays,
-        baseNextDueDateEpochMs = baseDueMs
+        baseNextDueDateEpochMs = selectedNextDueMs
     )
 
     AlertDialog(
@@ -1567,34 +1583,24 @@ private fun EditInstallmentPlanDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("plan_monthly_override_input")
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = dueDayText,
-                        onValueChange = { dueDayText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Due Day (1–28)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("plan_due_day_input")
-                    )
-                    OutlinedTextField(
-                        value = graceDaysText,
-                        onValueChange = { graceDaysText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Grace Days") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("plan_grace_days_input")
-                    )
-                }
-                Text("Next Due Date Adjustment:", style = MaterialTheme.typography.labelMedium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "Keep Month", 1 to "+7 Days", 2 to "+1 Month").forEach { (mode, lbl) ->
-                        FilterChip(
-                            selected = dueOffsetMode == mode,
-                            onClick = { dueOffsetMode = mode },
-                            label = { Text(lbl) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                OutlinedTextField(
+                    value = graceDaysText,
+                    onValueChange = { graceDaysText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Grace Days") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("plan_grace_days_input")
+                )
+                OutlinedButton(
+                    onClick = { showNextDueDatePicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("plan_next_due_date_btn")
+                ) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Next Payment Date: ${formatDateShort(selectedNextDueMs)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), shape = RoundedCornerShape(10.dp)) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1618,13 +1624,11 @@ private fun EditInstallmentPlanDialog(
             Button(
                 onClick = {
                     val reqTotal = totalInstText.toLongOrNull()
-                    val dueDay = dueDayText.toLongOrNull()
                     val grace = graceDaysText.toLongOrNull()
                     val overrideAmt = overrideMonthlyText.toLongOrNull()
                     val err = when {
                         reqTotal == null || reqTotal < customer.paidInstallments.coerceAtLeast(1L) || reqTotal > 60L ->
                             "Total installments must be between ${customer.paidInstallments.coerceAtLeast(1L)} and 60."
-                        dueDay == null || dueDay !in 1L..28L -> "Due day must be between 1 and 28."
                         grace == null || grace !in 0L..30L -> "Grace days must be between 0 and 30."
                         overrideMonthlyText.isNotBlank() && (overrideAmt == null || overrideAmt <= 0L) ->
                             "Monthly amount override must be greater than 0."
@@ -1647,6 +1651,35 @@ private fun EditInstallmentPlanDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+
+    if (showNextDueDatePicker) {
+        val initialLocal = Instant.ofEpochMilli(selectedNextDueMs)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = initialLocal.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showNextDueDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ms = dateState.selectedDateMillis
+                        if (ms != null) {
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            selectedNextDueMs = picked.atTime(10, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                        }
+                        showNextDueDatePicker = false
+                    }
+                ) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNextDueDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
 }
 
 @Composable

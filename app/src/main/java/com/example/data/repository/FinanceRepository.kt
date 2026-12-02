@@ -37,21 +37,18 @@ import com.example.data.remote.handleFirestoreError
 import com.example.util.ImageCompressor
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseException
-import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -59,11 +56,9 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 data class CustomerAccountCreationResult(
     val customerId: String,
@@ -72,9 +67,25 @@ data class CustomerAccountCreationResult(
     val email: String,
     val password: String,
     val phone: String = "",
+    val portalPin: String = "",
     val phoneVerified: Boolean = false,
     val record: CustomerRecord
 )
+
+sealed interface OtpDispatchResult {
+    data class GatewaySent(
+        val phoneE164: String,
+        val otpCode: String,
+        val messageText: String
+    ) : OtpDispatchResult
+
+    data class FallbackRequired(
+        val phoneE164: String,
+        val otpCode: String,
+        val messageText: String,
+        val reason: String
+    ) : OtpDispatchResult
+}
 
 class FinanceRepository(
     primaryDb: FirebaseFirestore,
@@ -390,10 +401,16 @@ class FinanceRepository(
                 }
             }
 
-            // 3. Lookup by primaryPhone (for +92 Phone OTP Customer Login)
-            if (rawPhone.isNotBlank()) {
-                val e164Phone = InstallmentCalculator.normalizePakistanE164Phone(rawPhone)
-                val local03Phone = InstallmentCalculator.toLocal03Phone(rawPhone)
+            // 3. Lookup by primaryPhone (for +92 Mobile & Portal PIN Customer Login)
+            val derivedPhoneFromPortalEmail = if (email.startsWith("smf.") && email.endsWith("@portal.smartmobilefinance.pk")) {
+                "+" + email.removePrefix("smf.").substringBefore("@")
+            } else {
+                ""
+            }
+            val effectiveLookupPhone = rawPhone.ifBlank { derivedPhoneFromPortalEmail }
+            if (effectiveLookupPhone.isNotBlank()) {
+                val e164Phone = InstallmentCalculator.normalizePakistanE164Phone(effectiveLookupPhone)
+                val local03Phone = InstallmentCalculator.toLocal03Phone(effectiveLookupPhone)
                 val local10Phone = e164Phone.removePrefix("+92")
                 val phoneCandidates = listOf(
                     e164Phone,
@@ -445,46 +462,80 @@ class FinanceRepository(
         }
     }
 
-    fun sendPhoneOtp(
-        activity: Activity,
-        useSecondaryApp: Boolean,
+    /**
+     * Tier 1 Central SMS Gateway OTP dispatch with automatic 10-second fallback (zero Firebase billing).
+     */
+    suspend fun dispatchTier1OtpWithFallback(
         rawPhone: String,
-        onCodeSent: (verificationId: String, phoneE164: String) -> Unit,
-        onAutoVerified: (credential: PhoneAuthCredential, phoneE164: String) -> Unit,
-        onError: (String) -> Unit
-    ) {
+        shopName: String,
+        timeoutMs: Long = 10_000L
+    ): OtpDispatchResult {
         val phoneE164 = InstallmentCalculator.normalizePakistanE164Phone(rawPhone)
+        val otpCode = com.example.util.SimSmsHelper.generateSixDigitOtp()
+        val messageText = com.example.util.SimSmsHelper.buildOtpVerificationSms(shopName, otpCode)
         if (!InstallmentCalculator.isValidPakistanMobile(phoneE164)) {
-            onError("Enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
-            return
+            return OtpDispatchResult.FallbackRequired(
+                phoneE164 = phoneE164,
+                otpCode = otpCode,
+                messageText = messageText,
+                reason = "Enter a valid Pakistani mobile number (+92 3XX XXXXXXX)."
+            )
         }
-        try {
-            val targetAuth = if (useSecondaryApp) getOrCreateCustomerCreatorAuth(activity) else auth
-            val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-                override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                    onAutoVerified(credential, phoneE164)
-                }
+        return try {
+            val docRef = db.collection("sms_queue").document()
+            docRef.set(
+                mapOf(
+                    "toPhone" to phoneE164,
+                    "message" to messageText,
+                    "shopName" to shopName.ifBlank { "Smart Mobile Finance" },
+                    "purpose" to "CUSTOMER_OTP",
+                    "status" to "PENDING",
+                    "createdByUid" to (auth.currentUser?.uid ?: ""),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
 
-                override fun onVerificationFailed(e: FirebaseException) {
-                    onError(e.localizedMessage ?: "OTP verification failed. Check SMS quota & Phone Auth in Firebase.")
+            val gatewayDone = CompletableDeferred<String>()
+            var listener: ListenerRegistration? = null
+            try {
+                listener = docRef.addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        gatewayDone.complete("ERROR")
+                        return@addSnapshotListener
+                    }
+                    val status = snap?.getString("status").orEmpty()
+                    if (status == "SENT" || status == "FAILED") {
+                        gatewayDone.complete(status)
+                    }
                 }
-
-                override fun onCodeSent(
-                    verificationId: String,
-                    token: PhoneAuthProvider.ForceResendingToken
-                ) {
-                    onCodeSent(verificationId, phoneE164)
+                val resolvedStatus = withTimeoutOrNull(timeoutMs) { gatewayDone.await() }
+                if (resolvedStatus == "SENT") {
+                    OtpDispatchResult.GatewaySent(phoneE164, otpCode, messageText)
+                } else {
+                    runCatching { docRef.update("status", "CLIENT_FALLBACK") }
+                    OtpDispatchResult.FallbackRequired(
+                        phoneE164 = phoneE164,
+                        otpCode = otpCode,
+                        messageText = messageText,
+                        reason = if (resolvedStatus == "FAILED") {
+                            "Central Gateway SIM could not send. Use My SIM, WhatsApp, or direct PIN below."
+                        } else {
+                            "Central SMS Gateway is offline. Use My SIM, WhatsApp, or share the 6-digit code directly."
+                        }
+                    )
                 }
+            } finally {
+                listener?.remove()
             }
-            val options = PhoneAuthOptions.newBuilder(targetAuth)
-                .setPhoneNumber(phoneE164)
-                .setTimeout(60L, TimeUnit.SECONDS)
-                .setActivity(activity)
-                .setCallbacks(callbacks)
-                .build()
-            PhoneAuthProvider.verifyPhoneNumber(options)
-        } catch (e: Exception) {
-            onError(e.localizedMessage ?: "Failed to initiate OTP verification.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            OtpDispatchResult.FallbackRequired(
+                phoneE164 = phoneE164,
+                otpCode = otpCode,
+                messageText = messageText,
+                reason = "Central SMS Gateway unavailable right now. Send via My SIM, WhatsApp, or share the 6-digit PIN directly."
+            )
         }
     }
 
@@ -741,13 +792,11 @@ class FinanceRepository(
         }
     }
 
-    suspend fun verifyOtpAndCreateCustomerAccount(
+    suspend fun createVerifiedCustomerAccount(
         context: Context,
         record: CustomerRecord,
         loginPassword: String,
-        verificationId: String,
-        otpCode: String,
-        autoVerifiedCredential: PhoneAuthCredential? = null,
+        portalPin: String,
         compressedDocs: Map<CustomerDocType, String> = emptyMap()
     ): Result<CustomerAccountCreationResult> {
         var path = "customers"
@@ -759,29 +808,28 @@ class FinanceRepository(
             require(InstallmentCalculator.isValidPakistanMobile(phoneE164)) {
                 "Enter a valid Pakistani mobile number (+92 3XX XXXXXXX)."
             }
+            val cleanPin = portalPin.filter(Char::isDigit).take(6).ifBlank {
+                com.example.util.SimSmsHelper.generateSixDigitOtp()
+            }
             val secondaryAuth = getOrCreateCustomerCreatorAuth(context)
 
+            val usesExplicitEmail = cleanEmail.contains("@") && loginPassword.length >= 6
+            val authEmail = if (usesExplicitEmail) cleanEmail else InstallmentCalculator.buildPhonePortalEmail(phoneE164)
+            val authSecret = if (usesExplicitEmail) loginPassword else InstallmentCalculator.derivePortalAuthSecret(cleanPin)
+
             val newCustomerUid = try {
-                val phoneCredential = autoVerifiedCredential
-                    ?: PhoneAuthProvider.getCredential(verificationId.trim(), otpCode.trim())
-                val authResult = secondaryAuth.signInWithCredential(phoneCredential).await()
-                val phoneUser = authResult.user
-                    ?: throw IllegalStateException("Phone verification completed without a customer user.")
-                if (cleanEmail.isNotBlank() && loginPassword.length >= 6) {
-                    val emailCred = EmailAuthProvider.getCredential(cleanEmail, loginPassword)
-                    try {
-                        phoneUser.linkWithCredential(emailCred).await()
-                    } catch (linkErr: Exception) {
-                        val sameEmailAlreadyLinked = phoneUser.email.equals(cleanEmail, ignoreCase = true)
-                        if (!sameEmailAlreadyLinked) {
-                            if (linkErr is FirebaseAuthUserCollisionException) {
-                                throw IllegalStateException("Email $cleanEmail is already linked to another account. Use a unique customer email.")
-                            }
-                            throw linkErr
-                        }
+                val created = try {
+                    secondaryAuth.createUserWithEmailAndPassword(authEmail, authSecret).await()
+                } catch (collision: FirebaseAuthUserCollisionException) {
+                    if (!usesExplicitEmail) {
+                        // Reuse unique alias with customer code if same phone was previously registered
+                        val aliasEmail = "smf.${phoneE164.filter(Char::isDigit)}.${record.customerCode.lowercase(Locale.ROOT)}@portal.smartmobilefinance.pk"
+                        secondaryAuth.createUserWithEmailAndPassword(aliasEmail, authSecret).await()
+                    } else {
+                        throw collision
                     }
                 }
-                phoneUser.uid
+                created.user?.uid ?: throw IllegalStateException("Customer login creation succeeded without a UID.")
             } finally {
                 runCatching { secondaryAuth.signOut() }
             }
@@ -792,7 +840,7 @@ class FinanceRepository(
                 id = newCustomerUid,
                 ownerUid = ownerUid,
                 customerUid = newCustomerUid,
-                customerEmail = cleanEmail,
+                customerEmail = cleanEmail.ifBlank { authEmail },
                 primaryPhone = phoneE164,
                 phoneVerified = true,
                 deviceLockStatus = DeviceLockStatus.UNLOCKED.name,
@@ -823,7 +871,7 @@ class FinanceRepository(
                     entityType = "CUSTOMER",
                     entityId = newCustomerUid,
                     action = "CUSTOMER_ACCOUNT_CREATED",
-                    summary = "Verified OTP ($phoneE164) & created customer ${enriched.customerCode} (${enriched.fullName}) • ${enriched.mobileBrand} ${enriched.mobileModel}",
+                    summary = "Verified ($phoneE164) & created customer ${enriched.customerCode} (${enriched.fullName}) • ${enriched.mobileBrand} ${enriched.mobileModel}",
                     actorUid = adminUid,
                     ownerUid = ownerUid
                 )
@@ -833,7 +881,7 @@ class FinanceRepository(
                     recipientRole = "ADMIN",
                     customerId = newCustomerUid,
                     customerUid = newCustomerUid,
-                    customerEmail = cleanEmail,
+                    customerEmail = enriched.customerEmail,
                     category = "NEW_MOBILE_SALE",
                     title = "Verified Account & Contract: ${enriched.customerCode}",
                     message = "${enriched.fullName} ($phoneE164) • ${enriched.mobileBrand} ${enriched.mobileModel} • EMI ${InstallmentCalculator.formatPkr(enriched.monthlyInstallmentPkr)}",
@@ -847,8 +895,9 @@ class FinanceRepository(
                     customerUid = newCustomerUid,
                     customerCode = enriched.customerCode,
                     email = cleanEmail,
-                    password = loginPassword,
+                    password = if (usesExplicitEmail) loginPassword else "",
                     phone = phoneE164,
+                    portalPin = cleanPin,
                     phoneVerified = true,
                     record = enriched
                 )

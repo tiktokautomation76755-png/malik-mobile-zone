@@ -185,6 +185,7 @@ fun AdminShell(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val createdCustomerCredentials by viewModel.createdCustomerCredentials.collectAsStateWithLifecycle()
+    val latestRegistrationResult by viewModel.latestRegistrationResult.collectAsStateWithLifecycle()
     val customerOtpState by viewModel.customerOtpState.collectAsStateWithLifecycle()
     val latestPaymentReceipt by viewModel.latestPaymentReceipt.collectAsStateWithLifecycle()
     val latestReleaseState by viewModel.latestReleaseState.collectAsStateWithLifecycle()
@@ -488,17 +489,16 @@ fun AdminShell(
                                         photoUri = photoUri,
                                         cnicFrontUri = cnicFrontUri,
                                         cnicBackUri = cnicBackUri,
-                                        onRegistered = { newId ->
-                                            navController.popBackStack()
-                                            navController.navigate("$ROUTE_CUSTOMER_DETAIL/$newId")
-                                        }
+                                        onRegistered = {}
                                     )
                                 },
                                 onSubmitWithExtras = { fullName, fatherName, primaryPhone, secondaryPhone, cnicNumber,
                                                        address, emergencyContact, customerEmail, mobileBrand, mobileModel,
                                                        androidVer, imei1, imei2, serial, condType, condNotes, totalPrice,
                                                        downPayment, durationMonths, dueDay, graceDays, photoUri, cnicFrontUri,
-                                                       cnicBackUri, purchaseCostPkr, signatureBitmap ->
+                                                       cnicBackUri, purchaseCostPkr, signatureBitmap,
+                                                       saleDateEpochMs, firstStartDateEpochMs, finalEndDateEpochMs,
+                                                       signatureCaptureType ->
                                     viewModel.registerNewCustomer(
                                         context = context,
                                         fullName = fullName,
@@ -527,12 +527,24 @@ fun AdminShell(
                                         cnicBackUri = cnicBackUri,
                                         purchaseCostPkr = purchaseCostPkr,
                                         signatureBitmap = signatureBitmap,
-                                        onRegistered = { newId ->
-                                            navController.popBackStack()
-                                            navController.navigate("$ROUTE_CUSTOMER_DETAIL/$newId")
-                                        }
+                                        saleDateEpochMs = saleDateEpochMs,
+                                        firstStartDateEpochMs = firstStartDateEpochMs,
+                                        finalEndDateEpochMs = finalEndDateEpochMs,
+                                        signatureCaptureType = signatureCaptureType,
+                                        onRegistered = {}
                                     )
-                                }
+                                },
+                                otpState = customerOtpState,
+                                onSendOtp = { rawPhone -> viewModel.sendCustomerOtp(rawPhone) },
+                                onResetOtp = viewModel::resetCustomerOtpState,
+                                latestRegistrationResult = latestRegistrationResult,
+                                onClearRegistrationResult = viewModel::clearLatestRegistrationResult,
+                                onOpenCustomerProfile = { newId ->
+                                    viewModel.clearLatestRegistrationResult()
+                                    navController.popBackStack()
+                                    navController.navigate("$ROUTE_CUSTOMER_DETAIL/$newId")
+                                },
+                                shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" }
                             )
                         }
                         composable(
@@ -755,6 +767,12 @@ fun AdminShell(
                             )
                         }
                         composable(ROUTE_ADMIN_SETTINGS) {
+                            val reminderSettings = remember(businessContact) {
+                                DpcLocalPolicyStore(context.applicationContext).readShopReminderSettings()
+                            }
+                            val gatewayActive = remember(adminEmail) {
+                                DpcLocalPolicyStore(context.applicationContext).isCentralSmsGatewayActive()
+                            }
                             AdminSettingsScreen(
                                 currentAdminUid = adminUid,
                                 currentAdminEmail = adminEmail,
@@ -780,7 +798,15 @@ fun AdminShell(
                                 onOpenDcaConfig = {
                                     navController.navigate(ROUTE_DCA_CENTER) { launchSingleTop = true }
                                 },
-                                onSignOut = onSignOut
+                                onSignOut = onSignOut,
+                                shopReminderSettings = reminderSettings,
+                                onSaveShopReminderSettings = { settings ->
+                                    viewModel.saveShopReminderSettings(context, settings)
+                                },
+                                isCentralSmsGatewayActive = gatewayActive,
+                                onToggleCentralSmsGateway = { enabled ->
+                                    viewModel.toggleCentralSmsGateway(context, enabled, adminEmail)
+                                }
                             )
                         }
                     }
@@ -799,10 +825,10 @@ fun AdminShell(
                 viewModel.clearCreatedCustomerCredentials()
                 viewModel.resetCustomerOtpState()
             },
-            onSendOtp = { activity, rawPhone ->
-                viewModel.sendCustomerOtp(activity, rawPhone)
+            onSendOtp = { rawPhone ->
+                viewModel.sendCustomerOtp(rawPhone)
             },
-            onVerifyAndCreate = { fullName, phone, otpCode, email, password, mobileBrandModel, imei, totalPricePkr, downPaymentPkr, durationMonths, cnicNumber, guarantorName, guarantorPhone, gracePeriodDays, purchaseCostPkr, photoUri, cnicFrontUri, cnicBackUri, signatureBitmap ->
+            onVerifyAndCreate = { fullName, phone, otpCode, email, password, mobileBrandModel, imei, totalPricePkr, downPaymentPkr, durationMonths, cnicNumber, guarantorName, guarantorPhone, gracePeriodDays, purchaseCostPkr, photoUri, cnicFrontUri, cnicBackUri, signatureBitmap, saleDateEpochMs, firstDueEpochMs, finalDueEpochMs, signatureCaptureType ->
                 viewModel.verifyOtpAndCreateCustomerAccount(
                     context = context,
                     fullName = fullName,
@@ -823,13 +849,18 @@ fun AdminShell(
                     photoUri = photoUri,
                     cnicFrontUri = cnicFrontUri,
                     cnicBackUri = cnicBackUri,
-                    signatureBitmap = signatureBitmap
+                    signatureBitmap = signatureBitmap,
+                    saleDateEpochMs = saleDateEpochMs,
+                    firstDueEpochMs = firstDueEpochMs,
+                    finalDueEpochMs = finalDueEpochMs,
+                    signatureCaptureType = signatureCaptureType
                 )
             },
             onCreateAnother = {
                 viewModel.clearCreatedCustomerCredentials()
                 viewModel.resetCustomerOtpState()
-            }
+            },
+            shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" }
         )
     }
 

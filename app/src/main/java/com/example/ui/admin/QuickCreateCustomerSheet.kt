@@ -1,10 +1,9 @@
 package com.example.ui.admin
 
-import android.app.Activity
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,13 +36,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -53,7 +56,10 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -67,10 +73,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,6 +95,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.model.InstallmentCalculator
 import com.example.data.repository.CustomerAccountCreationResult
+import com.example.ui.components.SignatureCaptureType
 import com.example.ui.components.SignaturePadCard
 import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.CrispOffWhite
@@ -100,13 +109,13 @@ import com.example.ui.theme.PlatinumBlueTint
 import com.example.ui.theme.SkyCobalt
 import com.example.ui.theme.SlateCardGradient
 import com.example.ui.theme.SlateMutedText
+import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.neoBankBorderColor
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
+import com.example.util.SimSmsHelper
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
 
 private fun generateReadablePassword(): String {
     val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
@@ -120,7 +129,7 @@ fun QuickCreateCustomerSheet(
     otpState: CustomerCreationOtpState = CustomerCreationOtpState.Idle,
     createdResult: CustomerAccountCreationResult?,
     onDismiss: () -> Unit,
-    onSendOtp: (Activity, String) -> Unit = { _, _ -> },
+    onSendOtp: (String) -> Unit = {},
     onVerifyAndCreate: (
         fullName: String,
         phone: String,
@@ -140,9 +149,14 @@ fun QuickCreateCustomerSheet(
         photoUri: Uri?,
         cnicFrontUri: Uri?,
         cnicBackUri: Uri?,
-        signatureBitmap: Bitmap?
+        signatureBitmap: Bitmap?,
+        saleDateEpochMs: Long,
+        firstDueEpochMs: Long,
+        finalDueEpochMs: Long,
+        signatureCaptureType: SignatureCaptureType
     ) -> Unit,
-    onCreateAnother: () -> Unit
+    onCreateAnother: () -> Unit,
+    shopName: String = "Smart Mobile Finance"
 ) {
     val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
@@ -154,23 +168,69 @@ fun QuickCreateCustomerSheet(
     var cnicNumber by remember { mutableStateOf("") }
     var guarantorName by remember { mutableStateOf("") }
     var guarantorPhone by remember { mutableStateOf("") }
-    var graceDaysInput by remember { mutableStateOf("3") }
+    var graceDaysInput by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf(generateReadablePassword()) }
+    var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(true) }
     var mobileModel by remember { mutableStateOf("") }
     var imei by remember { mutableStateOf("") }
     var purchaseCostInput by remember { mutableStateOf("") }
     var totalPriceInput by remember { mutableStateOf("") }
     var downPaymentInput by remember { mutableStateOf("") }
-    var selectedMonths by remember { mutableIntStateOf(6) }
+    var durationMonthsInput by remember { mutableStateOf("") }
+
+    var saleDate by remember { mutableStateOf(LocalDate.now()) }
+    var saleTime by remember { mutableStateOf(LocalTime.now().withSecond(0).withNano(0)) }
+    var firstStartDate by remember { mutableStateOf(LocalDate.now().plusMonths(1)) }
+    var dueTime by remember { mutableStateOf(LocalTime.of(10, 0)) }
+    var finalEndDate by remember { mutableStateOf(InstallmentCalculator.defaultFinalInstallmentDate(LocalDate.now().plusMonths(1), 6)) }
+    var finalEndOverridden by remember { mutableStateOf(false) }
+
+    var activeDatePicker by remember { mutableStateOf<String?>(null) } // SALE, START, END
+    var activeTimePicker by remember { mutableStateOf<String?>(null) } // SALE_TIME, DUE_TIME
+
     var photoUri by remember { mutableStateOf<Uri?>(null) }
     var cnicFrontUri by remember { mutableStateOf<Uri?>(null) }
     var cnicBackUri by remember { mutableStateOf<Uri?>(null) }
     var signatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var signatureCaptureType by remember { mutableStateOf(SignatureCaptureType.SIGNATURE) }
     var showSignaturePad by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var credentialsCopied by remember { mutableStateOf(false) }
+
+    var pendingSmsTargetPhone by remember { mutableStateOf("") }
+    var pendingSmsMessage by remember { mutableStateOf("") }
+    val sendSmsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val p = pendingSmsTargetPhone
+        val msg = pendingSmsMessage
+        if (p.isNotBlank() && msg.isNotBlank()) {
+            if (granted) {
+                SimSmsHelper.sendDirectSimSms(context, p, msg)
+                    .onSuccess { Toast.makeText(context, "SMS sent from your SIM.", Toast.LENGTH_SHORT).show() }
+                    .onFailure {
+                        runCatching { context.startActivity(SimSmsHelper.buildSmsComposerIntent(p, msg)) }
+                    }
+            } else {
+                runCatching { context.startActivity(SimSmsHelper.buildSmsComposerIntent(p, msg)) }
+            }
+        }
+    }
+
+    fun dispatchViaOwnSim(targetPhone: String, message: String) {
+        if (SimSmsHelper.hasSendSmsPermission(context)) {
+            SimSmsHelper.sendDirectSimSms(context, targetPhone, message)
+                .onSuccess { Toast.makeText(context, "SMS sent from your SIM.", Toast.LENGTH_SHORT).show() }
+                .onFailure {
+                    runCatching { context.startActivity(SimSmsHelper.buildSmsComposerIntent(targetPhone, message)) }
+                }
+        } else {
+            pendingSmsTargetPhone = targetPhone
+            pendingSmsMessage = message
+            sendSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) photoUri = uri
@@ -189,20 +249,20 @@ fun QuickCreateCustomerSheet(
         InstallmentCalculator.isValidPakistanMobile(normalizedPhone)
     }
     val isSendingOtp = otpState is CustomerCreationOtpState.Sending
-    val isOtpSent = otpState is CustomerCreationOtpState.CodeSent
-    val isOtpAutoVerified = otpState is CustomerCreationOtpState.Verified
+    val isOtpSent = otpState is CustomerCreationOtpState.CodeSent || otpState is CustomerCreationOtpState.FallbackReady
 
     val totalPrice = totalPriceInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
     val downPayment = downPaymentInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
-    val saleTimestamp = remember { System.currentTimeMillis() }
-    val previewPlan = remember(totalPrice, downPayment, selectedMonths) {
-        if (totalPrice > 0L && downPayment <= totalPrice) {
-            InstallmentCalculator.calculatePlan(
+    val parsedMonths = durationMonthsInput.filter { it.isDigit() }.toIntOrNull() ?: 0
+    val previewPlan = remember(totalPrice, downPayment, parsedMonths, firstStartDate, finalEndDate, dueTime) {
+        if (totalPrice > 0L && downPayment <= totalPrice && parsedMonths in 1..60) {
+            InstallmentCalculator.calculatePlanWithExplicitDates(
                 totalPricePkr = totalPrice,
                 downPaymentPkr = downPayment,
-                durationMonths = selectedMonths,
-                dueDayOfMonth = 5,
-                saleDateEpochMs = saleTimestamp
+                durationMonths = parsedMonths,
+                firstStartDate = firstStartDate,
+                finalEndDate = finalEndDate,
+                dueTime = dueTime
             )
         } else {
             null
@@ -232,14 +292,14 @@ fun QuickCreateCustomerSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (createdResult == null) "Add Verified Customer" else "Verified Customer Account Created",
+                        text = if (createdResult == null) "Add Verified Customer" else "Customer Account Created",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = if (createdResult == null) {
-                            "Verify customer +92 mobile with SMS OTP and issue contract."
+                            "Send OTP / Portal PIN, set exact schedule dates, and create customer account."
                         } else {
                             "Share login details with the customer for their portal."
                         },
@@ -260,26 +320,35 @@ fun QuickCreateCustomerSheet(
                 label = "quick_create_sheet_content"
             ) { result ->
                 if (result != null) {
-                    val shareSummaryText = remember(result) {
+                    val effectivePin = result.portalPin.ifBlank { otpCode }
+                    val welcomeText = remember(result, effectivePin) {
+                        SimSmsHelper.buildCustomerWelcomeSms(
+                            shopName = shopName,
+                            customerName = result.record.fullName,
+                            customerCode = result.customerCode,
+                            mobile = result.phone,
+                            pinOrPassword = effectivePin.ifBlank { result.password },
+                            monthlyEmiPkr = result.record.monthlyInstallmentPkr,
+                            firstDueDateLabel = InstallmentCalculator.formatLocalDate(
+                                InstallmentCalculator.epochMsToLocalDate(result.record.nextPaymentDateEpochMs)
+                            )
+                        )
+                    }
+                    val shareSummaryText = remember(result, welcomeText) {
                         val (zaminName, zaminPhone) = InstallmentCalculator.parseGuarantorContact(result.record.emergencyContact)
                         buildString {
-                            appendLine("Smart Mobile Finance - Customer Account")
-                            appendLine("Customer: ${result.record.fullName} (${result.customerCode})")
+                            appendLine(welcomeText)
                             appendLine("CNIC: ${result.record.cnicNumber}")
-                            appendLine("Mobile (OTP Verified): ${result.phone}")
                             if (zaminName.isNotBlank()) {
                                 val zaminLine = if (zaminPhone.isNotBlank()) "$zaminName ($zaminPhone)" else zaminName
                                 appendLine("Guarantor (Zamin): $zaminLine")
                             }
-                            appendLine("Device: ${result.record.mobileBrand} ${result.record.mobileModel}")
-                            appendLine("IMEI: ${result.record.imei1}")
-                            appendLine("Monthly EMI: ${InstallmentCalculator.formatPkr(result.record.monthlyInstallmentPkr)} x ${result.record.totalInstallments}m")
-                            appendLine("Auto-Lock Grace: ${result.record.gracePeriodDays} day(s)")
-                            if (result.email.isNotBlank()) {
-                                appendLine("Email: ${result.email}")
-                                append("Password: ${result.password}")
+                            appendLine("Device: ${result.record.mobileBrand} ${result.record.mobileModel} • IMEI: ${result.record.imei1}")
+                            appendLine("End Date: ${InstallmentCalculator.formatLocalDate(InstallmentCalculator.epochMsToLocalDate(result.record.finalPaymentDateEpochMs))}")
+                            if (result.email.isNotBlank() && result.password.isNotBlank()) {
+                                appendLine("Email Login: ${result.email} / ${result.password}")
                             }
-                        }
+                        }.trim()
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -342,7 +411,7 @@ fun QuickCreateCustomerSheet(
                                             )
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text("MONTHLY EMI", style = MaterialTheme.typography.labelSmall, color = SlateMutedText)
+                                            Text("MONTHLY QIST", style = MaterialTheme.typography.labelSmall, color = SlateMutedText)
                                             Text(
                                                 text = "${InstallmentCalculator.formatPkr(result.record.monthlyInstallmentPkr)} x ${result.record.totalInstallments}m",
                                                 style = MaterialTheme.typography.titleMedium.copy(
@@ -375,7 +444,7 @@ fun QuickCreateCustomerSheet(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "CUSTOMER CREDENTIALS",
+                                                    text = "CUSTOMER PORTAL ACCESS",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = SkyCobalt
                                                 )
@@ -390,7 +459,7 @@ fun QuickCreateCustomerSheet(
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                     Text(
-                                                        text = "Phone Verified",
+                                                        text = "Active",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = LuxuryEmerald,
                                                         fontWeight = FontWeight.Bold
@@ -405,7 +474,18 @@ fun QuickCreateCustomerSheet(
                                                 ),
                                                 color = CrispOffWhite
                                             )
-                                            if (result.email.isNotBlank()) {
+                                            if (effectivePin.isNotBlank()) {
+                                                Text(
+                                                    text = "Portal PIN: $effectivePin",
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontFamily = NeoBankSansFontFamily,
+                                                        fontFeatureSettings = "tnum"
+                                                    ),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = LuxuryEmerald
+                                                )
+                                            }
+                                            if (result.email.isNotBlank() && result.password.isNotBlank()) {
                                                 Text(
                                                     text = "Email: ${result.email}",
                                                     style = MaterialTheme.typography.bodyMedium,
@@ -447,38 +527,45 @@ fun QuickCreateCustomerSheet(
                             )
                         }
 
-                        OutlinedButton(
-                            onClick = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, shareSummaryText)
-                                }
-                                val waIntent = Intent(sendIntent).apply { setPackage("com.whatsapp") }
-                                try {
-                                    context.startActivity(waIntent)
-                                } catch (_: Exception) {
-                                    runCatching {
-                                        context.startActivity(Intent.createChooser(sendIntent, "Share Customer Credentials"))
-                                    }.onFailure {
-                                        Toast.makeText(context, "No sharing app found on this device.", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            border = BorderStroke(1.dp, LuxuryEmerald),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("share_whatsapp_credentials_btn")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = LuxuryEmerald)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Share on WhatsApp",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LuxuryEmerald
-                            )
+                            OutlinedButton(
+                                onClick = { dispatchViaOwnSim(result.phone, welcomeText) },
+                                border = BorderStroke(1.dp, CobaltBrightBlue),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(50.dp)
+                            ) {
+                                Icon(Icons.Default.Sms, contentDescription = null, tint = CobaltBrightBlue, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Send via SIM", fontWeight = FontWeight.SemiBold, color = CobaltBrightBlue)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val waIntent = SimSmsHelper.buildWhatsAppFallbackIntent(result.phone, shareSummaryText)
+                                    try {
+                                        context.startActivity(waIntent)
+                                    } catch (_: Exception) {
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareSummaryText)
+                                            }, "Share Credentials"))
+                                        }
+                                    }
+                                },
+                                border = BorderStroke(1.dp, LuxuryEmerald),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("share_whatsapp_credentials_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = LuxuryEmerald, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("WhatsApp", fontWeight = FontWeight.SemiBold, color = LuxuryEmerald)
+                            }
                         }
 
                         Row(
@@ -493,18 +580,26 @@ fun QuickCreateCustomerSheet(
                                     cnicNumber = ""
                                     guarantorName = ""
                                     guarantorPhone = ""
-                                    graceDaysInput = "3"
+                                    graceDaysInput = ""
                                     email = ""
-                                    password = generateReadablePassword()
+                                    password = ""
                                     mobileModel = ""
                                     imei = ""
                                     totalPriceInput = ""
                                     downPaymentInput = ""
                                     purchaseCostInput = ""
+                                    durationMonthsInput = ""
+                                    saleDate = LocalDate.now()
+                                    saleTime = LocalTime.now().withSecond(0).withNano(0)
+                                    firstStartDate = saleDate.plusMonths(1)
+                                    dueTime = LocalTime.of(10, 0)
+                                    finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, 6)
+                                    finalEndOverridden = false
                                     photoUri = null
                                     cnicFrontUri = null
                                     cnicBackUri = null
                                     signatureBitmap = null
+                                    signatureCaptureType = SignatureCaptureType.SIGNATURE
                                     showSignaturePad = false
                                     credentialsCopied = false
                                     validationError = null
@@ -541,7 +636,7 @@ fun QuickCreateCustomerSheet(
                         OutlinedTextField(
                             value = fullName,
                             onValueChange = { fullName = it },
-                            label = { Text("Customer Full Name") },
+                            label = { Text("Customer Full Name *") },
                             leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                             singleLine = true,
                             enabled = !isBusy,
@@ -559,7 +654,7 @@ fun QuickCreateCustomerSheet(
                                     phone = it
                                     validationError = null
                                 },
-                                label = { Text("Mobile (+92 / 03XX)") },
+                                label = { Text("Mobile (+92 / 03XX) *") },
                                 placeholder = { Text("03001234567") },
                                 leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
                                 singleLine = true,
@@ -569,13 +664,8 @@ fun QuickCreateCustomerSheet(
                             )
                             OutlinedButton(
                                 onClick = {
-                                    val activity = context.findActivity()
-                                    if (activity == null) {
-                                        validationError = "Unable to request OTP from this screen."
-                                    } else {
-                                        validationError = null
-                                        onSendOtp(activity, phone)
-                                    }
+                                    validationError = null
+                                    onSendOtp(phone)
                                 },
                                 enabled = !isBusy && !isSendingOtp && phoneIsValid,
                                 border = BorderStroke(1.dp, if (phoneIsValid) LuxuryEmerald else neoBankBorderColor(isDark)),
@@ -621,12 +711,18 @@ fun QuickCreateCustomerSheet(
                                     color = MaterialTheme.colorScheme.primaryContainer,
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    Text(
-                                        text = "Sending SMS verification code...",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.fillMaxWidth().padding(10.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Text(
+                                            text = "Sending via Master OTP Gateway (10s auto-fallback to SIM/WhatsApp)...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
                                 }
                             }
                             is CustomerCreationOtpState.CodeSent -> {
@@ -635,28 +731,98 @@ fun QuickCreateCustomerSheet(
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.45f))
                                 ) {
-                                    Text(
-                                        text = "OTP sent to ${otpState.phoneE164}. Enter the 6-digit code below.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = LuxuryEmerald,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.fillMaxWidth().padding(10.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "OTP dispatched to ${otpState.phoneE164}. Customer enters this 6-digit PIN:",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = LuxuryEmerald,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Code: ${otpState.otpCode}",
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFamily = NeoBankSansFontFamily,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = LuxuryEmerald
+                                            )
+                                            TextButton(onClick = { otpCode = otpState.otpCode }) {
+                                                Text("Use Code")
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            is CustomerCreationOtpState.Verified -> {
+                            is CustomerCreationOtpState.FallbackReady -> {
                                 Surface(
-                                    color = LuxuryEmerald.copy(alpha = 0.18f),
+                                    color = StatusAmberDue.copy(alpha = 0.12f),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, LuxuryEmerald)
+                                    border = BorderStroke(1.dp, StatusAmberDue.copy(alpha = 0.45f)),
+                                    modifier = Modifier.testTag("otp_fallback_card")
                                 ) {
-                                    Text(
-                                        text = "Phone ${otpState.phoneE164} auto-verified. Ready to create account.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = LuxuryEmerald,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.fillMaxWidth().padding(10.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = otpState.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "6-Digit Code: ${otpState.otpCode}",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontFamily = NeoBankSansFontFamily,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            TextButton(onClick = { otpCode = otpState.otpCode }) {
+                                                Text("Use Code")
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { dispatchViaOwnSim(otpState.phoneE164, otpState.messageText) },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("My SIM", maxLines = 1)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val wa = SimSmsHelper.buildWhatsAppFallbackIntent(otpState.phoneE164, otpState.messageText)
+                                                    runCatching { context.startActivity(wa) }.onFailure {
+                                                        Toast.makeText(context, "WhatsApp not installed.", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("WhatsApp", maxLines = 1)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             is CustomerCreationOtpState.Error -> {
@@ -675,25 +841,25 @@ fun QuickCreateCustomerSheet(
                             CustomerCreationOtpState.Idle -> Unit
                         }
 
-                        AnimatedVisibility(visible = !isOtpAutoVerified) {
-                            OutlinedTextField(
-                                value = otpCode,
-                                onValueChange = { otpCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                                label = { Text("6-Digit OTP Code") },
-                                leadingIcon = { Icon(Icons.Default.Sms, contentDescription = null) },
-                                singleLine = true,
-                                enabled = !isBusy,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth().testTag("quick_create_otp_input")
-                            )
-                        }
+                        OutlinedTextField(
+                            value = otpCode,
+                            onValueChange = { otpCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                            label = { Text("6-Digit OTP / Portal PIN *") },
+                            placeholder = { Text("Enter sent OTP or custom 6-digit PIN") },
+                            leadingIcon = { Icon(Icons.Default.Sms, contentDescription = null) },
+                            singleLine = true,
+                            enabled = !isBusy,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth().testTag("quick_create_otp_input")
+                        )
 
                         OutlinedTextField(
                             value = cnicNumber,
-                            onValueChange = { cnicNumber = it.take(18) },
-                            label = { Text("Customer CNIC Number *") },
+                            onValueChange = { cnicNumber = InstallmentCalculator.formatCnicAuto(it) },
+                            label = { Text("Customer CNIC (13 digits) *") },
                             placeholder = { Text("35202-1234567-1") },
                             leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             enabled = !isBusy,
                             modifier = Modifier.fillMaxWidth().testTag("quick_create_cnic_input")
@@ -706,7 +872,7 @@ fun QuickCreateCustomerSheet(
                             OutlinedTextField(
                                 value = guarantorName,
                                 onValueChange = { guarantorName = it },
-                                label = { Text("Guarantor (Zamin) Name *") },
+                                label = { Text("Guarantor (Zamin) *") },
                                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                                 singleLine = true,
                                 enabled = !isBusy,
@@ -727,8 +893,13 @@ fun QuickCreateCustomerSheet(
 
                         OutlinedTextField(
                             value = email,
-                            onValueChange = { email = it },
-                            label = { Text("Customer Email (optional for Email login)") },
+                            onValueChange = {
+                                email = it
+                                if (it.isNotBlank() && password.isBlank()) {
+                                    password = generateReadablePassword()
+                                }
+                            },
+                            label = { Text("Customer Email (Optional for Email sign-in)") },
                             leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
                             singleLine = true,
                             enabled = !isBusy,
@@ -740,7 +911,7 @@ fun QuickCreateCustomerSheet(
                             OutlinedTextField(
                                 value = password,
                                 onValueChange = { password = it },
-                                label = { Text("Portal Password (min 6 chars)") },
+                                label = { Text("Email Password (min 6 chars)") },
                                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                                 trailingIcon = {
                                     Row {
@@ -770,7 +941,8 @@ fun QuickCreateCustomerSheet(
                         OutlinedTextField(
                             value = mobileModel,
                             onValueChange = { mobileModel = it },
-                            label = { Text("Mobile Brand & Model (e.g. Samsung A55)") },
+                            label = { Text("Mobile Brand & Model *") },
+                            placeholder = { Text("e.g. Samsung Galaxy A55") },
                             leadingIcon = { Icon(Icons.Default.PhoneAndroid, contentDescription = null) },
                             singleLine = true,
                             enabled = !isBusy,
@@ -780,7 +952,7 @@ fun QuickCreateCustomerSheet(
                         OutlinedTextField(
                             value = imei,
                             onValueChange = { imei = it.filter { ch -> ch.isDigit() }.take(15) },
-                            label = { Text("IMEI Number (15 digits)") },
+                            label = { Text("IMEI Number (15 digits) *") },
                             leadingIcon = { Icon(Icons.Default.QrCode2, contentDescription = null) },
                             singleLine = true,
                             enabled = !isBusy,
@@ -795,7 +967,8 @@ fun QuickCreateCustomerSheet(
                             OutlinedTextField(
                                 value = totalPriceInput,
                                 onValueChange = { totalPriceInput = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Total Price (PKR)") },
+                                label = { Text("Total Price (PKR) *") },
+                                placeholder = { Text("0") },
                                 singleLine = true,
                                 enabled = !isBusy,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -804,7 +977,8 @@ fun QuickCreateCustomerSheet(
                             OutlinedTextField(
                                 value = downPaymentInput,
                                 onValueChange = { downPaymentInput = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Down Payment") },
+                                label = { Text("Down Payment *") },
+                                placeholder = { Text("0") },
                                 singleLine = true,
                                 enabled = !isBusy,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -812,19 +986,51 @@ fun QuickCreateCustomerSheet(
                             )
                         }
 
-                        Text(
-                            text = "Monthly Installments",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = durationMonthsInput,
+                                onValueChange = { raw ->
+                                    durationMonthsInput = raw.filter(Char::isDigit).take(2)
+                                    val m = durationMonthsInput.toIntOrNull()
+                                    if (!finalEndOverridden && m != null && m in 1..60) {
+                                        finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, m)
+                                    }
+                                },
+                                label = { Text("Months *") },
+                                placeholder = { Text("6") },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("quick_create_months_input")
+                            )
+                            OutlinedTextField(
+                                value = graceDaysInput,
+                                onValueChange = { graceDaysInput = it.filter(Char::isDigit).take(2) },
+                                label = { Text("Grace Days") },
+                                placeholder = { Text("3") },
+                                leadingIcon = { Icon(Icons.Default.Timer, contentDescription = null) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("quick_create_grace_days_input")
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(3, 6, 9, 12).forEach { months ->
                                 FilterChip(
-                                    selected = selectedMonths == months,
-                                    onClick = { selectedMonths = months },
+                                    selected = parsedMonths == months,
+                                    onClick = {
+                                        durationMonthsInput = months.toString()
+                                        if (!finalEndOverridden) {
+                                            finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, months)
+                                        }
+                                    },
                                     label = { Text("${months}m") },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -833,6 +1039,61 @@ fun QuickCreateCustomerSheet(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                        }
+
+                        Text(
+                            text = "Schedule Dates & Handover Time",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { activeDatePicker = "SALE" },
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sale: ${InstallmentCalculator.formatLocalDate(saleDate)}", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { activeTimePicker = "SALE_TIME" },
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Time: ${InstallmentCalculator.formatLocalTime(saleTime)}", maxLines = 1)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { activeDatePicker = "START" },
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("quick_create_start_date_btn")
+                            ) {
+                                Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Start: ${InstallmentCalculator.formatLocalDate(firstStartDate)}", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { activeTimePicker = "DUE_TIME" },
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Due: ${InstallmentCalculator.formatLocalTime(dueTime)}", maxLines = 1)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { activeDatePicker = "END" },
+                            enabled = !isBusy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("quick_create_end_date_btn")
+                        ) {
+                            Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Final Installment End Date: ${InstallmentCalculator.formatLocalDate(finalEndDate)}", maxLines = 1)
                         }
 
                         OutlinedTextField(
@@ -845,19 +1106,8 @@ fun QuickCreateCustomerSheet(
                             modifier = Modifier.fillMaxWidth().testTag("quick_create_cost_input")
                         )
 
-                        OutlinedTextField(
-                            value = graceDaysInput,
-                            onValueChange = { graceDaysInput = it.filter(Char::isDigit).take(2) },
-                            label = { Text("Auto-Lock Grace Days (default 3)") },
-                            leadingIcon = { Icon(Icons.Default.Timer, contentDescription = null) },
-                            singleLine = true,
-                            enabled = !isBusy,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth().testTag("quick_create_grace_days_input")
-                        )
-
                         Text(
-                            text = "Optional KYC Photos & Signature",
+                            text = "Optional KYC Photos, Signature & Thumb Impression",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -894,14 +1144,29 @@ fun QuickCreateCustomerSheet(
                                 enabled = !isBusy,
                                 modifier = Modifier.height(48.dp).testTag("quick_create_signature_toggle_btn")
                             ) {
-                                Text(if (signatureBitmap != null) "Signature ✓" else "Sign Agreement")
+                                Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    when {
+                                        signatureBitmap == null -> "Signature / Angootha"
+                                        signatureCaptureType == SignatureCaptureType.THUMBPRINT -> "Angootha ✓"
+                                        else -> "Signature ✓"
+                                    }
+                                )
                             }
                         }
                         AnimatedVisibility(visible = showSignaturePad) {
                             SignaturePadCard(
-                                title = "Customer Signature (Optional)",
+                                title = "Agreement Verification (Signature or Angootha)",
+                                customerCnic = cnicNumber,
                                 onConfirmSignature = { bmp ->
                                     signatureBitmap = bmp
+                                    signatureCaptureType = SignatureCaptureType.SIGNATURE
+                                    showSignaturePad = false
+                                },
+                                onConfirmCapture = { bmp, captureType ->
+                                    signatureBitmap = bmp
+                                    signatureCaptureType = captureType
                                     showSignaturePad = false
                                 }
                             )
@@ -912,44 +1177,52 @@ fun QuickCreateCustomerSheet(
                                 containerColor = if (isDark) Color(0xFF0A1124) else MaterialTheme.colorScheme.surfaceVariant,
                                 borderColor = CobaltBrightBlue.copy(alpha = 0.45f)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column {
-                                        Text(
-                                            text = "REMAINING BALANCE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = InstallmentCalculator.formatPkr(previewPlan.financedPrincipalPkr),
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontFamily = NeoBankSansFontFamily,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "REMAINING BALANCE",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = InstallmentCalculator.formatPkr(previewPlan.financedPrincipalPkr),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFamily = NeoBankSansFontFamily,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "MONTHLY QIST ($parsedMonths MO)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = InstallmentCalculator.formatPkr(previewPlan.monthlyInstallmentPkr),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFamily = NeoBankSansFontFamily,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "MONTHLY EMI ($selectedMonths MO)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = InstallmentCalculator.formatPkr(previewPlan.monthlyInstallmentPkr),
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontFamily = NeoBankSansFontFamily,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
+                                    Text(
+                                        text = "Start: ${InstallmentCalculator.formatLocalDate(firstStartDate)} (${InstallmentCalculator.formatLocalTime(dueTime)}) • End: ${InstallmentCalculator.formatLocalDate(finalEndDate)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -963,14 +1236,13 @@ fun QuickCreateCustomerSheet(
                                 val cleanEmail = email.trim()
                                 val cleanModel = mobileModel.trim()
                                 val cleanImei = imei.trim()
-                                val cleanOtp = otpCode.trim()
+                                val cleanOtp = otpCode.filter(Char::isDigit).take(6)
                                 val safeGraceDays = (graceDaysInput.toLongOrNull() ?: 3L).coerceIn(0L, 30L)
                                 validationError = when {
                                     cleanName.isBlank() -> "Enter customer full name."
                                     !phoneIsValid -> "Enter a valid Pakistani mobile number (+92 3XX XXXXXXX)."
-                                    !isOtpAutoVerified && (!isOtpSent || cleanOtp.length < 6) ->
-                                        "Tap Send OTP and enter the 6-digit SMS code first."
-                                    cleanCnic.length < 5 -> "Enter customer CNIC number."
+                                    cleanOtp.length != 6 -> "Enter the 6-digit OTP / Portal PIN code first."
+                                    !InstallmentCalculator.isValidCnic(cleanCnic) -> "Enter a valid 13-digit CNIC (XXXXX-XXXXXXX-X)."
                                     cleanGuarantorName.isBlank() || cleanGuarantorPhone.length < 7 ->
                                         "Enter Guarantor (Zamin) name and phone number."
                                     cleanEmail.isNotBlank() && !cleanEmail.contains("@") ->
@@ -981,10 +1253,15 @@ fun QuickCreateCustomerSheet(
                                     cleanImei.length < 14 -> "Enter a valid 15-digit IMEI number."
                                     totalPrice <= 0L -> "Enter total mobile price in PKR."
                                     downPayment > totalPrice -> "Down payment cannot exceed total price."
+                                    parsedMonths !in 1..60 -> "Enter installment duration between 1 and 60 months."
+                                    finalEndDate.isBefore(firstStartDate) -> "Final installment date cannot be before start date."
                                     else -> null
                                 }
                                 if (validationError == null) {
                                     val purchaseCost = purchaseCostInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+                                    val saleEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(saleDate, saleTime)
+                                    val firstDueEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(firstStartDate, dueTime)
+                                    val finalDueEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(finalEndDate, dueTime)
                                     onVerifyAndCreate(
                                         cleanName,
                                         normalizedPhone,
@@ -995,7 +1272,7 @@ fun QuickCreateCustomerSheet(
                                         cleanImei,
                                         totalPrice,
                                         downPayment,
-                                        selectedMonths,
+                                        parsedMonths,
                                         cleanCnic,
                                         cleanGuarantorName,
                                         cleanGuarantorPhone,
@@ -1004,7 +1281,11 @@ fun QuickCreateCustomerSheet(
                                         photoUri,
                                         cnicFrontUri,
                                         cnicBackUri,
-                                        signatureBitmap
+                                        signatureBitmap,
+                                        saleEpoch,
+                                        firstDueEpoch,
+                                        finalDueEpoch,
+                                        signatureCaptureType
                                     )
                                 }
                             },
@@ -1021,10 +1302,10 @@ fun QuickCreateCustomerSheet(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text("Verifying & Creating...", fontWeight = FontWeight.Bold)
+                                Text("Creating Account...", fontWeight = FontWeight.Bold)
                             } else {
                                 Text(
-                                    text = "Verify OTP & Create Account",
+                                    text = "Create Customer Account",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1034,5 +1315,74 @@ fun QuickCreateCustomerSheet(
                 }
             }
         }
+    }
+
+    activeDatePicker?.let { mode ->
+        val initialLocal = when (mode) {
+            "SALE" -> saleDate
+            "START" -> firstStartDate
+            else -> finalEndDate
+        }
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = initialLocal.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { activeDatePicker = null },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ms = dateState.selectedDateMillis
+                        if (ms != null) {
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            when (mode) {
+                                "SALE" -> saleDate = picked
+                                "START" -> {
+                                    firstStartDate = picked
+                                    if (!finalEndOverridden && parsedMonths in 1..60) {
+                                        finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(picked, parsedMonths)
+                                    }
+                                }
+                                "END" -> {
+                                    finalEndDate = picked
+                                    finalEndOverridden = true
+                                }
+                            }
+                        }
+                        activeDatePicker = null
+                    }
+                ) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeDatePicker = null }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
+
+    activeTimePicker?.let { mode ->
+        val initTime = if (mode == "SALE_TIME") saleTime else dueTime
+        val timeState = rememberTimePickerState(
+            initialHour = initTime.hour,
+            initialMinute = initTime.minute,
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { activeTimePicker = null },
+            title = { Text(if (mode == "SALE_TIME") "Handover Time" else "Installment Due Time") },
+            text = { TimePicker(state = timeState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pickedTime = LocalTime.of(timeState.hour, timeState.minute)
+                        if (mode == "SALE_TIME") saleTime = pickedTime else dueTime = pickedTime
+                        activeTimePicker = null
+                    }
+                ) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeTimePicker = null }) { Text("Cancel") }
+            }
+        )
     }
 }

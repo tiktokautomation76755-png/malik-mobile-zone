@@ -94,6 +94,7 @@ import com.example.FirebaseInitializer
 import com.example.R
 import com.example.data.model.InstallmentCalculator
 import com.example.data.repository.FinanceRepository
+import com.example.data.repository.OtpDispatchResult
 import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.CrispOffWhite
 import com.example.ui.theme.DeepSpaceNavy
@@ -107,6 +108,7 @@ import com.example.ui.theme.RoyalCobaltBlue
 import com.example.ui.theme.ThemeToggleIconButton
 import com.example.ui.theme.neoBankBorderColor
 import com.example.ui.theme.subtlePressScale
+import com.example.util.SimSmsHelper
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -115,8 +117,6 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -456,9 +456,8 @@ fun AuthScreen(
 
     var customerPhoneInput by remember { mutableStateOf("") }
     var customerOtpCode by remember { mutableStateOf("") }
-    var customerOtpVerificationId by remember { mutableStateOf("") }
     var customerSentPhoneE164 by remember { mutableStateOf("") }
-    var customerAutoCredential by remember { mutableStateOf<PhoneAuthCredential?>(null) }
+    var showPinRequestHelp by remember { mutableStateOf(false) }
 
     var isGoogleLoading by remember { mutableStateOf(false) }
     var isEmailLoading by remember { mutableStateOf(false) }
@@ -749,9 +748,11 @@ fun AuthScreen(
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Text(
-                                                    text = "Mobile (+92) OTP",
+                                                    text = "Mobile (+92) & PIN",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     color = if (isPhoneOtp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
@@ -775,6 +776,8 @@ fun AuthScreen(
                                                     text = "Email & Password",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     color = if (!isPhoneOtp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
@@ -786,7 +789,7 @@ fun AuthScreen(
 
                         if (selectedHint == LoginRoleHint.CUSTOMER) {
                             Text(
-                                text = "Use the verified +92 mobile number or email created by your shop owner.",
+                                text = "Sign in with your +92 mobile & 6-digit Portal PIN (or Email) created by your Shop Owner.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -872,28 +875,38 @@ fun AuthScreen(
                             }
                         }
 
-                        val submitPhoneOtpSignIn = { credential: PhoneAuthCredential? ->
+                        val submitPhonePinSignIn: () -> Unit = {
                             focusManager.clearFocus()
                             errorMessage = null
-                            isOtpVerifying = true
-                            onPortalHintSelected(LoginRoleHint.CUSTOMER, "")
-                            scope.launch {
-                                try {
-                                    val finalCred = credential ?: PhoneAuthProvider.getCredential(
-                                        customerOtpVerificationId,
-                                        customerOtpCode.trim()
-                                    )
-                                    FirebaseInitializer.ensureInitialized(context)
-                                    withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
-                                        FirebaseAuth.getInstance()
-                                            .signInWithCredential(finalCred)
-                                            .await()
+                            val normalizedPhone = InstallmentCalculator.normalizePakistanE164Phone(customerPhoneInput)
+                            val pin = customerOtpCode.filter(Char::isDigit).take(6)
+                            if (!InstallmentCalculator.isValidPakistanMobile(normalizedPhone)) {
+                                surfaceError("Enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
+                            } else if (pin.length != 6) {
+                                surfaceError("Enter the 6-digit Portal PIN / OTP given by your Shop Owner.")
+                            } else if (!FirebaseInitializer.ensureInitialized(context)) {
+                                surfaceError("Cloud sign-in service is starting. Please try again.")
+                            } else {
+                                isOtpVerifying = true
+                                onPortalHintSelected(LoginRoleHint.CUSTOMER, "")
+                                scope.launch {
+                                    try {
+                                        val portalEmail = InstallmentCalculator.buildPhonePortalEmail(normalizedPhone)
+                                        val portalSecret = InstallmentCalculator.derivePortalAuthSecret(pin)
+                                        withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
+                                            FirebaseAuth.getInstance()
+                                                .signInWithEmailAndPassword(portalEmail, portalSecret)
+                                                .await()
+                                        }
+                                        isOtpVerifying = false
+                                        onAuthSuccessWithHint(LoginRoleHint.CUSTOMER, "")
+                                    } catch (_: TimeoutCancellationException) {
+                                        isOtpVerifying = false
+                                        surfaceError("Sign-in timed out. Please check your internet connection.")
+                                    } catch (_: Exception) {
+                                        isOtpVerifying = false
+                                        surfaceError("Invalid mobile number or 6-digit Portal PIN. Confirm your PIN with your Shop Owner.")
                                     }
-                                    isOtpVerifying = false
-                                    onAuthSuccessWithHint(LoginRoleHint.CUSTOMER, "")
-                                } catch (e: Exception) {
-                                    isOtpVerifying = false
-                                    surfaceError(e.localizedMessage ?: "Invalid OTP code. Please try again.")
                                 }
                             }
                         }
@@ -915,7 +928,7 @@ fun AuthScreen(
                                 enabled = !isBusy,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Phone,
-                                    imeAction = ImeAction.Done
+                                    imeAction = ImeAction.Next
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -937,45 +950,38 @@ fun AuthScreen(
                                     focusManager.clearFocus()
                                     errorMessage = null
                                     statusMessage = null
-                                    val activity = context.findActivity()
-                                    if (activity == null) {
-                                        surfaceError("Unable to open SMS verification from this screen context.")
-                                        return@OutlinedButton
-                                    }
+                                    showPinRequestHelp = false
                                     if (!FirebaseInitializer.ensureInitialized(context)) {
                                         surfaceError("Cloud verification service is starting. Please try again.")
                                         return@OutlinedButton
                                     }
-                                    isOtpSending = true
                                     val phoneE164ToSend = normalizedPreview.ifBlank {
                                         InstallmentCalculator.normalizePakistanE164Phone(customerPhoneInput)
                                     }
-                                    if (InstallmentCalculator.isValidPakistanMobile(phoneE164ToSend)) {
-                                        customerPhoneInput = phoneE164ToSend
+                                    if (!InstallmentCalculator.isValidPakistanMobile(phoneE164ToSend)) {
+                                        surfaceError("Enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
+                                        return@OutlinedButton
                                     }
-                                    FinanceRepository(context.applicationContext).sendPhoneOtp(
-                                        activity = activity,
-                                        useSecondaryApp = false,
-                                        rawPhone = phoneE164ToSend,
-                                        onCodeSent = { verId, phoneE164 ->
-                                            isOtpSending = false
-                                            customerOtpVerificationId = verId
-                                            customerSentPhoneE164 = phoneE164
-                                            customerAutoCredential = null
-                                            statusMessage = "6-digit SMS OTP sent to $phoneE164."
-                                        },
-                                        onAutoVerified = { cred, phoneE164 ->
-                                            isOtpSending = false
-                                            customerAutoCredential = cred
-                                            customerSentPhoneE164 = phoneE164
-                                            statusMessage = "Number $phoneE164 verified automatically. Signing in..."
-                                            submitPhoneOtpSignIn(cred)
-                                        },
-                                        onError = { err ->
-                                            isOtpSending = false
-                                            surfaceError(err)
+                                    customerPhoneInput = phoneE164ToSend
+                                    isOtpSending = true
+                                    scope.launch {
+                                        val res = FinanceRepository(context.applicationContext).dispatchTier1OtpWithFallback(
+                                            rawPhone = phoneE164ToSend,
+                                            shopName = "Smart Mobile Finance",
+                                            timeoutMs = 10_000L
+                                        )
+                                        isOtpSending = false
+                                        customerSentPhoneE164 = phoneE164ToSend
+                                        when (res) {
+                                            is OtpDispatchResult.GatewaySent -> {
+                                                statusMessage = "SMS notification dispatched for ${res.phoneE164}. Enter your 6-digit Portal PIN from your Shop Owner."
+                                            }
+                                            is OtpDispatchResult.FallbackRequired -> {
+                                                showPinRequestHelp = true
+                                                statusMessage = "Enter the 6-digit Portal PIN given by your Shop Owner (or tap Request PIN on WhatsApp below)."
+                                            }
                                         }
-                                    )
+                                    }
                                 },
                                 enabled = !isBusy && InstallmentCalculator.isValidPakistanMobile(customerPhoneInput),
                                 border = BorderStroke(1.dp, LuxuryEmerald),
@@ -992,71 +998,78 @@ fun AuthScreen(
                                         color = LuxuryEmerald
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Sending OTP...", color = LuxuryEmerald)
+                                    Text("Requesting OTP / PIN...", color = LuxuryEmerald)
                                 } else {
                                     Icon(Icons.Default.Sms, contentDescription = null, tint = LuxuryEmerald)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = if (customerOtpVerificationId.isBlank()) "Send SMS OTP" else "Resend OTP",
+                                        text = if (customerSentPhoneE164.isBlank()) "Request OTP / Portal PIN" else "Resend Request",
                                         fontWeight = FontWeight.SemiBold,
                                         color = LuxuryEmerald
                                     )
                                 }
                             }
 
-                            AnimatedVisibility(visible = customerOtpVerificationId.isNotBlank() || customerAutoCredential != null) {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    OutlinedTextField(
-                                        value = customerOtpCode,
-                                        onValueChange = { customerOtpCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                                        label = { Text("6-Digit OTP Code") },
-                                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                                        singleLine = true,
-                                        enabled = !isBusy,
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Number,
-                                            imeAction = ImeAction.Done
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("customer_otp_input")
+                            AnimatedVisibility(visible = showPinRequestHelp) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val waMsg = "Assalam-o-Alaikum, please send my 6-digit Smart Mobile Finance Portal PIN for ${normalizedPreview.ifBlank { customerPhoneInput }}."
+                                        val intent = SimSmsHelper.buildWhatsAppFallbackIntent("", waMsg)
+                                        runCatching { context.startActivity(intent) }.onFailure {
+                                            Toast.makeText(context, "WhatsApp not installed.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.55f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text("Ask Shop Owner for PIN on WhatsApp", color = LuxuryEmerald, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = customerOtpCode,
+                                onValueChange = {
+                                    customerOtpCode = it.filter { ch -> ch.isDigit() }.take(6)
+                                    errorMessage = null
+                                },
+                                label = { Text("6-Digit Portal PIN / OTP") },
+                                placeholder = { Text("Enter 6-digit PIN from Shop Owner") },
+                                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { submitPhonePinSignIn() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("customer_otp_input")
+                            )
+
+                            LuxuryGoldButton(
+                                onClick = submitPhonePinSignIn,
+                                enabled = !isBusy && InstallmentCalculator.isValidPakistanMobile(customerPhoneInput) && customerOtpCode.length == 6,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("customer_verify_otp_button")
+                            ) {
+                                if (isOtpVerifying) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
                                     )
-                                    LuxuryGoldButton(
-                                        onClick = { submitPhoneOtpSignIn(customerAutoCredential) },
-                                        enabled = !isBusy && (customerAutoCredential != null || customerOtpCode.length == 6),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp)
-                                            .testTag("customer_verify_otp_button")
-                                    ) {
-                                        if (isOtpVerifying) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(20.dp),
-                                                color = Color.White,
-                                                strokeWidth = 2.dp
-                                            )
-                                            Spacer(Modifier.width(10.dp))
-                                            Text("Verifying...", fontWeight = FontWeight.Bold)
-                                        } else {
-                                            Text(
-                                                text = "Verify OTP & Sign In",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                    if (customerSentPhoneE164.isNotBlank()) {
-                                        TextButton(
-                                            onClick = {
-                                                customerOtpVerificationId = ""
-                                                customerOtpCode = ""
-                                                customerAutoCredential = null
-                                                statusMessage = null
-                                            }
-                                        ) {
-                                            Text("Change Mobile Number ($customerSentPhoneE164)")
-                                        }
-                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Signing In...", fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text(
+                                        text = "Verify & Sign In",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         } else {

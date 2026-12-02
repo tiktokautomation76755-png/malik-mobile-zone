@@ -7,6 +7,7 @@ import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceLockStatus
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.ShopReminderSettings
 import com.example.data.model.UserRole
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -296,6 +297,32 @@ class DpcLocalPolicyStore(context: Context) {
         prefs.edit().putBoolean(KEY_BIOMETRIC_OWNER_LOCK, enabled).commit()
     }
 
+    fun isCentralSmsGatewayActive(): Boolean = prefs.getBoolean(KEY_CENTRAL_SMS_GATEWAY_ACTIVE, false)
+
+    fun setCentralSmsGatewayActive(active: Boolean) {
+        prefs.edit().putBoolean(KEY_CENTRAL_SMS_GATEWAY_ACTIVE, active).commit()
+    }
+
+    fun readShopReminderSettings(): ShopReminderSettings = ShopReminderSettings(
+        shopContactPhone = prefs.getString(KEY_SHOP_REMINDER_PHONE, "").orEmpty(),
+        autoSendSimReminders = prefs.getBoolean(KEY_AUTO_SIM_REMINDERS, false),
+        whatsappRemindersEnabled = prefs.getBoolean(KEY_WA_REMINDERS_ENABLED, true),
+        remindDaysBeforeDue = prefs.getInt(KEY_REMIND_DAYS_BEFORE, 2).coerceIn(0, 14),
+        remindOnDueDate = prefs.getBoolean(KEY_REMIND_ON_DUE_DATE, true),
+        remindOnOverdue = prefs.getBoolean(KEY_REMIND_ON_OVERDUE, true)
+    )
+
+    fun saveShopReminderSettings(settings: ShopReminderSettings) {
+        prefs.edit()
+            .putString(KEY_SHOP_REMINDER_PHONE, settings.shopContactPhone.trim())
+            .putBoolean(KEY_AUTO_SIM_REMINDERS, settings.autoSendSimReminders)
+            .putBoolean(KEY_WA_REMINDERS_ENABLED, settings.whatsappRemindersEnabled)
+            .putInt(KEY_REMIND_DAYS_BEFORE, settings.remindDaysBeforeDue.coerceIn(0, 14))
+            .putBoolean(KEY_REMIND_ON_DUE_DATE, settings.remindOnDueDate)
+            .putBoolean(KEY_REMIND_ON_OVERDUE, settings.remindOnOverdue)
+            .commit()
+    }
+
     fun markAlertSentToday(dedupeKey: String): Boolean {
         val todayStamp = android.text.format.DateFormat.format("yyyyMMdd", System.currentTimeMillis()).toString()
         val storedDay = prefs.getString(KEY_NOTIF_DAY, "")
@@ -345,6 +372,13 @@ class DpcLocalPolicyStore(context: Context) {
         private const val KEY_LAST_TAMPER_REASON = "last_tamper_reason"
         private const val KEY_LAST_TAMPER_MS = "last_tamper_ms"
         private const val KEY_BIOMETRIC_OWNER_LOCK = "biometric_owner_lock"
+        private const val KEY_CENTRAL_SMS_GATEWAY_ACTIVE = "central_sms_gateway_active"
+        private const val KEY_SHOP_REMINDER_PHONE = "shop_reminder_phone"
+        private const val KEY_AUTO_SIM_REMINDERS = "auto_sim_reminders"
+        private const val KEY_WA_REMINDERS_ENABLED = "wa_reminders_enabled"
+        private const val KEY_REMIND_DAYS_BEFORE = "remind_days_before"
+        private const val KEY_REMIND_ON_DUE_DATE = "remind_on_due_date"
+        private const val KEY_REMIND_ON_OVERDUE = "remind_on_overdue"
 
         fun buildOfflineLockMessage(
             shopName: String,

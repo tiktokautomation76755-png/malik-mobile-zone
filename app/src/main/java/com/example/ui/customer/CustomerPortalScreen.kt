@@ -383,10 +383,22 @@ fun CustomerPortalContent(
                 if (currentRoute != ROUTE_CUSTOMER_CONTACT_US) {
                     TopAppBar(
                         title = {
-                            Text(
-                                text = customer?.customerCode ?: "Customer Portal",
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column {
+                                Text(
+                                    text = businessContact.shopName.ifBlank { "Customer Portal" },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                customer?.customerCode?.takeIf { it.isNotBlank() }?.let { code ->
+                                    Text(
+                                        text = code,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                         actions = {
@@ -864,6 +876,55 @@ private fun CustomerOverviewTab(
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.bodyMedium
                         )
+                    }
+                }
+            }
+        } else if (customer.remainingBalancePkr > 0L && customer.nextPaymentDateEpochMs > 0L) {
+            val msUntilDue = customer.nextPaymentDateEpochMs - System.currentTimeMillis()
+            val threeDaysMs = 3L * 24L * 60L * 60L * 1000L
+            if (msUntilDue <= threeDaysMs) {
+                item(key = "customer_upcoming_due_banner", contentType = "alert_banner") {
+                    LuxuryGlassCard(
+                        cornerRadius = 16.dp,
+                        borderColor = StatusAmberDue.copy(alpha = 0.5f),
+                        modifier = Modifier.testTag("customer_due_reminder_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = StatusAmberDue)
+                                Spacer(Modifier.width(10.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = countdownLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StatusAmberDue
+                                    )
+                                    Text(
+                                        text = "Installment ${InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr)} due on ${formatDateShort(customer.nextPaymentDateEpochMs)}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            FilledTonalButton(
+                                onClick = {
+                                    haptic.tap()
+                                    onOpenContactUs()
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Pay Now", maxLines = 1)
+                            }
+                        }
                     }
                 }
             }

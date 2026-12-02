@@ -1,13 +1,11 @@
 package com.example.ui.admin
 
-import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.firebase.auth.PhoneAuthCredential
 import com.example.data.model.AdminUser
 import com.example.data.model.AppNotification
 import com.example.data.model.AppReleaseInfo
@@ -29,20 +27,26 @@ import com.example.data.model.InventoryItem
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentRecord
+import com.example.data.model.ShopReminderSettings
 import com.example.data.remote.DcaCommandRequest
 import com.example.data.remote.DcaEnrollRequest
 import com.example.data.remote.DcaExternalGateway
 import com.example.data.remote.DcaRemoteResult
 import com.example.data.repository.CustomerAccountCreationResult
 import com.example.data.repository.FinanceRepository
+import com.example.data.repository.OtpDispatchResult
 import com.example.dca.DeviceCompatibilityChecker
 import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.MasterPinCrypto
 import com.example.export.ReportExporter
 import com.example.export.StorageHealthStats
+import com.example.sms.CentralSmsGatewayService
+import com.example.ui.components.SignatureCaptureType
 import com.example.update.InAppUpdateManager
 import com.example.util.ImageCompressor
+import com.example.util.SimSmsHelper
 import com.example.worker.InstallmentCheckWorker
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -85,8 +89,17 @@ data class AdminDashboardMetrics(
 sealed interface CustomerCreationOtpState {
     data object Idle : CustomerCreationOtpState
     data object Sending : CustomerCreationOtpState
-    data class CodeSent(val verificationId: String, val phoneE164: String) : CustomerCreationOtpState
-    data class Verified(val phoneE164: String, val credential: PhoneAuthCredential) : CustomerCreationOtpState
+    data class CodeSent(
+        val phoneE164: String,
+        val otpCode: String,
+        val messageText: String
+    ) : CustomerCreationOtpState
+    data class FallbackReady(
+        val phoneE164: String,
+        val otpCode: String,
+        val messageText: String,
+        val reason: String
+    ) : CustomerCreationOtpState
     data class Error(val message: String) : CustomerCreationOtpState
 }
 
@@ -168,6 +181,9 @@ class AdminViewModel(
     private val _createdCustomerCredentials = MutableStateFlow<CustomerAccountCreationResult?>(null)
     val createdCustomerCredentials: StateFlow<CustomerAccountCreationResult?> = _createdCustomerCredentials.asStateFlow()
 
+    private val _latestRegistrationResult = MutableStateFlow<CustomerAccountCreationResult?>(null)
+    val latestRegistrationResult: StateFlow<CustomerAccountCreationResult?> = _latestRegistrationResult.asStateFlow()
+
     private val _customerOtpState = MutableStateFlow<CustomerCreationOtpState>(CustomerCreationOtpState.Idle)
     val customerOtpState: StateFlow<CustomerCreationOtpState> = _customerOtpState.asStateFlow()
 
@@ -192,6 +208,10 @@ class AdminViewModel(
     fun clearCreatedCustomerCredentials() {
         _createdCustomerCredentials.value = null
         _customerOtpState.value = CustomerCreationOtpState.Idle
+    }
+
+    fun clearLatestRegistrationResult() {
+        _latestRegistrationResult.value = null
     }
 
     fun refreshLatestRelease(context: Context) {
@@ -333,6 +353,10 @@ class AdminViewModel(
         cnicBackUri: Uri?,
         purchaseCostPkr: Long = 0L,
         signatureBitmap: Bitmap? = null,
+        saleDateEpochMs: Long = System.currentTimeMillis(),
+        firstStartDateEpochMs: Long? = null,
+        finalEndDateEpochMs: Long? = null,
+        signatureCaptureType: SignatureCaptureType = SignatureCaptureType.SIGNATURE,
         onRegistered: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -343,14 +367,33 @@ class AdminViewModel(
                 return@launch
             }
             _isBusy.value = true
-            val now = System.currentTimeMillis()
-            val calc = InstallmentCalculator.calculatePlan(
-                totalPricePkr = totalPricePkr,
-                downPaymentPkr = downPaymentPkr,
-                durationMonths = durationMonths,
-                dueDayOfMonth = dueDayOfMonth,
-                saleDateEpochMs = now
-            )
+            val effectiveSaleMs = if (saleDateEpochMs > 0L) saleDateEpochMs else System.currentTimeMillis()
+            val calc = if (firstStartDateEpochMs != null && firstStartDateEpochMs > 0L) {
+                val startDate = InstallmentCalculator.epochMsToLocalDate(firstStartDateEpochMs)
+                val dueTime = InstallmentCalculator.epochMsToLocalTime(firstStartDateEpochMs)
+                val endDate = finalEndDateEpochMs?.takeIf { it > 0L }?.let { InstallmentCalculator.epochMsToLocalDate(it) }
+                InstallmentCalculator.calculatePlanWithExplicitDates(
+                    totalPricePkr = totalPricePkr,
+                    downPaymentPkr = downPaymentPkr,
+                    durationMonths = durationMonths,
+                    firstStartDate = startDate,
+                    finalEndDate = endDate,
+                    dueTime = dueTime
+                )
+            } else {
+                InstallmentCalculator.calculatePlan(
+                    totalPricePkr = totalPricePkr,
+                    downPaymentPkr = downPaymentPkr,
+                    durationMonths = durationMonths,
+                    dueDayOfMonth = dueDayOfMonth,
+                    saleDateEpochMs = effectiveSaleMs
+                )
+            }
+            val effectiveDueDay = if (firstStartDateEpochMs != null && firstStartDateEpochMs > 0L) {
+                InstallmentCalculator.epochMsToLocalDate(firstStartDateEpochMs).dayOfMonth.coerceIn(1, 28)
+            } else {
+                dueDayOfMonth.coerceIn(1, 28)
+            }
             val compatibility = DeviceCompatibilityChecker.evaluate(mobileBrand, mobileModel, androidVersion)
             val code = "SMF-${Calendar.getInstance().get(Calendar.YEAR)}-${(1000..9999).random()}"
 
@@ -388,24 +431,31 @@ class AdminViewModel(
                     rawSec
                 }
             }
+            val agreementVer = if (signatureCaptureType == SignatureCaptureType.THUMBPRINT) {
+                "v2.0-THUMBPRINT"
+            } else {
+                "v2.0-SIGNATURE"
+            }
+            val generatedPin = SimSmsHelper.generateSixDigitOtp()
             val record = CustomerRecord(
                 customerCode = code,
-                fullName = fullName,
-                fatherName = fatherName,
+                fullName = fullName.trim(),
+                fatherName = fatherName.trim(),
                 primaryPhone = normalizedPrimaryPhone,
                 secondaryPhone = normalizedSecondaryPhone,
-                cnicNumber = cnicNumber,
-                address = address,
-                emergencyContact = emergencyContact,
-                customerEmail = customerEmail,
+                cnicNumber = cnicNumber.trim(),
+                address = address.trim(),
+                emergencyContact = emergencyContact?.trim(),
+                customerEmail = customerEmail.trim().lowercase(java.util.Locale.ROOT),
                 customerUid = "",
-                mobileBrand = mobileBrand,
-                mobileModel = mobileModel,
-                imei1 = imei1,
-                imei2 = imei2,
-                serialNumber = serialNumber,
+                phoneVerified = true,
+                mobileBrand = mobileBrand.trim(),
+                mobileModel = mobileModel.trim(),
+                imei1 = cleanImei,
+                imei2 = imei2?.trim()?.takeIf { it.isNotEmpty() },
+                serialNumber = serialNumber.trim(),
                 deviceConditionType = conditionType.name,
-                conditionNotes = conditionNotes,
+                conditionNotes = conditionNotes?.trim(),
                 purchaseCostPkr = purchaseCostPkr.coerceAtLeast(0L),
                 totalPricePkr = calc.totalPricePkr,
                 downPaymentPkr = calc.downPaymentPkr,
@@ -414,10 +464,10 @@ class AdminViewModel(
                 monthlyInstallmentPkr = calc.monthlyInstallmentPkr,
                 totalInstallments = calc.totalInstallments,
                 paidInstallments = 0L,
-                dueDayOfMonth = dueDayOfMonth.toLong(),
+                dueDayOfMonth = effectiveDueDay.toLong(),
                 gracePeriodDays = gracePeriodDays.toLong(),
                 overdueAmountPkr = 0L,
-                saleDateEpochMs = now,
+                saleDateEpochMs = effectiveSaleMs,
                 nextPaymentDateEpochMs = calc.nextPaymentDateEpochMs,
                 finalPaymentDateEpochMs = calc.finalPaymentDateEpochMs,
                 financingStatus = if (calc.financedPrincipalPkr == 0L) FinancingStatus.COMPLETED.name else FinancingStatus.ACTIVE.name,
@@ -426,23 +476,55 @@ class AdminViewModel(
                 enrollmentStatus = EnrollmentStatus.PENDING.name,
                 deviceLockStatus = DeviceLockStatus.UNLOCKED.name,
                 dcaProvider = provider,
-                lastOnlineEpochMs = now,
+                lastOnlineEpochMs = System.currentTimeMillis(),
                 uninstallProtected = false,
                 agreementSigned = docs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE),
-                agreementVersion = FinanceRepository.AGREEMENT_VERSION,
-                agreementSignedEpochMs = if (docs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)) now else 0L,
+                agreementVersion = agreementVer,
+                agreementSignedEpochMs = if (docs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)) System.currentTimeMillis() else 0L,
                 gpsConsentGranted = false,
                 gpsSharingActive = false,
+                portalAccessEnabled = true,
                 archived = false
             )
 
-            val res = repository.registerCustomer(record, docs)
-            _isBusy.value = false
-            res.onSuccess { newId ->
-                _actionBanner.value = "Customer $code registered successfully."
-                onRegistered(newId)
-            }.onFailure { err ->
-                _actionBanner.value = "Registration failed: ${err.localizedMessage}"
+            val accountRes = if (InstallmentCalculator.isValidPakistanMobile(normalizedPrimaryPhone)) {
+                repository.createVerifiedCustomerAccount(
+                    context = context,
+                    record = record,
+                    loginPassword = "",
+                    portalPin = generatedPin,
+                    compressedDocs = docs
+                )
+            } else {
+                Result.failure(IllegalStateException("Non-PK phone"))
+            }
+
+            if (accountRes.isSuccess) {
+                val created = accountRes.getOrThrow()
+                _isBusy.value = false
+                _latestRegistrationResult.value = created
+                _actionBanner.value = "Customer ${created.customerCode} registered! Portal PIN: ${created.portalPin}"
+                onRegistered(created.customerId)
+            } else {
+                val fallbackRes = repository.registerCustomer(record, docs)
+                _isBusy.value = false
+                fallbackRes.onSuccess { newId ->
+                    _latestRegistrationResult.value = CustomerAccountCreationResult(
+                        customerId = newId,
+                        customerUid = "",
+                        customerCode = code,
+                        email = record.customerEmail,
+                        password = "",
+                        phone = normalizedPrimaryPhone,
+                        portalPin = generatedPin,
+                        phoneVerified = true,
+                        record = record.copy(id = newId)
+                    )
+                    _actionBanner.value = "Customer $code registered successfully."
+                    onRegistered(newId)
+                }.onFailure { err ->
+                    _actionBanner.value = "Registration failed: ${err.localizedMessage}"
+                }
             }
         }
     }
@@ -591,30 +673,38 @@ class AdminViewModel(
         }
     }
 
-    fun sendCustomerOtp(activity: Activity, rawPhone: String) {
+    fun sendCustomerOtp(rawPhone: String) {
         val normalized = InstallmentCalculator.normalizePakistanE164Phone(rawPhone)
         if (!InstallmentCalculator.isValidPakistanMobile(normalized)) {
             _customerOtpState.value = CustomerCreationOtpState.Error("Enter a valid Pakistani mobile (+92 3XX XXXXXXX).")
             return
         }
-        _customerOtpState.value = CustomerCreationOtpState.Sending
-        repository.sendPhoneOtp(
-            activity = activity,
-            useSecondaryApp = true,
-            rawPhone = normalized,
-            onCodeSent = { verificationId, phoneE164 ->
-                _customerOtpState.value = CustomerCreationOtpState.CodeSent(verificationId, phoneE164)
-                _actionBanner.value = "SMS OTP sent to $phoneE164."
-            },
-            onAutoVerified = { credential, phoneE164 ->
-                _customerOtpState.value = CustomerCreationOtpState.Verified(phoneE164, credential)
-                _actionBanner.value = "Phone $phoneE164 verified automatically."
-            },
-            onError = { message ->
-                _customerOtpState.value = CustomerCreationOtpState.Error(message)
-                _actionBanner.value = message
+        viewModelScope.launch {
+            _customerOtpState.value = CustomerCreationOtpState.Sending
+            when (val res = repository.dispatchTier1OtpWithFallback(
+                rawPhone = normalized,
+                shopName = businessContactState.value.shopName,
+                timeoutMs = 10_000L
+            )) {
+                is OtpDispatchResult.GatewaySent -> {
+                    _customerOtpState.value = CustomerCreationOtpState.CodeSent(
+                        phoneE164 = res.phoneE164,
+                        otpCode = res.otpCode,
+                        messageText = res.messageText
+                    )
+                    _actionBanner.value = "OTP sent to ${res.phoneE164} via Central SMS Gateway."
+                }
+                is OtpDispatchResult.FallbackRequired -> {
+                    _customerOtpState.value = CustomerCreationOtpState.FallbackReady(
+                        phoneE164 = res.phoneE164,
+                        otpCode = res.otpCode,
+                        messageText = res.messageText,
+                        reason = res.reason
+                    )
+                    _actionBanner.value = "Use Send via My SIM, WhatsApp, or share 6-digit PIN ${res.otpCode}."
+                }
             }
-        )
+        }
     }
 
     fun verifyOtpAndCreateCustomerAccount(
@@ -637,12 +727,16 @@ class AdminViewModel(
         photoUri: Uri? = null,
         cnicFrontUri: Uri? = null,
         cnicBackUri: Uri? = null,
-        signatureBitmap: Bitmap? = null
+        signatureBitmap: Bitmap? = null,
+        saleDateEpochMs: Long = System.currentTimeMillis(),
+        firstDueEpochMs: Long? = null,
+        finalDueEpochMs: Long? = null,
+        signatureCaptureType: SignatureCaptureType = SignatureCaptureType.SIGNATURE
     ) {
         viewModelScope.launch {
             val cleanName = fullName.trim()
             val phoneE164 = InstallmentCalculator.normalizePakistanE164Phone(phone)
-            val cleanOtp = otpCode.trim()
+            val cleanOtp = otpCode.filter(Char::isDigit).take(6)
             val cleanEmail = email.trim().lowercase(java.util.Locale.ROOT)
             val cleanImei = imei.trim()
             val cleanDevice = mobileBrandModel.trim()
@@ -659,14 +753,16 @@ class AdminViewModel(
                 return@launch
             }
             val otpSnapshot = _customerOtpState.value
-            val autoCred = (otpSnapshot as? CustomerCreationOtpState.Verified)?.credential
-            val verificationId = (otpSnapshot as? CustomerCreationOtpState.CodeSent)?.verificationId.orEmpty()
-            if (autoCred == null && (verificationId.isBlank() || cleanOtp.length < 6)) {
-                _actionBanner.value = "Send OTP to the customer's +92 mobile and enter the 6-digit code first."
+            if (cleanOtp.length != 6) {
+                _actionBanner.value = "Enter the 6-digit OTP / Portal PIN code first."
+                return@launch
+            }
+            if (otpSnapshot is CustomerCreationOtpState.CodeSent && cleanOtp != otpSnapshot.otpCode) {
+                _actionBanner.value = "OTP code does not match the sent verification code."
                 return@launch
             }
             if (cleanEmail.isNotBlank() && (!cleanEmail.contains("@") || password.length < 6)) {
-                _actionBanner.value = "Provide a valid login email & 6+ character password (or leave email blank for OTP-only login)."
+                _actionBanner.value = "Provide a valid login email & 6+ character password (or leave email blank for Phone + PIN login)."
                 return@launch
             }
             if (cleanDevice.isBlank()) {
@@ -709,15 +805,32 @@ class AdminViewModel(
                 }
             }
 
-            val now = System.currentTimeMillis()
-            val dueDayOfMonth = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.DAY_OF_MONTH).coerceIn(1, 28)
-            val calc = InstallmentCalculator.calculatePlan(
-                totalPricePkr = totalPricePkr,
-                downPaymentPkr = downPaymentPkr,
-                durationMonths = durationMonths.coerceAtLeast(1),
-                dueDayOfMonth = dueDayOfMonth,
-                saleDateEpochMs = now
-            )
+            val effectiveSaleMs = if (saleDateEpochMs > 0L) saleDateEpochMs else System.currentTimeMillis()
+            val calc = if (firstDueEpochMs != null && firstDueEpochMs > 0L) {
+                val startDate = InstallmentCalculator.epochMsToLocalDate(firstDueEpochMs)
+                val dueTime = InstallmentCalculator.epochMsToLocalTime(firstDueEpochMs)
+                val endDate = finalDueEpochMs?.takeIf { it > 0L }?.let { InstallmentCalculator.epochMsToLocalDate(it) }
+                InstallmentCalculator.calculatePlanWithExplicitDates(
+                    totalPricePkr = totalPricePkr,
+                    downPaymentPkr = downPaymentPkr,
+                    durationMonths = durationMonths.coerceAtLeast(1),
+                    firstStartDate = startDate,
+                    finalEndDate = endDate,
+                    dueTime = dueTime
+                )
+            } else {
+                val fallbackDueDay = Calendar.getInstance().apply { timeInMillis = effectiveSaleMs }
+                    .get(Calendar.DAY_OF_MONTH).coerceIn(1, 28)
+                InstallmentCalculator.calculatePlan(
+                    totalPricePkr = totalPricePkr,
+                    downPaymentPkr = downPaymentPkr,
+                    durationMonths = durationMonths.coerceAtLeast(1),
+                    dueDayOfMonth = fallbackDueDay,
+                    saleDateEpochMs = effectiveSaleMs
+                )
+            }
+            val dueDayOfMonth = InstallmentCalculator.epochMsToLocalDate(calc.nextPaymentDateEpochMs)
+                .dayOfMonth.coerceIn(1, 28)
 
             val parts = cleanDevice.split(Regex("\\s+"), limit = 2)
             val brand = if (parts.size > 1) parts[0] else "Mobile"
@@ -726,6 +839,11 @@ class AdminViewModel(
             val compatibility = DeviceCompatibilityChecker.evaluate(brand, model, 14)
             val code = "SMF-${Calendar.getInstance().get(Calendar.YEAR)}-${(1000..9999).random()}"
             val provider = dcaConfigState.value?.selectedProvider ?: DcaProviderType.ANDROID_DPC_LOCAL.name
+            val agreementVer = if (signatureCaptureType == SignatureCaptureType.THUMBPRINT) {
+                "v2.0-THUMBPRINT"
+            } else {
+                "v2.0-SIGNATURE"
+            }
 
             val record = CustomerRecord(
                 customerCode = code,
@@ -733,7 +851,7 @@ class AdminViewModel(
                 fatherName = "-",
                 primaryPhone = phoneE164,
                 secondaryPhone = null,
-                cnicNumber = cleanCnic.ifBlank { "VERIFIED-OTP" },
+                cnicNumber = cleanCnic.ifBlank { "VERIFIED-KYC" },
                 address = "Registered in Store",
                 emergencyContact = packedGuarantor,
                 customerEmail = cleanEmail,
@@ -757,7 +875,7 @@ class AdminViewModel(
                 dueDayOfMonth = dueDayOfMonth.toLong(),
                 gracePeriodDays = safeGraceDays,
                 overdueAmountPkr = 0L,
-                saleDateEpochMs = now,
+                saleDateEpochMs = effectiveSaleMs,
                 nextPaymentDateEpochMs = calc.nextPaymentDateEpochMs,
                 finalPaymentDateEpochMs = calc.finalPaymentDateEpochMs,
                 financingStatus = if (calc.financedPrincipalPkr == 0L) FinancingStatus.COMPLETED.name else FinancingStatus.ACTIVE.name,
@@ -767,32 +885,30 @@ class AdminViewModel(
                 deviceLockStatus = DeviceLockStatus.UNLOCKED.name,
                 isLocked = false,
                 dcaProvider = provider,
-                lastOnlineEpochMs = now,
+                lastOnlineEpochMs = System.currentTimeMillis(),
                 uninstallProtected = false,
                 agreementSigned = docs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE),
-                agreementVersion = FinanceRepository.AGREEMENT_VERSION,
-                agreementSignedEpochMs = if (docs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)) now else 0L,
+                agreementVersion = agreementVer,
+                agreementSignedEpochMs = if (docs.containsKey(CustomerDocType.CUSTOMER_SIGNATURE)) System.currentTimeMillis() else 0L,
                 gpsConsentGranted = false,
                 gpsSharingActive = false,
                 portalAccessEnabled = true,
                 archived = false
             )
 
-            val res = repository.verifyOtpAndCreateCustomerAccount(
+            val res = repository.createVerifiedCustomerAccount(
                 context = context,
                 record = record,
                 loginPassword = password,
-                verificationId = verificationId,
-                otpCode = cleanOtp,
-                autoVerifiedCredential = autoCred,
+                portalPin = cleanOtp,
                 compressedDocs = docs
             )
             _isBusy.value = false
             res.onSuccess { created ->
                 _createdCustomerCredentials.value = created
-                _actionBanner.value = "Verified customer ${created.customerCode} created! Shop Owner session active."
+                _actionBanner.value = "Verified customer ${created.customerCode} created! Portal PIN: ${created.portalPin}"
             }.onFailure { err ->
-                _actionBanner.value = "Verification/creation failed: ${err.localizedMessage ?: "Check OTP code and try again."}"
+                _actionBanner.value = "Account creation failed: ${err.localizedMessage ?: "Please check details and try again."}"
             }
         }
     }
@@ -1503,6 +1619,10 @@ class AdminViewModel(
     ) {
         val policyStore = DpcLocalPolicyStore(context.applicationContext)
         policyStore.syncBusinessContact(contact)
+        val currentEmail = runCatching { FirebaseAuth.getInstance().currentUser?.email.orEmpty() }.getOrDefault("")
+        if (policyStore.isCentralSmsGatewayActive() && InAppUpdateManager.isMasterAppOwner(currentEmail)) {
+            runCatching { CentralSmsGatewayService.startIfAuthorized(context.applicationContext, currentEmail) }
+        }
         viewModelScope.launch {
             InstallmentCheckWorker.processAdminInstallmentAlerts(
                 context = context.applicationContext,
@@ -1510,6 +1630,37 @@ class AdminViewModel(
                 policyStore = policyStore,
                 customers = customers
             )
+        }
+    }
+
+    fun saveShopReminderSettings(context: Context, settings: ShopReminderSettings) {
+        DpcLocalPolicyStore(context.applicationContext).saveShopReminderSettings(settings)
+        _actionBanner.value = "Shop installment reminder settings saved."
+    }
+
+    fun toggleCentralSmsGateway(context: Context, enabled: Boolean, currentAdminEmail: String): Boolean {
+        if (!InAppUpdateManager.isMasterAppOwner(currentAdminEmail)) {
+            _actionBanner.value = "Central SMS Gateway is restricted to Master App Owner."
+            return false
+        }
+        val appCtx = context.applicationContext
+        val policyStore = DpcLocalPolicyStore(appCtx)
+        return if (enabled) {
+            if (com.example.util.SimSmsHelper.hasSendSmsPermission(appCtx)) {
+                policyStore.setCentralSmsGatewayActive(true)
+                CentralSmsGatewayService.startIfAuthorized(appCtx, currentAdminEmail)
+                _actionBanner.value = "Master Central OTP SMS Gateway started."
+                true
+            } else {
+                policyStore.setCentralSmsGatewayActive(false)
+                _actionBanner.value = "SMS permission is required to run Central OTP Gateway."
+                false
+            }
+        } else {
+            CentralSmsGatewayService.stop(appCtx)
+            policyStore.setCentralSmsGatewayActive(false)
+            _actionBanner.value = "Master Central OTP SMS Gateway stopped."
+            false
         }
     }
 
