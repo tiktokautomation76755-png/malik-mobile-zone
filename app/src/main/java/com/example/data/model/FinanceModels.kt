@@ -131,6 +131,7 @@ enum class CustomerDocType(val label: String) {
     CUSTOMER_PHOTO("Customer Photograph"),
     CNIC_FRONT("CNIC Front"),
     CNIC_BACK("CNIC Back"),
+    GUARANTOR_PHOTO("Guarantor (Zamin) Photo"),
     CUSTOMER_SIGNATURE("Customer Digital Signature"),
     PAYMENT_PROOF("Payment Receipt Proof");
 
@@ -231,6 +232,7 @@ data class CustomerRecord(
     val hasPhoto: Boolean? = null,
     val hasCnicFront: Boolean? = null,
     val hasCnicBack: Boolean? = null,
+    val hasGuarantorPhoto: Boolean? = null,
     val hasSignature: Boolean? = null,
     val tamperAlert: Boolean = false,
     val tamperReason: String = "",
@@ -312,6 +314,7 @@ data class CustomerRecord(
             "hasPhoto" to hasPhoto,
             "hasCnicFront" to hasCnicFront,
             "hasCnicBack" to hasCnicBack,
+            "hasGuarantorPhoto" to hasGuarantorPhoto,
             "hasSignature" to hasSignature,
             "tamperAlert" to tamperAlert,
             "tamperReason" to tamperReason.trim(),

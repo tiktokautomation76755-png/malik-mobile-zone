@@ -498,7 +498,7 @@ fun AdminShell(
                                                        downPayment, durationMonths, dueDay, graceDays, photoUri, cnicFrontUri,
                                                        cnicBackUri, purchaseCostPkr, signatureBitmap,
                                                        saleDateEpochMs, firstStartDateEpochMs, finalEndDateEpochMs,
-                                                       signatureCaptureType ->
+                                                       signatureCaptureType, guarantorPhotoUri, precompressedDocs ->
                                     viewModel.registerNewCustomer(
                                         context = context,
                                         fullName = fullName,
@@ -531,6 +531,8 @@ fun AdminShell(
                                         firstStartDateEpochMs = firstStartDateEpochMs,
                                         finalEndDateEpochMs = finalEndDateEpochMs,
                                         signatureCaptureType = signatureCaptureType,
+                                        guarantorPhotoUri = guarantorPhotoUri,
+                                        precompressedDocs = precompressedDocs,
                                         onRegistered = {}
                                     )
                                 },
@@ -828,7 +830,7 @@ fun AdminShell(
             onSendOtp = { rawPhone ->
                 viewModel.sendCustomerOtp(rawPhone)
             },
-            onVerifyAndCreate = { fullName, phone, otpCode, email, password, mobileBrandModel, imei, totalPricePkr, downPaymentPkr, durationMonths, cnicNumber, guarantorName, guarantorPhone, gracePeriodDays, purchaseCostPkr, photoUri, cnicFrontUri, cnicBackUri, signatureBitmap, saleDateEpochMs, firstDueEpochMs, finalDueEpochMs, signatureCaptureType ->
+            onVerifyAndCreate = { fullName, phone, otpCode, email, password, mobileBrandModel, imei, totalPricePkr, downPaymentPkr, durationMonths, cnicNumber, guarantorName, guarantorPhone, gracePeriodDays, purchaseCostPkr, photoUri, cnicFrontUri, cnicBackUri, signatureBitmap, saleDateEpochMs, firstDueEpochMs, finalDueEpochMs, signatureCaptureType, guarantorPhotoUri, precompressedDocs ->
                 viewModel.verifyOtpAndCreateCustomerAccount(
                     context = context,
                     fullName = fullName,
@@ -853,7 +855,9 @@ fun AdminShell(
                     saleDateEpochMs = saleDateEpochMs,
                     firstDueEpochMs = firstDueEpochMs,
                     finalDueEpochMs = finalDueEpochMs,
-                    signatureCaptureType = signatureCaptureType
+                    signatureCaptureType = signatureCaptureType,
+                    guarantorPhotoUri = guarantorPhotoUri,
+                    precompressedDocs = precompressedDocs
                 )
             },
             onCreateAnother = {

@@ -658,7 +658,7 @@ class ExampleUnitTest {
             com.example.util.ImageCompressor.stripDataUriPrefix("  $samplePayload  ")
         )
         assertEquals(800, com.example.util.ImageCompressor.DEFAULT_MAX_LONGEST_EDGE_PX)
-        assertEquals(65, com.example.util.ImageCompressor.DEFAULT_INITIAL_QUALITY)
+        assertEquals(70, com.example.util.ImageCompressor.DEFAULT_INITIAL_QUALITY)
     }
 
     @Test

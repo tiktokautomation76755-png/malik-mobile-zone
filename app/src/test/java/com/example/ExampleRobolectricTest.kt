@@ -11,6 +11,8 @@ import android.net.Uri
 import android.util.Base64
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -68,6 +70,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +86,15 @@ class ExampleRobolectricTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun clearFileProviderStaticCacheForRobolectricIsolation() {
+        runCatching {
+            val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            field.isAccessible = true
+            (field.get(null) as? MutableMap<*, *>)?.clear()
+        }
+    }
 
     @Test
     fun `app resources and Firebase applet configuration are present and non-empty`() {
@@ -1224,5 +1236,95 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag("master_sms_gateway_switch").assertCountEquals(0)
+    }
+
+    @Test
+    fun `ImageCompressor scales 2400x1800 noisy photo under 220KB and creates valid FileProvider camera URI`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cameraUri = com.example.util.ImageCompressor.createTempCameraPhotoUri(context, "customer_photo")
+        assertNotNull(cameraUri)
+        assertTrue(cameraUri.toString().contains("${context.packageName}.fileprovider"))
+
+        val tempFile = File(context.cacheDir, "high_res_50mp_sim.png")
+        val noisyBmp = Bitmap.createBitmap(2400, 1800, Bitmap.Config.ARGB_8888)
+        val rng = java.util.Random(42L)
+        val rowPixels = IntArray(2400)
+        for (y in 0 until 1800 step 4) {
+            for (x in 0 until 2400) {
+                rowPixels[x] = android.graphics.Color.rgb(rng.nextInt(256), rng.nextInt(256), rng.nextInt(256))
+            }
+            noisyBmp.setPixels(rowPixels, 0, 2400, 0, y, 2400, 1)
+        }
+        ByteArrayOutputStream().use { out ->
+            noisyBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            tempFile.writeBytes(out.toByteArray())
+        }
+        noisyBmp.recycle()
+
+        val result = com.example.util.ImageCompressor.compressUriToBase64(context, Uri.fromFile(tempFile))
+        assertTrue("Expected compression success, got: ${result.exceptionOrNull()}", result.isSuccess)
+        val dataUri = result.getOrThrow()
+        assertTrue(dataUri.startsWith(com.example.util.ImageCompressor.JPEG_DATA_URI_PREFIX))
+        assertTrue(
+            "Expected Base64 Data-URI < 220KB, actual=${dataUri.length}",
+            dataUri.length < com.example.util.ImageCompressor.MAX_BASE64_OUTPUT_BYTES
+        )
+        val decoded = com.example.util.ImageCompressor.decodeBase64ToBitmap(dataUri)
+        assertNotNull(decoded)
+        assertTrue(decoded!!.width <= 800 && decoded.height <= 800)
+        decoded.recycle()
+        tempFile.delete()
+    }
+
+    @Test
+    fun `KycPhotoCaptureCard and CustomerRegistrationScreen display Camera and Gallery pickers with Compressed & Ready badge`() {
+        val readyState = mutableStateOf<String?>(null)
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                com.example.ui.components.KycPhotoCaptureCard(
+                    title = "Customer Photo",
+                    slotTag = "test_customer_photo",
+                    icon = Icons.Default.Check,
+                    selectedUri = null,
+                    compressedBase64 = readyState.value,
+                    onImageCaptured = { _, _ -> },
+                    onRemoveImage = { readyState.value = null }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("kyc_camera_btn_test_customer_photo").assertIsDisplayed()
+        composeRule.onNodeWithTag("kyc_gallery_btn_test_customer_photo").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("kyc_ready_badge_test_customer_photo").assertCountEquals(0)
+
+        composeRule.runOnUiThread {
+            readyState.value = com.example.util.ImageCompressor.JPEG_DATA_URI_PREFIX + "AAAA"
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("kyc_ready_badge_test_customer_photo").assertIsDisplayed()
+        composeRule.onNodeWithTag("kyc_remove_btn_test_customer_photo").assertIsDisplayed()
+    }
+
+    @Test
+    fun `CustomerRegistrationScreen displays all four Camera and Gallery KYC slots including Guarantor Photo`() {
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                CustomerRegistrationScreen(
+                    isBusy = false,
+                    onBack = {},
+                    onSubmit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("kyc_camera_btn_customer_photo").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kyc_gallery_btn_customer_photo").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kyc_camera_btn_cnic_front").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kyc_gallery_btn_cnic_back").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kyc_camera_btn_guarantor_photo").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("kyc_gallery_btn_guarantor_photo").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_sale_date_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_start_date_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_end_date_btn").performScrollTo().assertIsDisplayed()
     }
 }

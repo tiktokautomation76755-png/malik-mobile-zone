@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
@@ -9,7 +11,6 @@ import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -23,6 +24,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,11 +38,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,13 +81,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.ui.theme.CobaltBrightBlue
 import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
 import com.example.ui.theme.RoyalCobaltBlue
 import com.example.ui.theme.neoBankBorderColor
+import com.example.util.ImageCompressor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -114,6 +126,7 @@ fun SignaturePadCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(SignatureCaptureType.SIGNATURE) }
 
     // Tab 1: Finger-drawn signature state
@@ -125,10 +138,29 @@ fun SignaturePadCard(
 
     // Tab 2: Thumb (Angootha) state
     var thumbBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var thumbCompressedBase64 by remember { mutableStateOf<String?>(null) }
+    var isProcessingThumb by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var isHoldingThumb by remember { mutableStateOf(false) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
     var thumbError by remember { mutableStateOf<String?>(null) }
+
+    fun handleThumbUriSelection(uri: Uri) {
+        isProcessingThumb = true
+        thumbError = null
+        scope.launch {
+            val processed = processPaperThumbUriToInkBitmapSuspend(context, uri, customerCnic)
+            if (processed != null) {
+                val compressed = ImageCompressor.compressBitmapToBase64(processed).getOrNull()
+                thumbBitmap = processed
+                thumbCompressedBase64 = compressed
+                thumbError = null
+            } else {
+                thumbError = "Could not process selected thumb photo. Please try a clearer image."
+            }
+            isProcessingThumb = false
+        }
+    }
 
     LaunchedEffect(isHoldingThumb) {
         if (isHoldingThumb) {
@@ -139,7 +171,9 @@ fun SignaturePadCard(
                 if (!isHoldingThumb) return@LaunchedEffect
                 holdProgress = i.toFloat() / steps.toFloat()
             }
-            thumbBitmap = generateStampedThumbprintBitmap(customerCnic = customerCnic)
+            val stamped = generateStampedThumbprintBitmap(customerCnic = customerCnic)
+            thumbBitmap = stamped
+            thumbCompressedBase64 = ImageCompressor.compressBitmapToBase64(stamped).getOrNull()
             thumbError = null
             isHoldingThumb = false
         } else {
@@ -150,25 +184,33 @@ fun SignaturePadCard(
     val takeThumbPhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingCameraUri
         if (success && uri != null) {
-            val processed = processPaperThumbUriToInkBitmap(context, uri, customerCnic)
-            if (processed != null) {
-                thumbBitmap = processed
-                thumbError = null
-            } else {
-                thumbError = "Could not process captured thumb photo. Try again."
-            }
+            handleThumbUriSelection(uri)
         }
     }
 
-    val pickThumbGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    fun launchThumbCameraCapture() {
+        val uri = createTempThumbPhotoUri(context)
         if (uri != null) {
-            val processed = processPaperThumbUriToInkBitmap(context, uri, customerCnic)
-            if (processed != null) {
-                thumbBitmap = processed
-                thumbError = null
-            } else {
-                thumbError = "Could not read selected thumbprint image."
-            }
+            pendingCameraUri = uri
+            takeThumbPhotoLauncher.launch(uri)
+        } else {
+            thumbError = "Unable to prepare camera capture file."
+        }
+    }
+
+    val thumbCameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchThumbCameraCapture()
+        } else {
+            thumbError = "Camera permission is required to capture paper thumb impression."
+        }
+    }
+
+    val pickThumbGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            handleThumbUriSelection(uri)
         }
     }
 
@@ -416,38 +458,64 @@ fun SignaturePadCard(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            val uri = createTempThumbPhotoUri(context)
-                            if (uri != null) {
-                                pendingCameraUri = uri
-                                takeThumbPhotoLauncher.launch(uri)
+                            thumbError = null
+                            val hasCamera = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasCamera) {
+                                launchThumbCameraCapture()
                             } else {
-                                thumbError = "Unable to prepare camera capture file."
+                                thumbCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                             }
                         },
-                        enabled = !isBusy,
+                        enabled = !isBusy && !isProcessingThumb,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier.weight(1f).height(48.dp).testTag("thumb_camera_scan_btn")
                     ) {
                         Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Camera Scan", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Camera", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = {
-                            pickThumbGalleryLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            thumbError = null
+                            pickThumbGalleryLauncher.launch("image/*")
                         },
-                        enabled = !isBusy,
+                        enabled = !isBusy && !isProcessingThumb,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier.weight(1f).height(48.dp).testTag("thumb_gallery_pick_btn")
                     ) {
                         Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Paper Photo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Gallery", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
 
                 val captured = thumbBitmap
-                if (captured == null) {
+                if (isProcessingThumb) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(172.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFF8FAFC))
+                            .border(1.5.dp, CobaltBrightBlue.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                            Text(
+                                text = "Compressing thumb impression...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF475569)
+                            )
+                        }
+                    }
+                } else if (captured == null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -515,23 +583,53 @@ fun SignaturePadCard(
                         }
                     }
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(172.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White)
-                            .border(1.5.dp, LuxuryEmerald, RoundedCornerShape(14.dp))
-                            .padding(8.dp)
-                            .testTag("thumb_capture_preview"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            bitmap = captured.asImageBitmap(),
-                            contentDescription = "Captured Thumb Impression",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val b64Ready = thumbCompressedBase64
+                        if (!b64Ready.isNullOrBlank()) {
+                            Surface(
+                                color = LuxuryEmerald.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("thumb_compressed_ready_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = LuxuryEmerald,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Compressed & Ready (${ImageCompressor.estimateDataUriKb(b64Ready)} KB)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = LuxuryEmerald
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(172.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .border(1.5.dp, LuxuryEmerald, RoundedCornerShape(14.dp))
+                                .padding(8.dp)
+                                .testTag("thumb_capture_preview"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = captured.asImageBitmap(),
+                                contentDescription = "Captured Thumb Impression",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 
@@ -546,10 +644,11 @@ fun SignaturePadCard(
                     OutlinedButton(
                         onClick = {
                             thumbBitmap = null
+                            thumbCompressedBase64 = null
                             thumbError = null
                             onClearExternal()
                         },
-                        enabled = !isBusy && thumbBitmap != null,
+                        enabled = !isBusy && !isProcessingThumb && thumbBitmap != null,
                         border = BorderStroke(1.dp, RoyalCobaltBlue),
                         modifier = Modifier
                             .weight(1f)
@@ -558,7 +657,7 @@ fun SignaturePadCard(
                     ) {
                         Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Retake")
+                        Text("Retake", maxLines = 1, softWrap = false)
                     }
 
                     Button(
@@ -642,11 +741,18 @@ fun processPaperThumbUriToInkBitmap(
     context: Context,
     uri: Uri,
     customerCnic: String = ""
-): Bitmap? {
-    return try {
-        val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
-        } ?: return null
+): Bitmap? = runBlocking {
+    processPaperThumbUriToInkBitmapSuspend(context, uri, customerCnic)
+}
+
+suspend fun processPaperThumbUriToInkBitmapSuspend(
+    context: Context,
+    uri: Uri,
+    customerCnic: String = ""
+): Bitmap? = withContext(Dispatchers.IO) {
+    try {
+        val raw = ImageCompressor.decodeSampledBitmapFromUri(context, uri, maxLongestEdge = 800)
+            ?: return@withContext null
 
         val cropSize = min(raw.width, raw.height).coerceAtLeast(1)
         val cropX = ((raw.width - cropSize) / 2).coerceAtLeast(0)

@@ -357,6 +357,8 @@ class AdminViewModel(
         firstStartDateEpochMs: Long? = null,
         finalEndDateEpochMs: Long? = null,
         signatureCaptureType: SignatureCaptureType = SignatureCaptureType.SIGNATURE,
+        guarantorPhotoUri: Uri? = null,
+        precompressedDocs: Map<CustomerDocType, String> = emptyMap(),
         onRegistered: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -399,6 +401,11 @@ class AdminViewModel(
 
             val docs = mutableMapOf<CustomerDocType, String>()
             suspend fun encodeDoc(uri: Uri?, type: CustomerDocType, label: String): Boolean {
+                val precompressed = precompressedDocs[type]
+                if (!precompressed.isNullOrBlank()) {
+                    docs[type] = precompressed
+                    return true
+                }
                 if (uri == null) return true
                 val b64 = repository.compressImageUriToBase64(context, uri)
                 if (b64 == null) {
@@ -412,7 +419,11 @@ class AdminViewModel(
             if (!encodeDoc(photoUri, CustomerDocType.CUSTOMER_PHOTO, "Customer Photo")) return@launch
             if (!encodeDoc(cnicFrontUri, CustomerDocType.CNIC_FRONT, "CNIC Front")) return@launch
             if (!encodeDoc(cnicBackUri, CustomerDocType.CNIC_BACK, "CNIC Back")) return@launch
-            if (signatureBitmap != null) {
+            if (!encodeDoc(guarantorPhotoUri, CustomerDocType.GUARANTOR_PHOTO, "Guarantor Photo")) return@launch
+            val preSig = precompressedDocs[CustomerDocType.CUSTOMER_SIGNATURE]
+            if (!preSig.isNullOrBlank()) {
+                docs[CustomerDocType.CUSTOMER_SIGNATURE] = preSig
+            } else if (signatureBitmap != null) {
                 ImageCompressor.compressBitmapToBase64(signatureBitmap).getOrNull()?.let {
                     docs[CustomerDocType.CUSTOMER_SIGNATURE] = it
                 }
@@ -731,7 +742,9 @@ class AdminViewModel(
         saleDateEpochMs: Long = System.currentTimeMillis(),
         firstDueEpochMs: Long? = null,
         finalDueEpochMs: Long? = null,
-        signatureCaptureType: SignatureCaptureType = SignatureCaptureType.SIGNATURE
+        signatureCaptureType: SignatureCaptureType = SignatureCaptureType.SIGNATURE,
+        guarantorPhotoUri: Uri? = null,
+        precompressedDocs: Map<CustomerDocType, String> = emptyMap()
     ) {
         viewModelScope.launch {
             val cleanName = fullName.trim()
@@ -790,16 +803,22 @@ class AdminViewModel(
 
             _isBusy.value = true
             val docs = mutableMapOf<CustomerDocType, String>()
-            if (photoUri != null) {
-                repository.compressImageUriToBase64(context, photoUri)?.let { docs[CustomerDocType.CUSTOMER_PHOTO] = it }
+            suspend fun resolveDoc(uri: Uri?, type: CustomerDocType) {
+                val pre = precompressedDocs[type]
+                if (!pre.isNullOrBlank()) {
+                    docs[type] = pre
+                } else if (uri != null) {
+                    repository.compressImageUriToBase64(context, uri)?.let { docs[type] = it }
+                }
             }
-            if (cnicFrontUri != null) {
-                repository.compressImageUriToBase64(context, cnicFrontUri)?.let { docs[CustomerDocType.CNIC_FRONT] = it }
-            }
-            if (cnicBackUri != null) {
-                repository.compressImageUriToBase64(context, cnicBackUri)?.let { docs[CustomerDocType.CNIC_BACK] = it }
-            }
-            if (signatureBitmap != null) {
+            resolveDoc(photoUri, CustomerDocType.CUSTOMER_PHOTO)
+            resolveDoc(cnicFrontUri, CustomerDocType.CNIC_FRONT)
+            resolveDoc(cnicBackUri, CustomerDocType.CNIC_BACK)
+            resolveDoc(guarantorPhotoUri, CustomerDocType.GUARANTOR_PHOTO)
+            val preSig = precompressedDocs[CustomerDocType.CUSTOMER_SIGNATURE]
+            if (!preSig.isNullOrBlank()) {
+                docs[CustomerDocType.CUSTOMER_SIGNATURE] = preSig
+            } else if (signatureBitmap != null) {
                 ImageCompressor.compressBitmapToBase64(signatureBitmap).getOrNull()?.let {
                     docs[CustomerDocType.CUSTOMER_SIGNATURE] = it
                 }
@@ -1697,7 +1716,10 @@ class AdminViewModel(
     fun refreshStorageStats(context: Context, customers: List<CustomerRecord>, payments: List<PaymentRecord>) {
         val tempCache = ReportExporter.calculateTempCacheBytes(context)
         val docCount = customers.sumOf {
-            (if (it.hasPhoto == true) 1 else 0) + (if (it.hasCnicFront == true) 1 else 0) + (if (it.hasCnicBack == true) 1 else 0)
+            (if (it.hasPhoto == true) 1 else 0) +
+                (if (it.hasCnicFront == true) 1 else 0) +
+                (if (it.hasCnicBack == true) 1 else 0) +
+                (if (it.hasGuarantorPhoto == true) 1 else 0)
         }
         val estimatedDocBytes = docCount * 55_000L
         _storageStats.value = StorageHealthStats(

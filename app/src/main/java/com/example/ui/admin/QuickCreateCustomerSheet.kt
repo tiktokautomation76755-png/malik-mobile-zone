@@ -9,7 +9,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +52,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -93,8 +92,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.CustomerDocType
 import com.example.data.model.InstallmentCalculator
 import com.example.data.repository.CustomerAccountCreationResult
+import com.example.ui.components.KycPhotoCaptureCard
 import com.example.ui.components.SignatureCaptureType
 import com.example.ui.components.SignaturePadCard
 import com.example.ui.theme.CobaltBrightBlue
@@ -153,7 +155,9 @@ fun QuickCreateCustomerSheet(
         saleDateEpochMs: Long,
         firstDueEpochMs: Long,
         finalDueEpochMs: Long,
-        signatureCaptureType: SignatureCaptureType
+        signatureCaptureType: SignatureCaptureType,
+        guarantorPhotoUri: Uri?,
+        precompressedDocs: Map<CustomerDocType, String>
     ) -> Unit,
     onCreateAnother: () -> Unit,
     shopName: String = "Smart Mobile Finance"
@@ -190,8 +194,13 @@ fun QuickCreateCustomerSheet(
     var activeTimePicker by remember { mutableStateOf<String?>(null) } // SALE_TIME, DUE_TIME
 
     var photoUri by remember { mutableStateOf<Uri?>(null) }
+    var photoBase64 by remember { mutableStateOf<String?>(null) }
     var cnicFrontUri by remember { mutableStateOf<Uri?>(null) }
+    var cnicFrontBase64 by remember { mutableStateOf<String?>(null) }
     var cnicBackUri by remember { mutableStateOf<Uri?>(null) }
+    var cnicBackBase64 by remember { mutableStateOf<String?>(null) }
+    var guarantorPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var guarantorPhotoBase64 by remember { mutableStateOf<String?>(null) }
     var signatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var signatureCaptureType by remember { mutableStateOf(SignatureCaptureType.SIGNATURE) }
     var showSignaturePad by remember { mutableStateOf(false) }
@@ -230,16 +239,6 @@ fun QuickCreateCustomerSheet(
             pendingSmsMessage = message
             sendSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
         }
-    }
-
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) photoUri = uri
-    }
-    val cnicFrontPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) cnicFrontUri = uri
-    }
-    val cnicBackPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) cnicBackUri = uri
     }
 
     val normalizedPhone = remember(phone) {
@@ -596,8 +595,13 @@ fun QuickCreateCustomerSheet(
                                     finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, 6)
                                     finalEndOverridden = false
                                     photoUri = null
+                                    photoBase64 = null
                                     cnicFrontUri = null
+                                    cnicFrontBase64 = null
                                     cnicBackUri = null
+                                    cnicBackBase64 = null
+                                    guarantorPhotoUri = null
+                                    guarantorPhotoBase64 = null
                                     signatureBitmap = null
                                     signatureCaptureType = SignatureCaptureType.SIGNATURE
                                     showSignaturePad = false
@@ -1050,50 +1054,134 @@ fun QuickCreateCustomerSheet(
                             OutlinedButton(
                                 onClick = { activeDatePicker = "SALE" },
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("quick_create_sale_date_btn")
                             ) {
                                 Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Sale: ${InstallmentCalculator.formatLocalDate(saleDate)}", maxLines = 1)
+                                Spacer(Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        text = "Sale Date",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = InstallmentCalculator.formatLocalDate(saleDate),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                             OutlinedButton(
                                 onClick = { activeTimePicker = "SALE_TIME" },
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("quick_create_sale_time_btn")
                             ) {
                                 Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Time: ${InstallmentCalculator.formatLocalTime(saleTime)}", maxLines = 1)
+                                Spacer(Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        text = "Sale Time",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = InstallmentCalculator.formatLocalTime(saleTime),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { activeDatePicker = "START" },
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("quick_create_start_date_btn")
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("quick_create_start_date_btn")
                             ) {
                                 Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Start: ${InstallmentCalculator.formatLocalDate(firstStartDate)}", maxLines = 1)
+                                Spacer(Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        text = "First Due Date",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = InstallmentCalculator.formatLocalDate(firstStartDate),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                             OutlinedButton(
                                 onClick = { activeTimePicker = "DUE_TIME" },
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("quick_create_due_time_btn")
                             ) {
                                 Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Due: ${InstallmentCalculator.formatLocalTime(dueTime)}", maxLines = 1)
+                                Spacer(Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        text = "Due Time",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = InstallmentCalculator.formatLocalTime(dueTime),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                         OutlinedButton(
                             onClick = { activeDatePicker = "END" },
                             enabled = !isBusy,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("quick_create_end_date_btn")
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("quick_create_end_date_btn")
                         ) {
                             Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Final End Date:",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text("Final Installment End Date: ${InstallmentCalculator.formatLocalDate(finalEndDate)}", maxLines = 1)
+                            Text(
+                                text = InstallmentCalculator.formatLocalDate(finalEndDate),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
 
                         OutlinedTextField(
@@ -1111,49 +1199,89 @@ fun QuickCreateCustomerSheet(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        KycPhotoCaptureCard(
+                            title = "Customer Photo",
+                            slotTag = "quick_customer_photo",
+                            icon = Icons.Default.CameraAlt,
+                            selectedUri = photoUri,
+                            compressedBase64 = photoBase64,
+                            enabled = !isBusy && !isSendingOtp,
+                            onImageCaptured = { uri, b64 ->
+                                photoUri = uri
+                                photoBase64 = b64
+                            },
+                            onRemoveImage = {
+                                photoUri = null
+                                photoBase64 = null
+                            }
+                        )
+                        KycPhotoCaptureCard(
+                            title = "CNIC Front",
+                            slotTag = "quick_cnic_front",
+                            icon = Icons.Default.Badge,
+                            selectedUri = cnicFrontUri,
+                            compressedBase64 = cnicFrontBase64,
+                            enabled = !isBusy && !isSendingOtp,
+                            onImageCaptured = { uri, b64 ->
+                                cnicFrontUri = uri
+                                cnicFrontBase64 = b64
+                            },
+                            onRemoveImage = {
+                                cnicFrontUri = null
+                                cnicFrontBase64 = null
+                            }
+                        )
+                        KycPhotoCaptureCard(
+                            title = "CNIC Back",
+                            slotTag = "quick_cnic_back",
+                            icon = Icons.Default.Badge,
+                            selectedUri = cnicBackUri,
+                            compressedBase64 = cnicBackBase64,
+                            enabled = !isBusy && !isSendingOtp,
+                            onImageCaptured = { uri, b64 ->
+                                cnicBackUri = uri
+                                cnicBackBase64 = b64
+                            },
+                            onRemoveImage = {
+                                cnicBackUri = null
+                                cnicBackBase64 = null
+                            }
+                        )
+                        KycPhotoCaptureCard(
+                            title = "Guarantor Photo",
+                            slotTag = "quick_guarantor_photo",
+                            icon = Icons.Default.VerifiedUser,
+                            selectedUri = guarantorPhotoUri,
+                            compressedBase64 = guarantorPhotoBase64,
+                            enabled = !isBusy && !isSendingOtp,
+                            onImageCaptured = { uri, b64 ->
+                                guarantorPhotoUri = uri
+                                guarantorPhotoBase64 = b64
+                            },
+                            onRemoveImage = {
+                                guarantorPhotoUri = null
+                                guarantorPhotoBase64 = null
+                            }
+                        )
+                        OutlinedButton(
+                            onClick = { showSignaturePad = !showSignaturePad },
+                            enabled = !isBusy && !isSendingOtp,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quick_create_signature_toggle_btn")
                         ) {
-                            OutlinedButton(
-                                onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                enabled = !isBusy,
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (photoUri != null) "Photo ✓" else "Photo")
-                            }
-                            OutlinedButton(
-                                onClick = { cnicFrontPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                enabled = !isBusy,
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text(if (cnicFrontUri != null) "CNIC F ✓" else "CNIC Front")
-                            }
-                            OutlinedButton(
-                                onClick = { cnicBackPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                enabled = !isBusy,
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text(if (cnicBackUri != null) "CNIC B ✓" else "CNIC Back")
-                            }
-                            OutlinedButton(
-                                onClick = { showSignaturePad = !showSignaturePad },
-                                enabled = !isBusy,
-                                modifier = Modifier.height(48.dp).testTag("quick_create_signature_toggle_btn")
-                            ) {
-                                Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    when {
-                                        signatureBitmap == null -> "Signature / Angootha"
-                                        signatureCaptureType == SignatureCaptureType.THUMBPRINT -> "Angootha ✓"
-                                        else -> "Signature ✓"
-                                    }
-                                )
-                            }
+                            Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    signatureBitmap == null -> "Capture Signature or Thumb (Angootha)"
+                                    signatureCaptureType == SignatureCaptureType.THUMBPRINT -> "Thumb Impression Ready ✓"
+                                    else -> "Digital Signature Ready ✓"
+                                },
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         AnimatedVisibility(visible = showSignaturePad) {
                             SignaturePadCard(
@@ -1262,6 +1390,12 @@ fun QuickCreateCustomerSheet(
                                     val saleEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(saleDate, saleTime)
                                     val firstDueEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(firstStartDate, dueTime)
                                     val finalDueEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(finalEndDate, dueTime)
+                                    val preDocs = buildMap {
+                                        photoBase64?.let { put(CustomerDocType.CUSTOMER_PHOTO, it) }
+                                        cnicFrontBase64?.let { put(CustomerDocType.CNIC_FRONT, it) }
+                                        cnicBackBase64?.let { put(CustomerDocType.CNIC_BACK, it) }
+                                        guarantorPhotoBase64?.let { put(CustomerDocType.GUARANTOR_PHOTO, it) }
+                                    }
                                     onVerifyAndCreate(
                                         cleanName,
                                         normalizedPhone,
@@ -1285,7 +1419,9 @@ fun QuickCreateCustomerSheet(
                                         saleEpoch,
                                         firstDueEpoch,
                                         finalDueEpoch,
-                                        signatureCaptureType
+                                        signatureCaptureType,
+                                        guarantorPhotoUri,
+                                        preDocs
                                     )
                                 }
                             },

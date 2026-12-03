@@ -849,6 +849,7 @@ class FinanceRepository(
                 hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
                 hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
                 hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK),
+                hasGuarantorPhoto = compressedDocs.containsKey(CustomerDocType.GUARANTOR_PHOTO),
                 hasSignature = hasSig,
                 agreementSigned = record.agreementSigned || hasSig,
                 agreementSignedEpochMs = if (hasSig && record.agreementSignedEpochMs == 0L) nowMs else record.agreementSignedEpochMs,
@@ -949,6 +950,7 @@ class FinanceRepository(
                 hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
                 hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
                 hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK),
+                hasGuarantorPhoto = compressedDocs.containsKey(CustomerDocType.GUARANTOR_PHOTO),
                 hasSignature = hasSig,
                 agreementSigned = record.agreementSigned || hasSig,
                 agreementSignedEpochMs = if (hasSig && record.agreementSignedEpochMs == 0L) nowMs else record.agreementSignedEpochMs,
@@ -1064,6 +1066,7 @@ class FinanceRepository(
                 hasPhoto = compressedDocs.containsKey(CustomerDocType.CUSTOMER_PHOTO),
                 hasCnicFront = compressedDocs.containsKey(CustomerDocType.CNIC_FRONT),
                 hasCnicBack = compressedDocs.containsKey(CustomerDocType.CNIC_BACK),
+                hasGuarantorPhoto = compressedDocs.containsKey(CustomerDocType.GUARANTOR_PHOTO),
                 hasSignature = hasSig,
                 agreementSigned = customer.agreementSigned || hasSig,
                 agreementSignedEpochMs = if (hasSig && customer.agreementSignedEpochMs == 0L) nowMs else customer.agreementSignedEpochMs
@@ -2429,6 +2432,7 @@ class FinanceRepository(
                 CustomerDocType.CUSTOMER_PHOTO -> "hasPhoto"
                 CustomerDocType.CNIC_FRONT -> "hasCnicFront"
                 CustomerDocType.CNIC_BACK -> "hasCnicBack"
+                CustomerDocType.GUARANTOR_PHOTO -> "hasGuarantorPhoto"
                 CustomerDocType.CUSTOMER_SIGNATURE -> "hasSignature"
                 CustomerDocType.PAYMENT_PROOF -> null
             }

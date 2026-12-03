@@ -10,14 +10,12 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +42,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -85,10 +84,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.CustomerDocType
 import com.example.data.model.DeviceConditionType
 import com.example.data.model.InstallmentCalculator
 import com.example.data.repository.CustomerAccountCreationResult
 import com.example.dca.DeviceCompatibilityChecker
+import com.example.ui.components.KycPhotoCaptureCard
 import com.example.ui.components.SignatureCaptureType
 import com.example.ui.components.SignaturePadCard
 import com.example.ui.components.StatusPill
@@ -167,7 +169,9 @@ fun CustomerRegistrationScreen(
         saleDateEpochMs: Long,
         firstStartDateEpochMs: Long,
         finalEndDateEpochMs: Long,
-        signatureCaptureType: SignatureCaptureType
+        signatureCaptureType: SignatureCaptureType,
+        guarantorPhotoUri: Uri?,
+        precompressedDocs: Map<CustomerDocType, String>
     ) -> Unit)? = null,
     otpState: CustomerCreationOtpState = CustomerCreationOtpState.Idle,
     onSendOtp: (String) -> Unit = {},
@@ -217,8 +221,13 @@ fun CustomerRegistrationScreen(
     var activeTimePicker by remember { mutableStateOf<String?>(null) } // SALE_TIME, DUE_TIME
 
     var photoUri by remember { mutableStateOf<Uri?>(null) }
+    var photoBase64 by remember { mutableStateOf<String?>(null) }
     var cnicFrontUri by remember { mutableStateOf<Uri?>(null) }
+    var cnicFrontBase64 by remember { mutableStateOf<String?>(null) }
     var cnicBackUri by remember { mutableStateOf<Uri?>(null) }
+    var cnicBackBase64 by remember { mutableStateOf<String?>(null) }
+    var guarantorPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var guarantorPhotoBase64 by remember { mutableStateOf<String?>(null) }
     var signatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var signatureCaptureType by remember { mutableStateOf(SignatureCaptureType.SIGNATURE) }
     var showSignaturePad by remember { mutableStateOf(false) }
@@ -257,16 +266,6 @@ fun CustomerRegistrationScreen(
             pendingSmsMessage = message
             sendSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
         }
-    }
-
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) photoUri = uri
-    }
-    val cnicFrontPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) cnicFrontUri = uri
-    }
-    val cnicBackPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) cnicBackUri = uri
     }
 
     val normalizedPrimaryPreview = remember(primaryPhone) {
@@ -331,8 +330,13 @@ fun CustomerRegistrationScreen(
         finalEndDate = InstallmentCalculator.defaultFinalInstallmentDate(firstStartDate, 6)
         finalEndOverridden = false
         photoUri = null
+        photoBase64 = null
         cnicFrontUri = null
+        cnicFrontBase64 = null
         cnicBackUri = null
+        cnicBackBase64 = null
+        guarantorPhotoUri = null
+        guarantorPhotoBase64 = null
         signatureBitmap = null
         signatureCaptureType = SignatureCaptureType.SIGNATURE
         showSignaturePad = false
@@ -789,52 +793,89 @@ fun CustomerRegistrationScreen(
             )
 
             Text("KYC Documents, Signature & Thumb Impression", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            KycPhotoCaptureCard(
+                title = "Customer Photo",
+                slotTag = "customer_photo",
+                icon = Icons.Default.CameraAlt,
+                selectedUri = photoUri,
+                compressedBase64 = photoBase64,
+                enabled = !isBusy && !isSendingOtp,
+                onImageCaptured = { uri, b64 ->
+                    photoUri = uri
+                    photoBase64 = b64
+                },
+                onRemoveImage = {
+                    photoUri = null
+                    photoBase64 = null
+                }
+            )
+            KycPhotoCaptureCard(
+                title = "CNIC Front",
+                slotTag = "cnic_front",
+                icon = Icons.Default.Badge,
+                selectedUri = cnicFrontUri,
+                compressedBase64 = cnicFrontBase64,
+                enabled = !isBusy && !isSendingOtp,
+                onImageCaptured = { uri, b64 ->
+                    cnicFrontUri = uri
+                    cnicFrontBase64 = b64
+                },
+                onRemoveImage = {
+                    cnicFrontUri = null
+                    cnicFrontBase64 = null
+                }
+            )
+            KycPhotoCaptureCard(
+                title = "CNIC Back",
+                slotTag = "cnic_back",
+                icon = Icons.Default.Badge,
+                selectedUri = cnicBackUri,
+                compressedBase64 = cnicBackBase64,
+                enabled = !isBusy && !isSendingOtp,
+                onImageCaptured = { uri, b64 ->
+                    cnicBackUri = uri
+                    cnicBackBase64 = b64
+                },
+                onRemoveImage = {
+                    cnicBackUri = null
+                    cnicBackBase64 = null
+                }
+            )
+            KycPhotoCaptureCard(
+                title = "Guarantor Photo",
+                slotTag = "guarantor_photo",
+                icon = Icons.Default.VerifiedUser,
+                selectedUri = guarantorPhotoUri,
+                compressedBase64 = guarantorPhotoBase64,
+                enabled = !isBusy && !isSendingOtp,
+                onImageCaptured = { uri, b64 ->
+                    guarantorPhotoUri = uri
+                    guarantorPhotoBase64 = b64
+                },
+                onRemoveImage = {
+                    guarantorPhotoUri = null
+                    guarantorPhotoBase64 = null
+                }
+            )
+            OutlinedButton(
+                onClick = { showSignaturePad = !showSignaturePad },
+                enabled = !isBusy && !isSendingOtp,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("reg_signature_toggle_btn")
             ) {
-                OutlinedButton(
-                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = null)
-                    Text(if (photoUri != null) " Photo ✓" else " Photo", maxLines = 1, softWrap = false)
-                }
-                OutlinedButton(
-                    onClick = { cnicFrontPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Icon(Icons.Default.Badge, contentDescription = null)
-                    Text(if (cnicFrontUri != null) " CNIC F ✓" else " CNIC Front", maxLines = 1, softWrap = false)
-                }
-                OutlinedButton(
-                    onClick = { cnicBackPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Icon(Icons.Default.Badge, contentDescription = null)
-                    Text(if (cnicBackUri != null) " CNIC B ✓" else " CNIC Back", maxLines = 1, softWrap = false)
-                }
-                OutlinedButton(
-                    onClick = { showSignaturePad = !showSignaturePad },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(48.dp).testTag("reg_signature_toggle_btn")
-                ) {
-                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = when {
-                            signatureBitmap == null -> "Signature / Angootha"
-                            signatureCaptureType == SignatureCaptureType.THUMBPRINT -> "Angootha ✓"
-                            else -> "Signature ✓"
-                        },
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        signatureBitmap == null -> "Capture Signature or Thumb (Angootha)"
+                        signatureCaptureType == SignatureCaptureType.THUMBPRINT -> "Thumb Impression Ready ✓"
+                        else -> "Digital Signature Ready ✓"
+                    },
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             AnimatedVisibility(visible = showSignaturePad) {
                 SignaturePadCard(
@@ -1054,50 +1095,134 @@ fun CustomerRegistrationScreen(
                 OutlinedButton(
                     onClick = { activeDatePicker = "SALE" },
                     enabled = !isBusy,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_sale_date_btn")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("reg_sale_date_btn")
                 ) {
                     Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Sale: ${InstallmentCalculator.formatLocalDate(saleDate)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(6.dp))
+                    Column {
+                        Text(
+                            text = "Sale Date",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = InstallmentCalculator.formatLocalDate(saleDate),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = { activeTimePicker = "SALE_TIME" },
                     enabled = !isBusy,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_sale_time_btn")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("reg_sale_time_btn")
                 ) {
                     Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Time: ${InstallmentCalculator.formatLocalTime(saleTime)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(6.dp))
+                    Column {
+                        Text(
+                            text = "Sale Time",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = InstallmentCalculator.formatLocalTime(saleTime),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { activeDatePicker = "START" },
                     enabled = !isBusy,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_start_date_btn")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("reg_start_date_btn")
                 ) {
                     Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Start: ${InstallmentCalculator.formatLocalDate(firstStartDate)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(6.dp))
+                    Column {
+                        Text(
+                            text = "First Due Date",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = InstallmentCalculator.formatLocalDate(firstStartDate),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = { activeTimePicker = "DUE_TIME" },
                     enabled = !isBusy,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reg_due_time_btn")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("reg_due_time_btn")
                 ) {
                     Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Due: ${InstallmentCalculator.formatLocalTime(dueTime)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(6.dp))
+                    Column {
+                        Text(
+                            text = "Due Time",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = InstallmentCalculator.formatLocalTime(dueTime),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
             OutlinedButton(
                 onClick = { activeDatePicker = "END" },
                 enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("reg_end_date_btn")
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("reg_end_date_btn")
             ) {
                 Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Final End Date:",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
                 Spacer(Modifier.width(6.dp))
-                Text("Final Installment End Date: ${InstallmentCalculator.formatLocalDate(finalEndDate)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = InstallmentCalculator.formatLocalDate(finalEndDate),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
             if (calc != null) {
@@ -1169,6 +1294,12 @@ fun CustomerRegistrationScreen(
                         val finalEndEpoch = InstallmentCalculator.combineDateAndTimeEpochMs(finalEndDate, dueTime)
                         val ext = onSubmitWithExtras
                         if (ext != null) {
+                            val preDocs = buildMap {
+                                photoBase64?.let { put(CustomerDocType.CUSTOMER_PHOTO, it) }
+                                cnicFrontBase64?.let { put(CustomerDocType.CNIC_FRONT, it) }
+                                cnicBackBase64?.let { put(CustomerDocType.CNIC_BACK, it) }
+                                guarantorPhotoBase64?.let { put(CustomerDocType.GUARANTOR_PHOTO, it) }
+                            }
                             ext(
                                 fullName, fatherName, formattedPrimary, formattedSecondary,
                                 cnicNumber, address, emergencyContact.ifBlank { null }, cleanEmail,
@@ -1177,7 +1308,8 @@ fun CustomerRegistrationScreen(
                                 totalPrice, downPayment, parsedMonths, computedDueDay, grace,
                                 photoUri, cnicFrontUri, cnicBackUri,
                                 purchaseCost, signatureBitmap,
-                                saleEpoch, firstStartEpoch, finalEndEpoch, signatureCaptureType
+                                saleEpoch, firstStartEpoch, finalEndEpoch, signatureCaptureType,
+                                guarantorPhotoUri, preDocs
                             )
                         } else {
                             onSubmit(
