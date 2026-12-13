@@ -1181,8 +1181,43 @@ class ExampleRobolectricTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("device_owner_qr_image").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("device_owner_qr_image").assertIsDisplayed()
         composeRule.onNodeWithTag("share_save_qr_btn").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `CustomerRegistrationScreen forwards entered 6-digit portalPin through onSubmitWithExtras`() {
+        var capturedPin = ""
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                CustomerRegistrationScreen(
+                    isBusy = false,
+                    onBack = {},
+                    onSubmit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onSubmitWithExtras = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, portalPin ->
+                        capturedPin = portalPin
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("reg_full_name").performTextInput("Tariq Mahmood")
+        composeRule.onNodeWithTag("reg_father_name").performTextInput("Jameel Ahmed")
+        composeRule.onNodeWithTag("reg_primary_phone").performTextInput("03001234567")
+        composeRule.onNodeWithTag("reg_otp_pin_input").performScrollTo().performTextInput("654321")
+        composeRule.onNodeWithTag("reg_cnic").performScrollTo().performTextInput("35202-1234567-1")
+        composeRule.onNodeWithTag("reg_address").performScrollTo().performTextInput("Hall Road Lahore")
+        composeRule.onNodeWithTag("reg_brand").performScrollTo().performTextInput("Samsung")
+        composeRule.onNodeWithTag("reg_model").performScrollTo().performTextInput("Galaxy A55")
+        composeRule.onNodeWithTag("reg_imei1").performScrollTo().performTextInput("352073063322342")
+        composeRule.onNodeWithTag("reg_serial").performScrollTo().performTextInput("SER7788")
+        composeRule.onNodeWithTag("reg_total_price").performScrollTo().performTextInput("95000")
+        composeRule.onNodeWithTag("reg_down_payment").performScrollTo().performTextInput("25000")
+        composeRule.onNodeWithTag("reg_duration_months").performScrollTo().performTextInput("6")
+
+        composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("654321", capturedPin)
     }
 
     @Test

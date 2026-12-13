@@ -194,182 +194,192 @@ fun DeviceEnrollmentCenterScreen(
         when (activeTab) {
             "QR" -> {
                 item(key = "dca_qr_generator_card", contentType = "qr_generator") {
-                    LuxuryGlassCard(cornerRadius = 18.dp) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Zero-Touch QR Device Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
-                            ) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        "3-Step Customer Handset Provisioning",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text("1. Factory reset the new customer phone before handover.", style = MaterialTheme.typography.bodySmall)
-                                    Text("2. Tap the Android Welcome screen 6 times & connect Wi-Fi.", style = MaterialTheme.typography.bodySmall)
-                                    Text("3. Scan this QR code to install & activate device protection.", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            if (customers.isNotEmpty()) {
-                                var custExpanded by remember { mutableStateOf(false) }
-                                ExposedDropdownMenuBox(expanded = custExpanded, onExpandedChange = { custExpanded = !custExpanded }) {
-                                    OutlinedTextField(
-                                        value = selectedCustomer?.let { "${it.customerCode} - ${it.fullName} (${it.mobileBrand})" } ?: "",
-                                        onValueChange = {},
-                                        readOnly = true,
-                                        label = { Text("Assign to Customer") },
-                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = custExpanded) },
-                                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
-                                    )
-                                    ExposedDropdownMenu(expanded = custExpanded, onDismissRequest = { custExpanded = false }) {
-                                        customers.forEach { c ->
-                                            DropdownMenuItem(
-                                                text = { Text("${c.customerCode} - ${c.fullName} (${c.imei1})") },
-                                                onClick = { selectedCustomerId = c.id; custExpanded = false }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            OutlinedTextField(
-                                value = apkUrl,
-                                onValueChange = { apkUrl = it },
-                                label = { Text("App Download Link (HTTPS)") },
-                                supportingText = {
-                                    Text(
-                                        if (apkUrl.trim().startsWith("https://")) {
-                                            if (latestRelease?.apkUrl?.isNotBlank() == true) {
-                                                "Auto-synced with published Shop App release URL."
-                                            } else {
-                                                "Verified HTTPS link used to download the app onto the customer's phone."
-                                            }
-                                        } else {
-                                            "Enter a valid https:// app download link."
-                                        }
-                                    )
-                                },
-                                isError = !apkUrl.trim().startsWith("https://"),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = checksumOverride,
-                                onValueChange = { checksumOverride = it },
-                                label = { Text("App Signing Checksum (Optional)") },
-                                supportingText = {
-                                    Text("Build signature: $detectedChecksum")
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("qr_checksum_input")
-                            )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = wifiSsid, onValueChange = { wifiSsid = it }, label = { Text("Shop Wi-Fi Name") }, singleLine = true, modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = wifiPass, onValueChange = { wifiPass = it }, label = { Text("Wi-Fi Password") }, singleLine = true, modifier = Modifier.weight(1f))
-                            }
+                    val qrCustomerId = selectedCustomer?.id ?: "SHOP_TEMPLATE"
+                    val qrCustomerCode = selectedCustomer?.customerCode
+                        ?: businessContact.shopName.ifBlank { "SMART-FINANCE-SHOP" }
+                    val qrImei1 = selectedCustomer?.imei1 ?: "TEMPLATE_PROVISIONING"
+                    val qrJson = remember(
+                        qrCustomerId,
+                        qrCustomerCode,
+                        qrImei1,
+                        apkUrl,
+                        checksumOverride,
+                        wifiSsid,
+                        wifiPass,
+                        businessContact
+                    ) {
+                        QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
+                            context = context,
+                            customerId = qrCustomerId,
+                            customerCode = qrCustomerCode,
+                            imei1 = qrImei1,
+                            apkDownloadUrl = apkUrl,
+                            wifiSsid = wifiSsid,
+                            wifiPassword = wifiPass,
+                            overrideSignatureChecksum = checksumOverride,
+                            masterPinHash = businessContact.masterPinHash,
+                            shopName = businessContact.shopName,
+                            adminPhone = businessContact.ownerPhone
+                        )
+                    }
+                    val qrBitmap = remember(qrJson) { QrProvisioningGenerator.generateQrBitmap(qrJson, 560) }
 
-                            val qrCustomerId = selectedCustomer?.id ?: "SHOP_TEMPLATE"
-                            val qrCustomerCode = selectedCustomer?.customerCode
-                                ?: businessContact.shopName.ifBlank { "SMART-FINANCE-SHOP" }
-                            val qrImei1 = selectedCustomer?.imei1 ?: "TEMPLATE_PROVISIONING"
-                            val qrJson = remember(
-                                qrCustomerId,
-                                qrCustomerCode,
-                                qrImei1,
-                                apkUrl,
-                                checksumOverride,
-                                wifiSsid,
-                                wifiPass,
-                                businessContact
-                            ) {
-                                QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
-                                    context = context,
-                                    customerId = qrCustomerId,
-                                    customerCode = qrCustomerCode,
-                                    imei1 = qrImei1,
-                                    apkDownloadUrl = apkUrl,
-                                    wifiSsid = wifiSsid,
-                                    wifiPassword = wifiPass,
-                                    overrideSignatureChecksum = checksumOverride,
-                                    masterPinHash = businessContact.masterPinHash,
-                                    shopName = businessContact.shopName,
-                                    adminPhone = businessContact.ownerPhone
-                                )
-                            }
-                            val qrBitmap = remember(qrJson) { QrProvisioningGenerator.generateQrBitmap(qrJson, 560) }
-                            if (qrBitmap != null) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(18.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                                ) {
-                                    Image(
-                                        bitmap = qrBitmap,
-                                        contentDescription = "Customer Device Enrollment QR Code",
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LuxuryGlassCard(cornerRadius = 18.dp) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Zero-Touch QR Device Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+                                if (customers.isNotEmpty()) {
+                                    var custExpanded by remember { mutableStateOf(false) }
+                                    ExposedDropdownMenuBox(expanded = custExpanded, onExpandedChange = { custExpanded = !custExpanded }) {
+                                        OutlinedTextField(
+                                            value = selectedCustomer?.let { "${it.customerCode} - ${it.fullName} (${it.mobileBrand})" } ?: "",
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            label = { Text("Assign to Customer") },
+                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = custExpanded) },
+                                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                                        )
+                                        ExposedDropdownMenu(expanded = custExpanded, onDismissRequest = { custExpanded = false }) {
+                                            customers.forEach { c ->
+                                                DropdownMenuItem(
+                                                    text = { Text("${c.customerCode} - ${c.fullName} (${c.imei1})") },
+                                                    onClick = { selectedCustomerId = c.id; custExpanded = false }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (qrBitmap != null) {
+                                    Surface(
+                                        color = Color.White,
+                                        shape = RoundedCornerShape(18.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                                    ) {
+                                        Image(
+                                            bitmap = qrBitmap,
+                                            contentDescription = "Customer Device Enrollment QR Code",
+                                            modifier = Modifier
+                                                .size(220.dp)
+                                                .padding(12.dp)
+                                                .testTag("device_owner_qr_image")
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptic.tap()
+                                            ReportExporter.saveQrCodePng(context, qrBitmap, qrCustomerCode)
+                                                .onSuccess { file ->
+                                                    val chooser = ReportExporter.buildShareChooserIntent(
+                                                        context = context,
+                                                        file = file,
+                                                        mimeType = "image/png",
+                                                        title = "Share Device Owner QR"
+                                                    )
+                                                    launchActivitySafely(context, chooser) { msg ->
+                                                        Toast.makeText(context, "$msg (Saved as ${file.name})", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                                .onFailure { err ->
+                                                    Toast.makeText(context, err.localizedMessage ?: "Failed saving QR image.", Toast.LENGTH_SHORT).show()
+                                                }
+                                        },
                                         modifier = Modifier
-                                            .size(240.dp)
-                                            .padding(14.dp)
-                                            .testTag("device_owner_qr_image")
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("share_save_qr_btn")
+                                    ) {
+                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Share / Save QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+
+                                if (selectedCustomer != null) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(
+                                            onClick = { onMarkQrGenerated(selectedCustomer) },
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Log QR Ready", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Button(
+                                            onClick = { onEnrollDevice(selectedCustomer) },
+                                            enabled = !isBusy,
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Mark Enrolled", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Scan this QR after factory reset to enroll a device. Add a customer anytime to link it to a client.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                OutlinedButton(
-                                    onClick = {
-                                        haptic.tap()
-                                        ReportExporter.saveQrCodePng(context, qrBitmap, qrCustomerCode)
-                                            .onSuccess { file ->
-                                                val chooser = ReportExporter.buildShareChooserIntent(
-                                                    context = context,
-                                                    file = file,
-                                                    mimeType = "image/png",
-                                                    title = "Share Device Owner QR"
-                                                )
-                                                launchActivitySafely(context, chooser) { msg ->
-                                                    Toast.makeText(context, "$msg (Saved as ${file.name})", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                            .onFailure { err ->
-                                                Toast.makeText(context, err.localizedMessage ?: "Failed saving QR image.", Toast.LENGTH_SHORT).show()
-                                            }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("share_save_qr_btn")
-                                ) {
-                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Share / Save QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
                             }
-                            if (selectedCustomer != null) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilledTonalButton(
-                                        onClick = { onMarkQrGenerated(selectedCustomer) },
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    ) {
-                                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Log QR Ready", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Button(
-                                        onClick = { onEnrollDevice(selectedCustomer) },
-                                        enabled = !isBusy,
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Mark Enrolled", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+
+                        LuxuryGlassCard(cornerRadius = 18.dp) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            "3-Step Customer Handset Provisioning",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text("1. Factory reset the new customer phone before handover.", style = MaterialTheme.typography.bodySmall)
+                                        Text("2. Tap the Android Welcome screen 6 times & connect Wi-Fi.", style = MaterialTheme.typography.bodySmall)
+                                        Text("3. Scan the QR code above to install & activate device protection.", style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
-                            } else {
-                                Text(
-                                    text = "Add a customer anytime to link this QR to a specific client.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                OutlinedTextField(
+                                    value = apkUrl,
+                                    onValueChange = { apkUrl = it },
+                                    label = { Text("App Download Link (HTTPS)") },
+                                    supportingText = {
+                                        Text(
+                                            if (apkUrl.trim().startsWith("https://")) {
+                                                if (latestRelease?.apkUrl?.isNotBlank() == true) {
+                                                    "Auto-synced with published Shop App release URL."
+                                                } else {
+                                                    "Verified HTTPS link used to download the app onto the customer's phone."
+                                                }
+                                            } else {
+                                                "Enter a valid https:// app download link."
+                                            }
+                                        )
+                                    },
+                                    isError = !apkUrl.trim().startsWith("https://"),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
+                                OutlinedTextField(
+                                    value = checksumOverride,
+                                    onValueChange = { checksumOverride = it },
+                                    label = { Text("App Signing Checksum (Optional)") },
+                                    supportingText = {
+                                        Text("Build signature: $detectedChecksum")
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("qr_checksum_input")
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(value = wifiSsid, onValueChange = { wifiSsid = it }, label = { Text("Shop Wi-Fi Name") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(value = wifiPass, onValueChange = { wifiPass = it }, label = { Text("Wi-Fi Password") }, singleLine = true, modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }

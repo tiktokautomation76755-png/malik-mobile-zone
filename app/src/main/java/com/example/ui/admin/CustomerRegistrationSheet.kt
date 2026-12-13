@@ -171,7 +171,8 @@ fun CustomerRegistrationScreen(
         finalEndDateEpochMs: Long,
         signatureCaptureType: SignatureCaptureType,
         guarantorPhotoUri: Uri?,
-        precompressedDocs: Map<CustomerDocType, String>
+        precompressedDocs: Map<CustomerDocType, String>,
+        portalPin: String
     ) -> Unit)? = null,
     otpState: CustomerCreationOtpState = CustomerCreationOtpState.Idle,
     onSendOtp: (String) -> Unit = {},
@@ -1266,6 +1267,8 @@ fun CustomerRegistrationScreen(
                         fatherName.trim().length < 2 -> "Enter father's name."
                         !InstallmentCalculator.isValidPakistanMobile(formattedPrimary) ->
                             "Enter a valid Pakistani mobile (03XXXXXXXXX, 3XXXXXXXXX, or +923XXXXXXXXX)."
+                        otpCode.isNotBlank() && otpCode.length != 6 ->
+                            "Enter a full 6-digit Portal PIN / OTP or leave blank to auto-generate."
                         !InstallmentCalculator.isValidCnic(cnicNumber) ->
                             "Enter a valid 13-digit CNIC (e.g. 35202-1234567-1)."
                         cleanEmail.isNotBlank() && !cleanEmail.contains("@") ->
@@ -1309,7 +1312,7 @@ fun CustomerRegistrationScreen(
                                 photoUri, cnicFrontUri, cnicBackUri,
                                 purchaseCost, signatureBitmap,
                                 saleEpoch, firstStartEpoch, finalEndEpoch, signatureCaptureType,
-                                guarantorPhotoUri, preDocs
+                                guarantorPhotoUri, preDocs, otpCode
                             )
                         } else {
                             onSubmit(

@@ -359,6 +359,7 @@ class AdminViewModel(
         signatureCaptureType: SignatureCaptureType = SignatureCaptureType.SIGNATURE,
         guarantorPhotoUri: Uri? = null,
         precompressedDocs: Map<CustomerDocType, String> = emptyMap(),
+        portalPin: String = "",
         onRegistered: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -447,7 +448,8 @@ class AdminViewModel(
             } else {
                 "v2.0-SIGNATURE"
             }
-            val generatedPin = SimSmsHelper.generateSixDigitOtp()
+            val generatedPin = portalPin.filter(Char::isDigit).takeIf { it.length == 6 }
+                ?: SimSmsHelper.generateSixDigitOtp()
             val record = CustomerRecord(
                 customerCode = code,
                 fullName = fullName.trim(),

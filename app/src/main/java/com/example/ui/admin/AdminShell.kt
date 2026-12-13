@@ -498,7 +498,7 @@ fun AdminShell(
                                                        downPayment, durationMonths, dueDay, graceDays, photoUri, cnicFrontUri,
                                                        cnicBackUri, purchaseCostPkr, signatureBitmap,
                                                        saleDateEpochMs, firstStartDateEpochMs, finalEndDateEpochMs,
-                                                       signatureCaptureType, guarantorPhotoUri, precompressedDocs ->
+                                                       signatureCaptureType, guarantorPhotoUri, precompressedDocs, portalPin ->
                                     viewModel.registerNewCustomer(
                                         context = context,
                                         fullName = fullName,
@@ -533,6 +533,7 @@ fun AdminShell(
                                         signatureCaptureType = signatureCaptureType,
                                         guarantorPhotoUri = guarantorPhotoUri,
                                         precompressedDocs = precompressedDocs,
+                                        portalPin = portalPin,
                                         onRegistered = {}
                                     )
                                 },
