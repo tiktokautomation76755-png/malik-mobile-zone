@@ -189,6 +189,7 @@ fun AdminShell(
     val customerOtpState by viewModel.customerOtpState.collectAsStateWithLifecycle()
     val latestPaymentReceipt by viewModel.latestPaymentReceipt.collectAsStateWithLifecycle()
     val latestReleaseState by viewModel.latestReleaseState.collectAsStateWithLifecycle()
+    val qrProvisioningConfigState by viewModel.qrProvisioningConfigState.collectAsStateWithLifecycle()
     val isMasterAppOwner = remember(adminEmail) { InAppUpdateManager.isMasterAppOwner(adminEmail) }
 
     val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
@@ -205,6 +206,7 @@ fun AdminShell(
 
     LaunchedEffect(adminUid) {
         viewModel.refreshLatestRelease(context)
+        viewModel.refreshQrProvisioningConfig(context)
     }
 
     BackHandler(enabled = currentRoute == ROUTE_DASHBOARD) {
@@ -692,7 +694,9 @@ fun AdminShell(
                                 onReleaseDevice = { c -> viewModel.executeReleaseDevice(context, c) },
                                 onSaveDcaConfig = viewModel::saveProviderConfig,
                                 businessContact = businessContact,
-                                latestRelease = latestReleaseState
+                                latestRelease = latestReleaseState,
+                                qrProvisioningConfig = qrProvisioningConfigState,
+                                onSaveQrProvisioningConfig = { cfg -> viewModel.saveQrProvisioningConfig(context, cfg) }
                             )
                         }
                         composable(ROUTE_GPS_FLEET) {

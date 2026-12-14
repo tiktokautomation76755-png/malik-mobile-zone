@@ -31,6 +31,7 @@ import com.example.data.model.InventoryStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PaymentVerificationStatus
+import com.example.data.model.QrProvisioningConfig
 import com.example.data.model.UserRole
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
@@ -2063,6 +2064,78 @@ class FinanceRepository(
                 ).await()
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchQrProvisioningConfig(): QrProvisioningConfig? {
+        val databases = listOfNotNull(db, fallbackDb).distinct()
+        for (targetDb in databases) {
+            try {
+                val doc = targetDb.collection("app_config").document("qr_provisioning").get().await()
+                if (!doc.exists()) continue
+                val url = doc.getString("apkDownloadUrl").orEmpty().trim()
+                val checksum = doc.getString("checksum").orEmpty().trim()
+                val usePkg = doc.getBoolean("usePackageChecksum") ?: false
+                val ssid = doc.getString("wifiSsid").orEmpty().trim()
+                val pass = doc.getString("wifiPassword").orEmpty()
+                val updatedBy = doc.getString("updatedByUid").orEmpty().trim()
+                val updatedAtMs = (doc.get("updatedAtEpochMs") as? Number)?.toLong() ?: 0L
+                return QrProvisioningConfig(
+                    apkDownloadUrl = url.ifBlank { QrProvisioningConfig.DEFAULT_GITHUB_APK_URL },
+                    checksum = checksum,
+                    usePackageChecksum = usePkg,
+                    wifiSsid = ssid,
+                    wifiPassword = pass,
+                    updatedByUid = updatedBy,
+                    updatedAtEpochMs = updatedAtMs
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d("FinanceRepo", "Skipping qr_provisioning read on db instance: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    suspend fun saveQrProvisioningConfig(config: QrProvisioningConfig): Result<Unit> {
+        val path = "app_config/qr_provisioning"
+        return try {
+            val uid = requireUserId()
+            val cleanUrl = config.apkDownloadUrl.trim().ifBlank { QrProvisioningConfig.DEFAULT_GITHUB_APK_URL }
+            val updatedAtMs = if (config.updatedAtEpochMs > 0L) config.updatedAtEpochMs else System.currentTimeMillis()
+            val payload = mapOf(
+                "apkDownloadUrl" to cleanUrl,
+                "checksum" to config.checksum.trim(),
+                "usePackageChecksum" to config.usePackageChecksum,
+                "wifiSsid" to config.wifiSsid.trim(),
+                "wifiPassword" to config.wifiPassword,
+                "updatedByUid" to uid,
+                "updatedAtEpochMs" to updatedAtMs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            var lastError: Exception? = null
+            val databases = listOfNotNull(db, fallbackDb).distinct()
+            for (targetDb in databases) {
+                try {
+                    targetDb.collection("app_config").document("qr_provisioning")
+                        .set(payload, SetOptions.merge())
+                        .await()
+                    return Result.success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                }
+            }
+            val err = lastError ?: IllegalStateException("Could not save QR provisioning config to Firestore.")
+            handleFirestoreError(err, OperationType.WRITE, path)
+            Result.failure(err)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

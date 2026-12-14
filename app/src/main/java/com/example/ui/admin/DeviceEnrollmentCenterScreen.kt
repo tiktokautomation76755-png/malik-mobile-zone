@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -71,9 +72,11 @@ import com.example.data.model.CustomerRecord
 import com.example.data.model.DcaConfig
 import com.example.data.model.DcaLog
 import com.example.data.model.DcaProviderType
+import com.example.data.model.QrProvisioningConfig
 import com.example.data.remote.DcaProviderDirectory
 import com.example.dca.DeviceCompatibilityChecker
 import com.example.dca.DeviceControlManager
+import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.QrProvisioningGenerator
 import com.example.export.ReportExporter
 import com.example.ui.components.StatusPill
@@ -97,12 +100,16 @@ fun DeviceEnrollmentCenterScreen(
     onReleaseDevice: (CustomerRecord) -> Unit,
     onSaveDcaConfig: (DcaProviderType, String, String, Long, Long) -> Unit,
     businessContact: BusinessContactConfig = BusinessContactConfig(),
-    latestRelease: AppReleaseInfo? = null
+    latestRelease: AppReleaseInfo? = null,
+    qrProvisioningConfig: QrProvisioningConfig = QrProvisioningConfig(),
+    onSaveQrProvisioningConfig: (QrProvisioningConfig) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = rememberAppHaptic()
+    val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
     val localDpc = remember { DeviceControlManager(context).inspectLocalDpcStatus() }
-    val detectedChecksum = remember { QrProvisioningGenerator.computePackageSigningChecksum(context) }
+    val detectedSignatureChecksum = remember { QrProvisioningGenerator.computePackageSigningChecksum(context) }
+    val detectedPackageChecksum = remember { QrProvisioningGenerator.computeInstalledApkPackageChecksum(context) }
     var activeTab by remember { mutableStateOf("QR") } // QR, COMPATIBILITY, PROVIDERS, LOGS
 
     // Compatibility Checker state
@@ -111,31 +118,68 @@ fun DeviceEnrollmentCenterScreen(
     var compatModel by remember { mutableStateOf("Galaxy A15") }
     var compatAndroidText by remember { mutableStateOf("14") }
 
-    // QR Generator state (auto-synced with published App Release APK & Checksum)
+    // QR Generator state (persisted via SharedPreferences + Firestore, defaulting to GitHub release APK)
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
     var selectedCustomerId by remember(customers) { mutableStateOf(customers.firstOrNull()?.id ?: "") }
     val selectedCustomer = customers.firstOrNull { it.id == selectedCustomerId } ?: customers.firstOrNull()
-    val defaultPlaceholderUrl = "https://smartmobilefinance.pk/app/smart-finance-dpc.apk"
+    val defaultGithubUrl = QrProvisioningGenerator.DEFAULT_APK_DOWNLOAD_URL
+    val initialPersistedQr = remember {
+        if (qrProvisioningConfig.updatedAtEpochMs > 0L) qrProvisioningConfig else policyStore.readQrProvisioningConfig()
+    }
+    var hasEditedQrFields by remember { mutableStateOf(false) }
     var lastSyncedReleaseUrl by remember { mutableStateOf("") }
     var lastSyncedReleaseChecksum by remember { mutableStateOf("") }
     var apkUrl by remember {
-        mutableStateOf(latestRelease?.apkUrl?.takeIf { it.isNotBlank() } ?: defaultPlaceholderUrl)
+        mutableStateOf(
+            initialPersistedQr.apkDownloadUrl.takeIf { it.isNotBlank() }
+                ?: latestRelease?.apkUrl?.takeIf { it.isNotBlank() }
+                ?: defaultGithubUrl
+        )
     }
-    var checksumOverride by remember { mutableStateOf(latestRelease?.apkChecksum.orEmpty()) }
+    var checksumOverride by remember {
+        mutableStateOf(
+            initialPersistedQr.checksum.ifBlank { latestRelease?.apkChecksum.orEmpty() }
+        )
+    }
+    var usePackageChecksum by remember { mutableStateOf(initialPersistedQr.usePackageChecksum) }
+    var wifiSsid by remember { mutableStateOf(initialPersistedQr.wifiSsid) }
+    var wifiPass by remember { mutableStateOf(initialPersistedQr.wifiPassword) }
+
+    LaunchedEffect(qrProvisioningConfig) {
+        if (qrProvisioningConfig.updatedAtEpochMs > 0L && !hasEditedQrFields) {
+            apkUrl = qrProvisioningConfig.apkDownloadUrl.ifBlank { defaultGithubUrl }
+            checksumOverride = qrProvisioningConfig.checksum
+            usePackageChecksum = qrProvisioningConfig.usePackageChecksum
+            wifiSsid = qrProvisioningConfig.wifiSsid
+            wifiPass = qrProvisioningConfig.wifiPassword
+        }
+    }
     LaunchedEffect(latestRelease) {
-        val remoteUrl = latestRelease?.apkUrl?.trim().orEmpty()
-        if (remoteUrl.isNotBlank() && (apkUrl.isBlank() || apkUrl == defaultPlaceholderUrl || apkUrl == lastSyncedReleaseUrl)) {
-            apkUrl = remoteUrl
-            lastSyncedReleaseUrl = remoteUrl
-        }
-        val remoteChecksum = latestRelease?.apkChecksum?.trim().orEmpty()
-        if (remoteChecksum.isNotBlank() && (checksumOverride.isBlank() || checksumOverride == lastSyncedReleaseChecksum)) {
-            checksumOverride = remoteChecksum
-            lastSyncedReleaseChecksum = remoteChecksum
+        val hasSavedCustomQr = qrProvisioningConfig.updatedAtEpochMs > 0L || policyStore.readQrProvisioningConfig().updatedAtEpochMs > 0L
+        if (!hasSavedCustomQr && !hasEditedQrFields) {
+            val remoteUrl = latestRelease?.apkUrl?.trim().orEmpty()
+            if (remoteUrl.isNotBlank() && (apkUrl.isBlank() || apkUrl == defaultGithubUrl || apkUrl == lastSyncedReleaseUrl)) {
+                apkUrl = remoteUrl
+                lastSyncedReleaseUrl = remoteUrl
+            }
+            val remoteChecksum = latestRelease?.apkChecksum?.trim().orEmpty()
+            if (remoteChecksum.isNotBlank() && (checksumOverride.isBlank() || checksumOverride == lastSyncedReleaseChecksum)) {
+                checksumOverride = remoteChecksum
+                lastSyncedReleaseChecksum = remoteChecksum
+            }
         }
     }
-    var wifiSsid by remember { mutableStateOf("") }
-    var wifiPass by remember { mutableStateOf("") }
+
+    val buildCurrentQrConfig = {
+        QrProvisioningConfig(
+            apkDownloadUrl = apkUrl.trim().ifBlank { defaultGithubUrl },
+            checksum = checksumOverride.trim(),
+            usePackageChecksum = usePackageChecksum,
+            wifiSsid = wifiSsid.trim(),
+            wifiPassword = wifiPass,
+            updatedAtEpochMs = System.currentTimeMillis()
+        )
+    }
 
     // Provider Config state
     var selectedProvider by remember(dcaConfig) {
@@ -204,6 +248,7 @@ fun DeviceEnrollmentCenterScreen(
                         qrImei1,
                         apkUrl,
                         checksumOverride,
+                        usePackageChecksum,
                         wifiSsid,
                         wifiPass,
                         businessContact
@@ -216,10 +261,12 @@ fun DeviceEnrollmentCenterScreen(
                             apkDownloadUrl = apkUrl,
                             wifiSsid = wifiSsid,
                             wifiPassword = wifiPass,
-                            overrideSignatureChecksum = checksumOverride,
+                            overrideSignatureChecksum = if (!usePackageChecksum) checksumOverride else "",
                             masterPinHash = businessContact.masterPinHash,
                             shopName = businessContact.shopName,
-                            adminPhone = businessContact.ownerPhone
+                            adminPhone = businessContact.ownerPhone,
+                            overridePackageChecksum = if (usePackageChecksum) checksumOverride else "",
+                            usePackageChecksum = usePackageChecksum
                         )
                     }
                     val qrBitmap = remember(qrJson) { QrProvisioningGenerator.generateQrBitmap(qrJson, 560) }
@@ -270,6 +317,7 @@ fun DeviceEnrollmentCenterScreen(
                                     OutlinedButton(
                                         onClick = {
                                             haptic.tap()
+                                            policyStore.saveQrProvisioningConfig(buildCurrentQrConfig())
                                             ReportExporter.saveQrCodePng(context, qrBitmap, qrCustomerCode)
                                                 .onSuccess { file ->
                                                     val chooser = ReportExporter.buildShareChooserIntent(
@@ -300,7 +348,10 @@ fun DeviceEnrollmentCenterScreen(
                                 if (selectedCustomer != null) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         FilledTonalButton(
-                                            onClick = { onMarkQrGenerated(selectedCustomer) },
+                                            onClick = {
+                                                policyStore.saveQrProvisioningConfig(buildCurrentQrConfig())
+                                                onMarkQrGenerated(selectedCustomer)
+                                            },
                                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                         ) {
                                             Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -348,37 +399,124 @@ fun DeviceEnrollmentCenterScreen(
                                 }
                                 OutlinedTextField(
                                     value = apkUrl,
-                                    onValueChange = { apkUrl = it },
+                                    onValueChange = {
+                                        apkUrl = it
+                                        hasEditedQrFields = true
+                                    },
                                     label = { Text("App Download Link (HTTPS)") },
                                     supportingText = {
                                         Text(
                                             if (apkUrl.trim().startsWith("https://")) {
-                                                if (latestRelease?.apkUrl?.isNotBlank() == true) {
-                                                    "Auto-synced with published Shop App release URL."
-                                                } else {
-                                                    "Verified HTTPS link used to download the app onto the customer's phone."
-                                                }
+                                                "Permanent HTTPS link saved for zero-touch APK download."
                                             } else {
                                                 "Enter a valid https:// app download link."
                                             }
                                         )
                                     },
                                     isError = !apkUrl.trim().startsWith("https://"),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().testTag("qr_apk_url_input")
                                 )
+
+                                Text(
+                                    text = "APK Verification Checksum Mode",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = !usePackageChecksum,
+                                        onClick = {
+                                            usePackageChecksum = false
+                                            hasEditedQrFields = true
+                                        },
+                                        label = { Text("Signing Key Checksum") },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("qr_mode_signature_chip")
+                                    )
+                                    FilterChip(
+                                        selected = usePackageChecksum,
+                                        onClick = {
+                                            usePackageChecksum = true
+                                            hasEditedQrFields = true
+                                        },
+                                        label = { Text("APK Package SHA-256") },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("qr_mode_package_chip")
+                                    )
+                                }
+
                                 OutlinedTextField(
                                     value = checksumOverride,
-                                    onValueChange = { checksumOverride = it },
-                                    label = { Text("App Signing Checksum (Optional)") },
+                                    onValueChange = {
+                                        checksumOverride = it
+                                        hasEditedQrFields = true
+                                    },
+                                    label = {
+                                        Text(
+                                            if (usePackageChecksum) "APK File SHA-256 Checksum (Recommended for Release)"
+                                            else "Signing Certificate Checksum (Optional)"
+                                        )
+                                    },
                                     supportingText = {
-                                        Text("Build signature: $detectedChecksum")
+                                        val autoLabel = if (usePackageChecksum) {
+                                            if (detectedPackageChecksum.isNotBlank()) {
+                                                "Detected installed APK SHA-256: $detectedPackageChecksum (Hex/Base64 auto-normalized)"
+                                            } else {
+                                                "Paste the GitHub Release app-release.apk SHA-256 (hex or URL-safe Base64) to prevent reset."
+                                            }
+                                        } else {
+                                            "Detected signing key: $detectedSignatureChecksum (Hex/Base64 auto-normalized)"
+                                        }
+                                        Text(autoLabel)
                                     },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().testTag("qr_checksum_input")
                                 )
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(value = wifiSsid, onValueChange = { wifiSsid = it }, label = { Text("Shop Wi-Fi Name") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(value = wifiPass, onValueChange = { wifiPass = it }, label = { Text("Wi-Fi Password") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(
+                                        value = wifiSsid,
+                                        onValueChange = {
+                                            wifiSsid = it
+                                            hasEditedQrFields = true
+                                        },
+                                        label = { Text("Shop Wi-Fi Name") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).testTag("qr_wifi_ssid_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = wifiPass,
+                                        onValueChange = {
+                                            wifiPass = it
+                                            hasEditedQrFields = true
+                                        },
+                                        label = { Text("Wi-Fi Password") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).testTag("qr_wifi_password_input")
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.tap()
+                                        val cfg = buildCurrentQrConfig()
+                                        apkUrl = cfg.apkDownloadUrl
+                                        checksumOverride = cfg.checksum
+                                        wifiSsid = cfg.wifiSsid
+                                        policyStore.saveQrProvisioningConfig(cfg)
+                                        hasEditedQrFields = false
+                                        onSaveQrProvisioningConfig(cfg)
+                                        Toast.makeText(context, "QR URL & Wi-Fi settings saved.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    enabled = !isBusy && apkUrl.trim().startsWith("https://"),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("save_qr_config_btn")
+                                ) {
+                                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Save Permanent QR & Wi-Fi Settings", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

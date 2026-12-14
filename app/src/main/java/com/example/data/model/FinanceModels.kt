@@ -586,6 +586,23 @@ data class AppReleaseInfo(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class QrProvisioningConfig(
+    val apkDownloadUrl: String = DEFAULT_GITHUB_APK_URL,
+    val checksum: String = "",
+    val usePackageChecksum: Boolean = false,
+    val wifiSsid: String = "",
+    val wifiPassword: String = "",
+    val updatedByUid: String = "",
+    val updatedAtEpochMs: Long = 0L
+) {
+    companion object {
+        const val DEFAULT_GITHUB_APK_URL =
+            "https://github.com/tiktokautomation76755-png/malik-mobile-zone/releases/download/v1.0.0/app-release.apk"
+    }
+}
+
 data class PaymentReceiptSummary(
     val shopName: String,
     val customerName: String,

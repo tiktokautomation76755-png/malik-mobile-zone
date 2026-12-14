@@ -27,6 +27,7 @@ import com.example.data.model.InventoryItem
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentRecord
+import com.example.data.model.QrProvisioningConfig
 import com.example.data.model.ShopReminderSettings
 import com.example.data.remote.DcaCommandRequest
 import com.example.data.remote.DcaEnrollRequest
@@ -38,6 +39,7 @@ import com.example.data.repository.OtpDispatchResult
 import com.example.dca.DeviceCompatibilityChecker
 import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.MasterPinCrypto
+import com.example.dca.QrProvisioningGenerator
 import com.example.export.ReportExporter
 import com.example.export.StorageHealthStats
 import com.example.sms.CentralSmsGatewayService
@@ -193,6 +195,9 @@ class AdminViewModel(
     private val _latestReleaseState = MutableStateFlow<AppReleaseInfo?>(null)
     val latestReleaseState: StateFlow<AppReleaseInfo?> = _latestReleaseState.asStateFlow()
 
+    private val _qrProvisioningConfigState = MutableStateFlow(QrProvisioningConfig())
+    val qrProvisioningConfigState: StateFlow<QrProvisioningConfig> = _qrProvisioningConfigState.asStateFlow()
+
     fun clearBanner() {
         _actionBanner.value = null
     }
@@ -212,6 +217,44 @@ class AdminViewModel(
 
     fun clearLatestRegistrationResult() {
         _latestRegistrationResult.value = null
+    }
+
+    fun refreshQrProvisioningConfig(context: Context) {
+        viewModelScope.launch {
+            val appCtx = context.applicationContext
+            val policyStore = DpcLocalPolicyStore(appCtx)
+            val localConfig = policyStore.readQrProvisioningConfig()
+            _qrProvisioningConfigState.value = localConfig
+
+            val remote = repository.fetchQrProvisioningConfig()
+            if (remote != null && (localConfig.updatedAtEpochMs == 0L || remote.updatedAtEpochMs >= localConfig.updatedAtEpochMs)) {
+                policyStore.saveQrProvisioningConfig(remote)
+                _qrProvisioningConfigState.value = remote
+            }
+        }
+    }
+
+    fun saveQrProvisioningConfig(context: Context, config: QrProvisioningConfig) {
+        viewModelScope.launch {
+            val appCtx = context.applicationContext
+            val cleanConfig = config.copy(
+                apkDownloadUrl = config.apkDownloadUrl.trim().ifBlank { QrProvisioningGenerator.DEFAULT_APK_DOWNLOAD_URL },
+                checksum = config.checksum.trim(),
+                wifiSsid = config.wifiSsid.trim(),
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+            DpcLocalPolicyStore(appCtx).saveQrProvisioningConfig(cleanConfig)
+            _qrProvisioningConfigState.value = cleanConfig
+
+            _isBusy.value = true
+            val result = repository.saveQrProvisioningConfig(cleanConfig)
+            _isBusy.value = false
+            result.onSuccess {
+                _actionBanner.value = "Permanent QR URL, checksum & Wi-Fi settings saved."
+            }.onFailure { err ->
+                _actionBanner.value = "QR settings saved on this device (cloud sync skipped: ${err.localizedMessage ?: "try again"})."
+            }
+        }
     }
 
     fun refreshLatestRelease(context: Context) {

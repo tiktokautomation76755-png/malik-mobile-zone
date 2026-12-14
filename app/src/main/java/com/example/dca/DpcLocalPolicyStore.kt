@@ -7,6 +7,7 @@ import com.example.data.model.CustomerRecord
 import com.example.data.model.DeviceLockStatus
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
+import com.example.data.model.QrProvisioningConfig
 import com.example.data.model.ShopReminderSettings
 import com.example.data.model.UserRole
 import java.security.MessageDigest
@@ -323,6 +324,33 @@ class DpcLocalPolicyStore(context: Context) {
             .commit()
     }
 
+    fun readQrProvisioningConfig(): QrProvisioningConfig {
+        val savedUrl = prefs.getString(KEY_QR_APK_URL, "").orEmpty().trim()
+        return QrProvisioningConfig(
+            apkDownloadUrl = savedUrl.ifBlank { QrProvisioningConfig.DEFAULT_GITHUB_APK_URL },
+            checksum = prefs.getString(KEY_QR_CHECKSUM, "").orEmpty(),
+            usePackageChecksum = prefs.getBoolean(KEY_QR_USE_PACKAGE_CHECKSUM, false),
+            wifiSsid = prefs.getString(KEY_QR_WIFI_SSID, "").orEmpty(),
+            wifiPassword = prefs.getString(KEY_QR_WIFI_PASS, "").orEmpty(),
+            updatedByUid = prefs.getString(KEY_QR_UPDATED_BY_UID, "").orEmpty(),
+            updatedAtEpochMs = prefs.getLong(KEY_QR_UPDATED_AT, 0L)
+        )
+    }
+
+    fun saveQrProvisioningConfig(config: QrProvisioningConfig) {
+        val cleanUrl = config.apkDownloadUrl.trim().ifBlank { QrProvisioningConfig.DEFAULT_GITHUB_APK_URL }
+        val updatedAt = if (config.updatedAtEpochMs > 0L) config.updatedAtEpochMs else System.currentTimeMillis()
+        prefs.edit()
+            .putString(KEY_QR_APK_URL, cleanUrl)
+            .putString(KEY_QR_CHECKSUM, config.checksum.trim())
+            .putBoolean(KEY_QR_USE_PACKAGE_CHECKSUM, config.usePackageChecksum)
+            .putString(KEY_QR_WIFI_SSID, config.wifiSsid.trim())
+            .putString(KEY_QR_WIFI_PASS, config.wifiPassword)
+            .putString(KEY_QR_UPDATED_BY_UID, config.updatedByUid.trim())
+            .putLong(KEY_QR_UPDATED_AT, updatedAt)
+            .commit()
+    }
+
     fun markAlertSentToday(dedupeKey: String): Boolean {
         val todayStamp = android.text.format.DateFormat.format("yyyyMMdd", System.currentTimeMillis()).toString()
         val storedDay = prefs.getString(KEY_NOTIF_DAY, "")
@@ -379,6 +407,13 @@ class DpcLocalPolicyStore(context: Context) {
         private const val KEY_REMIND_DAYS_BEFORE = "remind_days_before"
         private const val KEY_REMIND_ON_DUE_DATE = "remind_on_due_date"
         private const val KEY_REMIND_ON_OVERDUE = "remind_on_overdue"
+        private const val KEY_QR_APK_URL = "qr_apk_url"
+        private const val KEY_QR_CHECKSUM = "qr_checksum"
+        private const val KEY_QR_USE_PACKAGE_CHECKSUM = "qr_use_package_checksum"
+        private const val KEY_QR_WIFI_SSID = "qr_wifi_ssid"
+        private const val KEY_QR_WIFI_PASS = "qr_wifi_pass"
+        private const val KEY_QR_UPDATED_BY_UID = "qr_updated_by_uid"
+        private const val KEY_QR_UPDATED_AT = "qr_updated_at_ms"
 
         fun buildOfflineLockMessage(
             shopName: String,

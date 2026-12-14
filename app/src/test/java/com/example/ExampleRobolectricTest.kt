@@ -107,25 +107,51 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `QrProvisioningGenerator produces valid Android Enterprise JSON and ZXing QR bitmap`() {
+    fun `QrProvisioningGenerator produces valid Android Enterprise JSON, URL-safe checksums, package checksum mode, and ZXing QR bitmap`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val payloadJson = QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
             context = context,
             customerId = "cust_101",
             customerCode = "SMF-2026-1001",
             imei1 = "352073063322343",
-            apkDownloadUrl = "https://smartmobilefinance.pk/dpc.apk",
+            apkDownloadUrl = "",
             wifiSsid = "ShopWiFi",
             wifiPassword = "secret123"
         )
         val parsed = JSONObject(payloadJson)
         assertTrue(parsed.getString("android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME").contains("SmartFinanceDeviceAdminReceiver"))
-        assertEquals("https://smartmobilefinance.pk/dpc.apk", parsed.getString("android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"))
+        assertEquals(
+            "https://github.com/tiktokautomation76755-png/malik-mobile-zone/releases/download/v1.0.0/app-release.apk",
+            parsed.getString("android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION")
+        )
+        assertTrue(parsed.getBoolean("android.app.extra.PROVISIONING_SKIP_ENCRYPTION"))
+        assertTrue(parsed.getBoolean("android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED"))
         assertEquals("Asia/Karachi", parsed.getString("android.app.extra.PROVISIONING_TIME_ZONE"))
         assertEquals("ShopWiFi", parsed.getString("android.app.extra.PROVISIONING_WIFI_SSID"))
         val extras = parsed.getJSONObject("android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE")
         assertEquals("SMF-2026-1001", extras.getString("customerCode"))
         assertEquals("352073063322343", extras.getString("imei1"))
+
+        // Verify colon-separated hex SHA-256 normalizes into URL-safe Base64 without padding and package checksum omits conflicting signature checksum
+        val sampleHex = "SHA256:00:01:02:03:04:05:06:07:08:09:0a:0b:0c:0d:0e:0f:10:11:12:13:14:15:16:17:18:19:1a:1b:1c:1d:1e:1f"
+        val expectedUrlSafe = QrProvisioningGenerator.normalizeChecksumToUrlSafeBase64(sampleHex)
+        assertFalse(expectedUrlSafe.contains("="))
+        assertFalse(expectedUrlSafe.contains("+"))
+        assertFalse(expectedUrlSafe.contains("/"))
+
+        val packageModeJson = QrProvisioningGenerator.buildAndroidEnterpriseProvisioningJson(
+            context = context,
+            customerId = "cust_102",
+            customerCode = "SMF-2026-1002",
+            imei1 = "352073063322342",
+            apkDownloadUrl = "https://github.com/tiktokautomation76755-png/malik-mobile-zone/releases/download/v1.0.0/app-release.apk",
+            overridePackageChecksum = sampleHex,
+            usePackageChecksum = true
+        )
+        val parsedPkg = JSONObject(packageModeJson)
+        assertEquals(expectedUrlSafe, parsedPkg.getString("android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM"))
+        assertFalse(parsedPkg.has("android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"))
+        assertTrue(parsedPkg.getBoolean("android.app.extra.PROVISIONING_SKIP_ENCRYPTION"))
 
         val qrBitmap = QrProvisioningGenerator.generateQrBitmap(payloadJson, 320)
         assertNotNull(qrBitmap)
@@ -1162,7 +1188,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `DeviceEnrollmentCenterScreen renders QR code and Share Save button even with empty customer list`() {
+    fun `DeviceEnrollmentCenterScreen renders QR code, defaults to GitHub APK URL, and persists QR and Wi-Fi settings`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var savedQrConfig: com.example.data.model.QrProvisioningConfig? = null
+
         composeRule.setContent {
             SmartMobileFinanceTheme {
                 DeviceEnrollmentCenterScreen(
@@ -1175,7 +1204,8 @@ class ExampleRobolectricTest {
                     onLockDevice = { _, _ -> },
                     onUnlockDevice = { _, _ -> },
                     onReleaseDevice = {},
-                    onSaveDcaConfig = { _, _, _, _, _ -> }
+                    onSaveDcaConfig = { _, _, _, _, _ -> },
+                    onSaveQrProvisioningConfig = { savedQrConfig = it }
                 )
             }
         }
@@ -1183,6 +1213,31 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("device_owner_qr_image").assertIsDisplayed()
         composeRule.onNodeWithTag("share_save_qr_btn").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("qr_mode_package_chip").performScrollTo().performClick()
+        composeRule.onNodeWithTag("qr_checksum_input").performScrollTo().performTextInput("AbCdEf123456")
+        composeRule.onNodeWithTag("qr_wifi_ssid_input").performScrollTo().performTextInput("MalikShop5G")
+        composeRule.onNodeWithTag("qr_wifi_password_input").performScrollTo().performTextInput("ShopPass99")
+        composeRule.onNodeWithTag("save_qr_config_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val captured = savedQrConfig
+        assertNotNull(captured)
+        captured!!
+        assertEquals(
+            "https://github.com/tiktokautomation76755-png/malik-mobile-zone/releases/download/v1.0.0/app-release.apk",
+            captured.apkDownloadUrl
+        )
+        assertTrue(captured.usePackageChecksum)
+        assertEquals("AbCdEf123456", captured.checksum)
+        assertEquals("MalikShop5G", captured.wifiSsid)
+        assertEquals("ShopPass99", captured.wifiPassword)
+
+        val reloaded = DpcLocalPolicyStore(context).readQrProvisioningConfig()
+        assertEquals(captured.apkDownloadUrl, reloaded.apkDownloadUrl)
+        assertEquals("MalikShop5G", reloaded.wifiSsid)
+        assertEquals("ShopPass99", reloaded.wifiPassword)
+        assertTrue(reloaded.usePackageChecksum)
     }
 
     @Test
