@@ -30,12 +30,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventRepeat
@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Smartphone
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -91,6 +90,7 @@ import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
+import com.example.data.model.ShopkeeperProfile
 import com.example.export.StorageHealthStats
 import com.example.ui.components.GpsCoordinateRadarCard
 import com.example.ui.components.KpiStatCard
@@ -141,12 +141,11 @@ fun AdminDashboardScreen(
     onToggleDeviceLock: (CustomerRecord, Boolean) -> Unit = { _, _ -> },
     onActionMessage: (String) -> Unit = {},
     onOpenQuickCreateCustomer: () -> Unit = {},
-    onOpenReleaseManager: () -> Unit = {},
     expensesState: UiState<List<ExpenseRecord>> = UiState.Success(emptyList()),
     onOpenInventory: () -> Unit = {},
     onOpenExpenses: () -> Unit = {},
     onOpenEmiCalculator: () -> Unit = {},
-    isMasterAppOwner: Boolean = false,
+    shopkeeperProfile: ShopkeeperProfile? = null,
     onRecordQuickPayment: (CustomerRecord, Long, Long, PaymentMethod, String, String, Boolean, Uri?) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
@@ -185,6 +184,15 @@ fun AdminDashboardScreen(
                     !it.archived && it.remainingBalancePkr > 0L &&
                         (it.financingStatus == FinancingStatus.OVERDUE.name ||
                             InstallmentCalculator.computeOverdueStatus(it, now).first == FinancingStatus.OVERDUE)
+                }
+            }
+            val overdueTotalPkr = remember(overdueCustomers) {
+                overdueCustomers.sumOf {
+                    when {
+                        it.overdueAmountPkr > 0L -> it.overdueAmountPkr
+                        it.monthlyInstallmentPkr > 0L -> minOf(it.monthlyInstallmentPkr, it.remainingBalancePkr)
+                        else -> it.remainingBalancePkr
+                    }
                 }
             }
             val collectionRatio = remember(m.totalSalesRevenuePkr, m.totalPaymentsReceivedPkr) {
@@ -402,6 +410,150 @@ fun AdminDashboardScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text("QR Lock", maxLines = 1)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Simple 2x2 Shop Financial Summary (Receivable, Collected, Overdue, Expenses)
+                item(key = "home_2x2_summary_grid", contentType = "summary_grid") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_home_summary_grid"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            KpiStatCard(
+                                title = "Receivable",
+                                value = InstallmentCalculator.formatPkr(m.totalRemainingBalancePkr),
+                                subtitle = "${m.totalMobileSalesCount} active plans",
+                                accentColor = RoyalCobaltBlue,
+                                icon = Icons.Default.AccountBalanceWallet,
+                                modifier = Modifier.weight(1f).testTag("home_summary_receivable")
+                            )
+                            KpiStatCard(
+                                title = "Collected",
+                                value = InstallmentCalculator.formatPkr(m.totalPaymentsReceivedPkr),
+                                subtitle = "$animatedRecoveryPct% recovery",
+                                accentColor = TealEmerald,
+                                icon = Icons.Default.Payments,
+                                modifier = Modifier.weight(1f).testTag("home_summary_collected")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            KpiStatCard(
+                                title = "Overdue",
+                                value = InstallmentCalculator.formatPkr(overdueTotalPkr),
+                                subtitle = "${overdueCustomers.size} late accounts",
+                                accentColor = StatusCrimsonAlert,
+                                icon = Icons.Default.Warning,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { quickFilter = "OVERDUE" }
+                                    .testTag("home_summary_overdue")
+                            )
+                            KpiStatCard(
+                                title = "Expenses",
+                                value = InstallmentCalculator.formatPkr(profitSummary.totalExpensesPkr),
+                                subtitle = "Shop expenses",
+                                accentColor = CobaltBrightBlue,
+                                icon = Icons.Default.TrendingUp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpenExpenses() }
+                                    .testTag("home_summary_expenses")
+                            )
+                        }
+                    }
+                }
+
+                // Shopkeeper Billing / Token / Monthly Subscription Card
+                shopkeeperProfile?.let { profile ->
+                    item(key = "shopkeeper_plan_status_card", contentType = "plan_status") {
+                        LuxuryGlassCard(
+                            cornerRadius = 20.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    haptic.tap()
+                                    onOpenAdminSettings()
+                                }
+                                .subtlePressScale()
+                                .testTag("shopkeeper_plan_status_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        color = if (profile.hasRemainingQuota()) {
+                                            TealEmerald.copy(alpha = 0.14f)
+                                        } else {
+                                            StatusCrimsonAlert.copy(alpha = 0.14f)
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.size(42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.CreditCard,
+                                                contentDescription = "Shopkeeper Plan Status",
+                                                tint = if (profile.hasRemainingQuota()) TealEmerald else StatusCrimsonAlert
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = if (profile.isMonthlyMode) "Monthly Plan" else "Token Balance",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = profile.billingSummaryText(),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = NeoBankSansFontFamily,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = if (profile.hasRemainingQuota()) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                StatusCrimsonAlert
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                StatusPill(
+                                    label = if (profile.isBlocked) {
+                                        "BLOCKED"
+                                    } else if (profile.hasRemainingQuota()) {
+                                        "ACTIVE"
+                                    } else {
+                                        "TOP UP"
+                                    },
+                                    color = if (!profile.isBlocked && profile.hasRemainingQuota()) {
+                                        StatusVerifiedGreen
+                                    } else {
+                                        StatusCrimsonAlert
+                                    }
+                                )
                             }
                         }
                     }
@@ -832,71 +984,6 @@ fun AdminDashboardScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Exclusive Master App Owner OTA Release Manager Entry (hidden from all other users)
-                if (isMasterAppOwner) {
-                    item(key = "ota_release_manager_entry", contentType = "entry_card") {
-                        LuxuryGlassCard(
-                            cornerRadius = 18.dp,
-                            borderColor = neoBankBorderColor(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    haptic.tap()
-                                    onOpenReleaseManager()
-                                }
-                                .subtlePressScale()
-                                .testTag("dashboard_release_manager_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.size(42.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.SystemUpdate,
-                                                contentDescription = "App Updates and Release Manager",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = "App Updates & Release Manager",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Publish signed APK or Play Store update for all users",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Open Release Manager",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
                             }
                         }
                     }
@@ -1380,11 +1467,15 @@ fun AdminDashboardScreen(
                                         Spacer(Modifier.width(4.dp))
                                         Text("Call", maxLines = 1)
                                     }
+                                    val isReleasedOrPaidOff = customer.remainingBalancePkr <= 0L ||
+                                        customer.financingStatus == FinancingStatus.COMPLETED.name ||
+                                        customer.deviceLockStatus == DeviceLockStatus.RELEASED.name
                                     Button(
                                         onClick = {
                                             haptic.heavyAction()
                                             onToggleDeviceLock(customer, !isLocked)
                                         },
+                                        enabled = isLocked || !isReleasedOrPaidOff,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (isLocked) StatusVerifiedGreen else StatusCrimsonAlert
                                         ),
@@ -1396,7 +1487,14 @@ fun AdminDashboardScreen(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (isLocked) "Unlock" else "Lock", maxLines = 1)
+                                        Text(
+                                            text = when {
+                                                isLocked -> "Unlock"
+                                                isReleasedOrPaidOff -> "Released"
+                                                else -> "Lock"
+                                            },
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }

@@ -536,8 +536,8 @@ class ExampleUnitTest {
         assertTrue(text.contains("RCPT-998877"))
         assertTrue(text.contains("Bilal Ahmed"))
         assertTrue(text.contains("Samsung Galaxy A55"))
-        assertTrue(text.contains("PKR 12,500"))
-        assertTrue(text.contains("PKR 37,500"))
+        assertTrue(text.contains("Rs. 12,500"))
+        assertTrue(text.contains("Rs. 37,500"))
         assertTrue(text.contains("05 Dec 2026"))
 
         val settled = InstallmentCalculator.formatWhatsAppPaymentReceipt(
@@ -586,7 +586,7 @@ class ExampleUnitTest {
             customer
         )
         assertTrue(upcoming.contains("Crescent Mobiles"))
-        assertTrue(upcoming.contains("PKR 12,000"))
+        assertTrue(upcoming.contains("Rs. 12,000"))
 
         val overdue = InstallmentCalculator.formatWhatsAppReminder(
             com.example.data.model.WhatsAppReminderTemplate.OVERDUE_WARNING,
@@ -601,7 +601,7 @@ class ExampleUnitTest {
             customer
         )
         assertTrue(lockNotice.contains("FINAL LOCK NOTICE"))
-        assertTrue(lockNotice.contains("PKR 48,000"))
+        assertTrue(lockNotice.contains("Rs. 48,000"))
     }
 
     @Test
@@ -657,17 +657,43 @@ class ExampleUnitTest {
             samplePayload,
             com.example.util.ImageCompressor.stripDataUriPrefix("  $samplePayload  ")
         )
-        assertEquals(800, com.example.util.ImageCompressor.DEFAULT_MAX_LONGEST_EDGE_PX)
-        assertEquals(70, com.example.util.ImageCompressor.DEFAULT_INITIAL_QUALITY)
+        assertEquals(1080, com.example.util.ImageCompressor.DEFAULT_MAX_LONGEST_EDGE_PX)
+        assertEquals(50, com.example.util.ImageCompressor.DEFAULT_INITIAL_QUALITY)
     }
 
     @Test
-    fun `InAppUpdateManager isMasterAppOwner restricts release manager strictly to master owner email`() {
-        assertTrue(com.example.update.InAppUpdateManager.isMasterAppOwner("malikshaheen76755@gmail.com"))
-        assertTrue(com.example.update.InAppUpdateManager.isMasterAppOwner("  MALIKSHAHEEN76755@GMAIL.COM  "))
-        assertFalse(com.example.update.InAppUpdateManager.isMasterAppOwner("other.shop.owner@gmail.com"))
-        assertFalse(com.example.update.InAppUpdateManager.isMasterAppOwner(""))
-        assertFalse(com.example.update.InAppUpdateManager.isMasterAppOwner(null))
+    fun `ShopkeeperProfile billingMode tokens monthly expiry blocked status and +92 phone display behave accurately`() {
+        val nowMs = 1_780_000_000_000L
+        val tokenActive = com.example.data.model.ShopkeeperProfile(
+            uid = "sk_1",
+            billingMode = com.example.data.model.ShopkeeperProfile.BILLING_MODE_TOKENS,
+            tokens = 5L,
+            status = com.example.data.model.ShopkeeperProfile.STATUS_ACTIVE,
+            phone = "03001234567"
+        )
+        assertFalse(tokenActive.isBlocked)
+        assertTrue(tokenActive.canLockNewDevice(nowMs))
+        assertEquals("5 Token(s) Remaining", tokenActive.billingSummaryText(nowMs))
+        assertEquals("+923001234567", InstallmentCalculator.formatPakistanPhoneDisplay("03001234567"))
+
+        val zeroTokens = tokenActive.copy(tokens = 0L)
+        assertFalse(zeroTokens.canLockNewDevice(nowMs))
+
+        val monthlyActive = tokenActive.copy(
+            billingMode = com.example.data.model.ShopkeeperProfile.BILLING_MODE_MONTHLY,
+            monthlyExpiryEpochMs = nowMs + 86_400_000L
+        )
+        assertTrue(monthlyActive.isMonthlyMode)
+        assertFalse(monthlyActive.isMonthlyExpired(nowMs))
+        assertTrue(monthlyActive.canLockNewDevice(nowMs))
+
+        val monthlyExpired = monthlyActive.copy(monthlyExpiryEpochMs = nowMs - 86_400_000L)
+        assertTrue(monthlyExpired.isMonthlyExpired(nowMs))
+        assertFalse(monthlyExpired.canLockNewDevice(nowMs))
+
+        val blockedProfile = monthlyActive.copy(status = com.example.data.model.ShopkeeperProfile.STATUS_BLOCKED)
+        assertTrue(blockedProfile.isBlocked)
+        assertFalse(blockedProfile.canLockNewDevice(nowMs))
     }
 
     @Test

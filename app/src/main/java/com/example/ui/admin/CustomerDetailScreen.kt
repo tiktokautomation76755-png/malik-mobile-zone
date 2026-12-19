@@ -200,6 +200,7 @@ fun CustomerDetailScreen(
     var showCorrectDialog by remember { mutableStateOf<PaymentRecord?>(null) }
     var previewKycDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingKycDocType by remember { mutableStateOf(CustomerDocType.CUSTOMER_PHOTO) }
+    var showReleaseConfirmDialog by remember { mutableStateOf(false) }
 
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -715,12 +716,15 @@ fun CustomerDetailScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Enroll", maxLines = 1)
                         }
+                        val lockAllowed = customer.deviceLockStatus != DeviceLockStatus.RELEASED.name &&
+                            customer.financingStatus != FinancingStatus.COMPLETED.name &&
+                            customer.remainingBalancePkr > 0L
                         Button(
                             onClick = {
                                 haptic.heavyAction()
                                 onLockDevice("Overdue installment beyond grace period")
                             },
-                            enabled = !isBusy && customer.deviceLockStatus != DeviceLockStatus.RELEASED.name,
+                            enabled = !isBusy && lockAllowed,
                             colors = ButtonDefaults.buttonColors(containerColor = StatusCrimsonAlert),
                             modifier = Modifier.height(48.dp).testTag("detail_lock_btn")
                         ) {
@@ -746,13 +750,43 @@ fun CustomerDetailScreen(
                         Button(
                             onClick = {
                                 haptic.heavyAction()
-                                onReleaseDevice()
+                                showReleaseConfirmDialog = true
                             },
                             enabled = !isBusy && customer.deviceLockStatus != DeviceLockStatus.RELEASED.name,
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("detail_release_btn")
                         ) {
-                            Text("RELEASE DEVICE (Remove Management Restrictions)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Clear & Release Device", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                    if (showReleaseConfirmDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showReleaseConfirmDialog = false },
+                            modifier = Modifier.testTag("release_delete_confirm_dialog"),
+                            title = { Text("Clear & Release Device", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Text("Release phone & permanently delete customer photos/records to free storage?")
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        showReleaseConfirmDialog = false
+                                        onReleaseDevice()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = StatusCrimsonAlert),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("release_delete_confirm_btn")
+                                ) {
+                                    Text("Release & Delete", maxLines = 1)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { showReleaseConfirmDialog = false },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("release_delete_cancel_btn")
+                                ) {
+                                    Text("Cancel", maxLines = 1)
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -1012,7 +1046,9 @@ fun CustomerDetailScreen(
                                                     paidAmountPkr = p.amountPkr,
                                                     remainingBalancePkr = customer.remainingBalancePkr,
                                                     nextDueEpochMs = customer.nextPaymentDateEpochMs,
-                                                    receiptNumber = p.receiptNumber
+                                                    receiptNumber = p.receiptNumber,
+                                                    methodLabel = p.resolvedMethod().label,
+                                                    paidAtEpochMs = p.paidAtEpochMs
                                                 )
                                             )
                                             launchActivitySafely(
@@ -1362,7 +1398,7 @@ fun CustomerDetailScreen(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = { Text("Corrected Amount (PKR)") },
+                        label = { Text("Corrected Amount (Rs.)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
                     OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Audit Reason *") })
@@ -1578,7 +1614,7 @@ private fun EditInstallmentPlanDialog(
                 OutlinedTextField(
                     value = overrideMonthlyText,
                     onValueChange = { overrideMonthlyText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Custom Monthly PKR (Blank = auto-calculate)") },
+                    label = { Text("Custom Monthly Rs. (Blank = auto-calculate)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("plan_monthly_override_input")
@@ -1777,7 +1813,7 @@ private fun DetailLine(label: String, value: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RecordPaymentDialog(
     defaultAmount: Long,
@@ -1847,7 +1883,7 @@ fun RecordPaymentDialog(
                         amountText = it.filter { ch -> ch.isDigit() }
                         errorMsg = null
                     },
-                    label = { Text("Amount (PKR)") },
+                    label = { Text("Amount (Rs.)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1862,7 +1898,7 @@ fun RecordPaymentDialog(
                 OutlinedTextField(
                     value = lateFeeText,
                     onValueChange = { lateFeeText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Late Fee / Penalty (PKR, Optional)") },
+                    label = { Text("Late Fee / Penalty (Rs., Optional)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("payment_late_fee_input")
@@ -1879,12 +1915,16 @@ fun RecordPaymentDialog(
                     Spacer(Modifier.width(4.dp))
                     Text("Partial Payment (reduces balance without advancing due date)", style = MaterialTheme.typography.bodySmall)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     PaymentMethod.entries.forEach { m ->
                         FilterChip(
                             selected = method == m,
                             onClick = { method = m },
-                            label = { Text(m.name.take(6)) }
+                            label = { Text(m.shortLabel, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
                 }
@@ -1992,7 +2032,7 @@ private fun AddUdhaarChargeDialog(
                         amountText = it.filter(Char::isDigit)
                         errorMsg = null
                     },
-                    label = { Text("Charge Amount (PKR) *") },
+                    label = { Text("Charge Amount (Rs.) *") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("udhaar_amount_input")

@@ -1,8 +1,10 @@
 package com.example.ui.admin
 
 import android.Manifest
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,27 +27,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ContactPhone
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,15 +75,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AdminUser
 import com.example.data.model.BusinessContactConfig
+import com.example.data.model.InstallmentCalculator
 import com.example.data.model.ShopReminderSettings
-import com.example.data.repository.FinanceRepository
+import com.example.data.model.ShopkeeperProfile
 import com.example.dca.DpcLocalPolicyStore
+import com.example.ui.components.ShopLogoBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.StatusAmberDue
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
-import com.example.update.InAppUpdateManager
 import com.example.util.SimSmsHelper
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -98,8 +100,6 @@ fun AdminSettingsScreen(
     onSaveOwnProfile: (uid: String, displayName: String, email: String) -> Unit,
     onSaveBusinessContact: (BusinessContactConfig) -> Unit,
     onSaveMasterPin: (String) -> Unit = {},
-    onSaveStaffAdmin: (targetUid: String, email: String, displayName: String, role: String) -> Unit,
-    onRevokeStaffAdmin: (AdminUser) -> Unit,
     onOpenContactPreview: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenAuditLogs: () -> Unit,
@@ -107,24 +107,26 @@ fun AdminSettingsScreen(
     onSignOut: () -> Unit = {},
     shopReminderSettings: ShopReminderSettings? = null,
     onSaveShopReminderSettings: (ShopReminderSettings) -> Unit = {},
-    isCentralSmsGatewayActive: Boolean = false,
-    onToggleCentralSmsGateway: (Boolean) -> Boolean = { false }
+    shopkeeperProfile: ShopkeeperProfile? = null,
+    supportPhone: String = "",
+    onSaveShopLogo: (Uri) -> Unit = {},
+    onClearShopLogo: () -> Unit = {},
+    onSaveCollectors: (List<String>) -> Unit = {},
+    onCreateStaffAccount: (displayName: String, email: String, password: String) -> Unit = { _, _, _ -> },
+    onRevokeStaffAccount: (AdminUser) -> Unit = {}
 ) {
     val admins = (adminsState as? UiState.Success)?.data ?: emptyList()
     val currentAdmin = admins.firstOrNull {
         (currentAdminUid.isNotBlank() && it.uid == currentAdminUid) ||
             (currentAdminEmail.isNotBlank() && it.email.equals(currentAdminEmail, ignoreCase = true))
     }
-    val isBootstrappedOwner = currentAdminEmail.equals(FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
-    val effectiveRole = when {
-        isBootstrappedOwner -> "OWNER"
-        currentAdmin != null -> currentAdmin.role
-        else -> "STAFF"
-    }
-    val isOwnerRole = effectiveRole == "OWNER" || isBootstrappedOwner
 
-    var profileName by remember(currentAdmin?.displayName) {
-        mutableStateOf(currentAdmin?.displayName?.ifBlank { "Business Owner" } ?: "Business Owner")
+    var profileName by remember(currentAdmin?.displayName, shopkeeperProfile?.displayName) {
+        mutableStateOf(
+            shopkeeperProfile?.displayName?.ifBlank { null }
+                ?: currentAdmin?.displayName?.ifBlank { null }
+                ?: "Shopkeeper"
+        )
     }
     var profileError by remember { mutableStateOf<String?>(null) }
 
@@ -171,36 +173,44 @@ fun AdminSettingsScreen(
         mutableStateOf(initialReminderSettings.remindOnOverdue)
     }
 
-    val isMasterAppOwner = remember(currentAdminEmail) {
-        InAppUpdateManager.isMasterAppOwner(currentAdminEmail)
-    }
-    var centralGatewayActive by remember(isCentralSmsGatewayActive) {
-        mutableStateOf(isCentralSmsGatewayActive)
-    }
-    var pendingSmsAction by remember { mutableStateOf<String?>(null) }
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        when (pendingSmsAction) {
-            "SIM_REMINDER" -> {
-                autoSimReminders = granted
-            }
-            "MASTER_GATEWAY" -> {
-                centralGatewayActive = if (granted) onToggleCentralSmsGateway(true) else false
-            }
-        }
-        pendingSmsAction = null
+        autoSimReminders = granted
     }
 
-    var showAddStaffDialog by remember { mutableStateOf(false) }
-    var revokeTarget by remember { mutableStateOf<AdminUser?>(null) }
+    val logoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSaveShopLogo(uri)
+        }
+    }
+
+    var collectorInput by remember { mutableStateOf("") }
+    var collectorsList by remember(businessContact.collectors) {
+        mutableStateOf(businessContact.collectors)
+    }
+
+    var staffName by remember { mutableStateOf("") }
+    var staffEmail by remember { mutableStateOf("") }
+    var staffPassword by remember { mutableStateOf("") }
+    var staffError by remember { mutableStateOf<String?>(null) }
+
+    val isOwnerAccount = currentAdmin == null || !currentAdmin.role.equals("STAFF", ignoreCase = true)
+    val staffMembers = remember(admins, currentAdminUid) {
+        admins.filter {
+            it.role.equals("STAFF", ignoreCase = true) &&
+                (currentAdminUid.isBlank() || it.uid != currentAdminUid)
+        }
+    }
 
     BackHandler(onBack = onBack)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Admin Profile & Settings", fontWeight = FontWeight.Bold) },
+                title = { Text("Shopkeeper Profile & Settings", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -221,9 +231,98 @@ fun AdminSettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Admin Profile Card
+            // 0. Shopkeeper Plan & Billing Card
+            shopkeeperProfile?.let { profile ->
+                item(key = "settings_shopkeeper_billing", contentType = "settings_card") {
+                    LuxuryGlassCard(
+                        cornerRadius = 20.dp,
+                        modifier = Modifier.testTag("shopkeeper_billing_card")
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.CreditCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Shopkeeper Plan & Billing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                StatusPill(
+                                    label = if (profile.isBlocked) "BLOCKED" else "ACTIVE",
+                                    color = if (profile.isBlocked) StatusCrimsonAlert else StatusVerifiedGreen
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = "Billing Mode",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = if (profile.isMonthlyMode) "Monthly Plan" else "Tokens Plan",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = if (profile.hasRemainingQuota()) {
+                                        StatusVerifiedGreen.copy(alpha = 0.12f)
+                                    } else {
+                                        StatusCrimsonAlert.copy(alpha = 0.12f)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = if (profile.isMonthlyMode) "Monthly Expiry" else "Remaining Tokens",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = if (profile.isMonthlyMode) {
+                                                profile.formattedMonthlyExpiry().ifBlank { "Active" }
+                                            } else {
+                                                "${profile.tokens} Tokens"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = NeoBankSansFontFamily,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (profile.hasRemainingQuota()) StatusVerifiedGreen else StatusCrimsonAlert
+                                        )
+                                    }
+                                }
+                            }
+                            val formattedSupport = InstallmentCalculator.formatPakistanPhoneDisplay(supportPhone)
+                            if (formattedSupport.isNotBlank()) {
+                                Text(
+                                    text = "Top-Up & Support Helpline: $formattedSupport",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1. Shopkeeper Profile Card
             item(key = "settings_admin_profile", contentType = "settings_card") {
-                LuxuryGlassCard(cornerRadius = 18.dp) {
+                LuxuryGlassCard(cornerRadius = 20.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -231,17 +330,17 @@ fun AdminSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Admin Profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("Shopkeeper Profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
-                            StatusPill(effectiveRole, if (isOwnerRole) StatusVerifiedGreen else StatusAmberDue)
+                            StatusPill("SHOPKEEPER", StatusVerifiedGreen)
                         }
-                        Text("Signed-in Email: ${currentAdminEmail.ifBlank { "Shop Administrator" }}", style = MaterialTheme.typography.bodyMedium)
+                        Text("Signed-in Email: ${currentAdminEmail.ifBlank { "Shopkeeper Account" }}", style = MaterialTheme.typography.bodyMedium)
                         OutlinedTextField(
                             value = profileName,
                             onValueChange = { profileName = it },
-                            label = { Text("Admin Display Name *") },
+                            label = { Text("Shopkeeper Display Name *") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("admin_profile_name_input")
                         )
@@ -269,6 +368,78 @@ fun AdminSettingsScreen(
                 }
             }
 
+            // 1b. Shop Logo & Branding
+            item(key = "settings_shop_logo", contentType = "settings_card") {
+                LuxuryGlassCard(
+                    cornerRadius = 20.dp,
+                    modifier = Modifier.testTag("settings_shop_logo_card")
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Shop Logo & Branding", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ShopLogoBadge(
+                                logoBase64 = businessContact.shopLogoBase64,
+                                contentDescription = "Shop Logo",
+                                size = 56.dp,
+                                cornerRadius = 14.dp
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (businessContact.shopLogoBase64.isNotBlank()) "Custom logo active" else "No logo uploaded",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Shown on Lock Screen, Customer Portal & shop header.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    logoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_shop_logo_upload_btn")
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (businessContact.shopLogoBase64.isNotBlank()) "Change Logo" else "Upload Logo",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (businessContact.shopLogoBase64.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = onClearShopLogo,
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusCrimsonAlert),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_shop_logo_clear_btn")
+                                ) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Remove", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 2. Contact Us & Official Payment Accounts Management
             item(key = "settings_business_contact", contentType = "settings_card") {
                 LuxuryGlassCard(cornerRadius = 18.dp) {
@@ -288,7 +459,7 @@ fun AdminSettingsScreen(
                             }
                         }
                         Text(
-                            "Changes saved here sync in real time to both Admin and Customer Contact Us & Installment Payment screens.",
+                            "Changes saved here sync in real time to both Shopkeeper and Customer Contact Us & Installment Payment screens.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -451,9 +622,9 @@ fun AdminSettingsScreen(
                             Icon(Icons.Default.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(10.dp))
                             Column {
-                                Text("Biometric Shop Owner Lock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("Biometric Shopkeeper Lock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "Require Fingerprint / Face / Device PIN to open the Shop Owner dashboard on launch.",
+                                    "Require Fingerprint / Face / Device PIN to open the Shopkeeper dashboard on launch.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -488,10 +659,10 @@ fun AdminSettingsScreen(
                 }
             }
 
-            // 2b. Admin Master Security PIN (Device Owner & Offline Lock Bypass)
+            // 2b. Shopkeeper Master Security PIN (Device Owner & Offline Lock Bypass)
             item(key = "settings_master_pin", contentType = "settings_card") {
                 val hasPin = businessContact.masterPinHash.contains('$')
-                LuxuryGlassCard(cornerRadius = 18.dp) {
+                LuxuryGlassCard(cornerRadius = 20.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -501,7 +672,7 @@ fun AdminSettingsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Admin Master Security PIN", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("Shopkeeper Master Security PIN", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             StatusPill(
                                 label = if (hasPin) "CONFIGURED" else "NOT SET",
@@ -509,7 +680,7 @@ fun AdminSettingsScreen(
                             )
                         }
                         Text(
-                            "Required to unlock overdue customer phones offline or release protection once remaining balance reaches PKR 0.",
+                            "Required to unlock overdue customer phones offline or release protection once remaining balance reaches Rs. 0.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -622,7 +793,6 @@ fun AdminSettingsScreen(
                                 checked = autoSimReminders,
                                 onCheckedChange = { enabled ->
                                     if (enabled && !SimSmsHelper.hasSendSmsPermission(context)) {
-                                        pendingSmsAction = "SIM_REMINDER"
                                         smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
                                     } else {
                                         autoSimReminders = enabled
@@ -707,11 +877,121 @@ fun AdminSettingsScreen(
                 }
             }
 
-            if (isMasterAppOwner) {
-                item(key = "settings_central_sms_gateway", contentType = "settings_card") {
+            // 2d. Recovery Collectors
+            item(key = "settings_collectors", contentType = "settings_card") {
+                LuxuryGlassCard(
+                    cornerRadius = 18.dp,
+                    modifier = Modifier.testTag("settings_collectors_card")
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Group, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Recovery Collectors", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "Assign field collectors to overdue Qist accounts and recovery follow-ups.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = collectorInput,
+                                onValueChange = { collectorInput = it },
+                                label = { Text("Collector Name") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_collector_input")
+                            )
+                            Button(
+                                onClick = {
+                                    val clean = collectorInput.trim().replace("|", " ")
+                                    if (clean.isNotEmpty() && collectorsList.none { it.equals(clean, ignoreCase = true) }) {
+                                        collectorsList = collectorsList + clean
+                                        collectorInput = ""
+                                    }
+                                },
+                                enabled = !isBusy && collectorInput.isNotBlank(),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_add_collector_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Add Collector", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add", maxLines = 1)
+                            }
+                        }
+                        if (collectorsList.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                collectorsList.forEach { collector ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = collector,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { collectorsList = collectorsList.filterNot { it == collector } },
+                                                modifier = Modifier.testTag("settings_remove_collector_$collector")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "Remove $collector",
+                                                    tint = StatusCrimsonAlert
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "No collectors added yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = { onSaveCollectors(collectorsList) },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_save_collectors_btn")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save Collectors", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            // 2e. Staff & Salesman Logins
+            if (isOwnerAccount) {
+                item(key = "settings_staff_accounts", contentType = "settings_card") {
                     LuxuryGlassCard(
                         cornerRadius = 18.dp,
-                        modifier = Modifier.testTag("master_sms_gateway_card")
+                        modifier = Modifier.testTag("settings_staff_card")
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -720,162 +1000,133 @@ fun AdminSettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Sms, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.Default.PersonAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "Master App Owner Central SMS Gateway",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Text("Staff & Salesman Logins", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 }
-                                StatusPill(
-                                    label = if (centralGatewayActive) "ONLINE" else "OFFLINE",
-                                    color = if (centralGatewayActive) StatusVerifiedGreen else StatusAmberDue
-                                )
+                                StatusPill("${staffMembers.size}", MaterialTheme.colorScheme.primary)
                             }
                             Text(
-                                text = "When enabled on your master device, queued customer OTP & portal PIN SMS requests from registered shops dispatch automatically via your SIM.",
+                                text = "Create shop salesman logins under your account to add Qist sales and record payments.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Run Central OTP SMS Relay", fontWeight = FontWeight.SemiBold)
-                                Switch(
-                                    checked = centralGatewayActive,
-                                    onCheckedChange = { enabled ->
-                                        if (enabled && !SimSmsHelper.hasSendSmsPermission(context)) {
-                                            pendingSmsAction = "MASTER_GATEWAY"
-                                            smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
-                                        } else {
-                                            centralGatewayActive = onToggleCentralSmsGateway(enabled)
+                            if (staffMembers.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    staffMembers.forEach { staff ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = staff.displayName.ifBlank { "Salesman" },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = staff.email,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { onRevokeStaffAccount(staff) },
+                                                    enabled = !isBusy,
+                                                    modifier = Modifier.testTag("settings_remove_staff_${staff.uid}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.DeleteOutline,
+                                                        contentDescription = "Remove staff ${staff.displayName.ifBlank { staff.email }}",
+                                                        tint = StatusCrimsonAlert
+                                                    )
+                                                }
+                                            }
                                         }
-                                    },
-                                    modifier = Modifier.testTag("master_sms_gateway_switch")
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "No staff accounts created yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            // 3. Role-Based Permissions & Secure Admin Access
-            item(key = "settings_role_access", contentType = "settings_card") {
-                LuxuryGlassCard(cornerRadius = 18.dp) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Role-Based Admin Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            }
-                            if (isOwnerRole) {
-                                FilledTonalButton(
-                                    onClick = { showAddStaffDialog = true },
-                                    enabled = !isBusy,
-                                    modifier = Modifier.heightIn(min = 48.dp).testTag("add_staff_admin_btn")
-                                ) {
-                                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Add Staff", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-
-                        Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), shape = RoundedCornerShape(12.dp)) {
-                            Text(
-                                text = "Owners manage shop settings and staff permissions; Staff members handle daily customers and collections.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp)
+                            HorizontalDivider()
+                            OutlinedTextField(
+                                value = staffName,
+                                onValueChange = { staffName = it; staffError = null },
+                                label = { Text("Staff Name *") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_staff_name_input")
                             )
-                        }
-
-                        if (admins.isEmpty()) {
-                            Text(
-                                "Primary Owner: ${FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL} (OWNER)",
-                                style = MaterialTheme.typography.bodyMedium
+                            OutlinedTextField(
+                                value = staffEmail,
+                                onValueChange = { staffEmail = it; staffError = null },
+                                label = { Text("Staff Email *") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_staff_email_input")
                             )
-                        } else {
-                            admins.forEach { admin ->
-                                HorizontalDivider()
-                                val isPrimaryOwner = admin.email.equals(FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = admin.displayName.ifBlank { "Administrator" },
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = admin.email,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        StatusPill(
-                                            label = if (isPrimaryOwner) "PRIMARY OWNER" else admin.role,
-                                            color = if (admin.role == "OWNER") StatusVerifiedGreen else StatusAmberDue
-                                        )
-                                    }
-                                    if (isOwnerRole && !isPrimaryOwner && admin.uid != currentAdminUid) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            TextButton(
-                                                onClick = {
-                                                    val nextRole = if (admin.role == "OWNER") "STAFF" else "OWNER"
-                                                    onSaveStaffAdmin(admin.uid, admin.email, admin.displayName, nextRole)
-                                                },
-                                                enabled = !isBusy,
-                                                modifier = Modifier.heightIn(min = 48.dp)
-                                            ) {
-                                                Text(if (admin.role == "OWNER") "Set Staff" else "Set Owner", maxLines = 1)
-                                            }
-                                            IconButton(
-                                                onClick = { revokeTarget = admin },
-                                                enabled = !isBusy,
-                                                modifier = Modifier.testTag("revoke_admin_${admin.uid}")
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.DeleteOutline,
-                                                    contentDescription = "Revoke ${admin.email}",
-                                                    tint = StatusCrimsonAlert
-                                                )
-                                            }
+                            OutlinedTextField(
+                                value = staffPassword,
+                                onValueChange = { staffPassword = it; staffError = null },
+                                label = { Text("Temporary Password *") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_staff_password_input")
+                            )
+                            staffError?.let {
+                                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Button(
+                                onClick = {
+                                    when {
+                                        staffName.trim().length < 2 -> staffError = "Enter at least 2 characters for staff name."
+                                        !staffEmail.trim().contains("@") -> staffError = "Enter a valid staff email address."
+                                        staffPassword.trim().length < 6 -> staffError = "Password must be at least 6 characters."
+                                        else -> {
+                                            staffError = null
+                                            onCreateStaffAccount(staffName.trim(), staffEmail.trim(), staffPassword.trim())
+                                            staffName = ""
+                                            staffEmail = ""
+                                            staffPassword = ""
                                         }
                                     }
-                                }
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_create_staff_btn")
+                            ) {
+                                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add Staff Login", maxLines = 1)
                             }
                         }
                     }
                 }
             }
 
-            // 4. Quick Navigation Shortcuts (Zero duplicate screens)
+            // 3. Quick Navigation Shortcuts
             item(key = "settings_shortcuts", contentType = "settings_card") {
-                LuxuryGlassCard(cornerRadius = 18.dp) {
+                LuxuryGlassCard(cornerRadius = 20.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Administration & Audit Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Shop Tools & Audit Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = onOpenAuditLogs,
@@ -906,13 +1157,13 @@ fun AdminSettingsScreen(
                 }
             }
 
-            // 5. Account Session / Sign Out
+            // 4. Account Session / Sign Out
             item(key = "settings_sign_out", contentType = "settings_card") {
-                LuxuryGlassCard(cornerRadius = 18.dp) {
+                LuxuryGlassCard(cornerRadius = 20.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Account Session", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Sign out of your Shop Owner session on this phone.",
+                            text = "Sign out of your Shopkeeper session on this phone.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -929,103 +1180,5 @@ fun AdminSettingsScreen(
                 }
             }
         }
-    }
-
-    if (showAddStaffDialog) {
-        var staffUid by remember { mutableStateOf("") }
-        var staffEmail by remember { mutableStateOf("") }
-        var staffName by remember { mutableStateOf("") }
-        var staffRole by remember { mutableStateOf("STAFF") }
-        var err by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showAddStaffDialog = false },
-            modifier = Modifier.testTag("add_staff_dialog"),
-            title = { Text("Authorize Staff / Co-Admin") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Ask the staff member to sign in once with Google to view their Staff Account ID on the linking screen, then enter it below.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = staffUid,
-                        onValueChange = { staffUid = it },
-                        label = { Text("Staff Account ID *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("staff_uid_input")
-                    )
-                    OutlinedTextField(
-                        value = staffEmail,
-                        onValueChange = { staffEmail = it },
-                        label = { Text("Verified Google Email *") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("staff_email_input")
-                    )
-                    OutlinedTextField(
-                        value = staffName,
-                        onValueChange = { staffName = it },
-                        label = { Text("Display Name *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("STAFF", "OWNER").forEach { r ->
-                            FilterChip(
-                                selected = staffRole == r,
-                                onClick = { staffRole = r },
-                                label = { Text(r) }
-                            )
-                        }
-                    }
-                    err?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        when {
-                            staffUid.trim().length < 4 -> err = "Enter valid Staff Account ID."
-                            !staffEmail.contains("@") -> err = "Enter valid Google Email."
-                            staffName.trim().length < 2 -> err = "Enter display name."
-                            else -> {
-                                showAddStaffDialog = false
-                                onSaveStaffAdmin(staffUid, staffEmail, staffName, staffRole)
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("confirm_add_staff_btn")
-                ) { Text("Grant Access") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddStaffDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    revokeTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { revokeTarget = null },
-            title = { Text("Revoke Admin Access?") },
-            text = {
-                Text("Remove ${target.displayName} (${target.email}) from Admin access? Historical audit logs remain preserved.")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        revokeTarget = null
-                        onRevokeStaffAdmin(target)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = StatusCrimsonAlert)
-                ) { Text("Revoke") }
-            },
-            dismissButton = {
-                TextButton(onClick = { revokeTarget = null }) { Text("Cancel") }
-            }
-        )
     }
 }

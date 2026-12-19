@@ -1579,7 +1579,7 @@ private fun CustomerPaymentsTab(
         var amountText by remember {
             mutableStateOf(customer.monthlyInstallmentPkr.coerceAtMost(customer.remainingBalancePkr).toString())
         }
-        var selectedMethod by remember { mutableStateOf(PaymentMethod.DIGITAL_WALLET) }
+        var selectedMethod by remember { mutableStateOf(PaymentMethod.JAZZCASH) }
         var refText by remember { mutableStateOf("") }
         var notesText by remember { mutableStateOf("") }
         var receiptUri by remember { mutableStateOf<Uri?>(null) }
@@ -1601,7 +1601,7 @@ private fun CustomerPaymentsTab(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it.filter(Char::isDigit); proofError = null },
-                        label = { Text("Paid Amount (PKR) *") },
+                        label = { Text("Paid Amount (Rs.) *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("proof_amount_input")
@@ -1611,7 +1611,7 @@ private fun CustomerPaymentsTab(
                             androidx.compose.material3.FilterChip(
                                 selected = selectedMethod == method,
                                 onClick = { selectedMethod = method },
-                                label = { Text(method.name.take(7)) }
+                                label = { Text(method.shortLabel, maxLines = 1) }
                             )
                         }
                     }
@@ -1905,9 +1905,9 @@ private fun CustomerDeviceAndGpsTab(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     if (customer.remainingBalancePkr == 0L) {
-                                        "Admin Master PIN Unenroll / Release"
+                                        "Shopkeeper Master PIN Release"
                                     } else {
-                                        "Unenroll Locked Until PKR 0 Balance"
+                                        "Unenroll Locked Until Rs. 0 Balance"
                                     }
                                 )
                             }
@@ -2004,7 +2004,7 @@ private fun CustomerDeviceAndGpsTab(
             title = { Text("Background Location Disclosure") },
             text = {
                 Text(
-                    "Smart Mobile Finance requests optional background location access only when you enable installment GPS recovery consent, so lost or overdue financed devices can report coordinates even when the app is closed. Location data is visible only to you and the shop Admin and stops when consent is turned off or the device is released."
+                    "Smart Mobile Finance requests optional background location access only when you enable installment GPS recovery consent, so lost or overdue financed devices can report coordinates even when the app is closed. Location data is visible only to you and the shopkeeper and stops when consent is turned off or the device is released."
                 )
             },
             confirmButton = {
@@ -2028,11 +2028,11 @@ private fun CustomerDeviceAndGpsTab(
         AlertDialog(
             onDismissRequest = { showPinReleaseDialog = false },
             modifier = Modifier.testTag("customer_pin_release_dialog"),
-            title = { Text("Admin Master PIN Release") },
+            title = { Text("Shopkeeper Master PIN Release") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Enter the Shop Admin Master PIN to clear Device Owner restrictions now that remaining balance is PKR 0.",
+                        "Enter the Shopkeeper Master PIN to clear Device Owner restrictions now that remaining balance is Rs. 0.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(

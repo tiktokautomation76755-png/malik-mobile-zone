@@ -118,6 +118,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -152,6 +153,31 @@ private fun resolveWebClientId(context: Context): String {
 private fun formatExceptionMessage(prefix: String, error: Throwable): String {
     val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
     return "$prefix: $detail"
+}
+
+internal fun mapFirebaseAuthError(error: FirebaseAuthException, isCreateAccount: Boolean = false): String {
+    return when (error.errorCode) {
+        "ERROR_INVALID_CREDENTIAL",
+        "ERROR_WRONG_PASSWORD",
+        "ERROR_USER_NOT_FOUND" -> {
+            "Incorrect email or password. Check your spelling, use 'Forgot Password?' to reset it, or sign in with Google if you registered using Google."
+        }
+        "ERROR_INVALID_EMAIL" -> "Please enter a valid email address."
+        "ERROR_USER_DISABLED" -> "This account has been disabled. Please contact support."
+        "ERROR_EMAIL_ALREADY_IN_USE" -> {
+            if (isCreateAccount) {
+                "An account with this email already exists. Switch to Sign In or use Forgot Password."
+            } else {
+                "This email is already registered with another sign-in method."
+            }
+        }
+        "ERROR_WEAK_PASSWORD" -> "Password must be at least 6 characters."
+        "ERROR_TOO_MANY_REQUESTS" -> "Too many failed attempts. Please wait a few minutes or reset your password."
+        "ERROR_OPERATION_NOT_ALLOWED" -> "Email & Password sign-in is disabled. Please use Sign in with Google."
+        "ERROR_NETWORK_REQUEST_FAILED" -> "Network error. Please check your internet connection and try again."
+        else -> error.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: if (isCreateAccount) "Could not create shop account." else "Invalid email or password."
+    }
 }
 
 fun attemptAutoSignIn(
@@ -298,7 +324,7 @@ fun onGoogleSignInClicked(
         } catch (_: TimeoutCancellationException) {
             onAuthError("Google Sign-In timed out. Check network or sign in with Email & Password.")
         } catch (e: FirebaseAuthException) {
-            onAuthError(e.localizedMessage ?: "Sign-in could not be completed. Please try again.")
+            onAuthError(mapFirebaseAuthError(e))
         } catch (e: Exception) {
             onAuthError(formatExceptionMessage("Google Sign-In failed", e))
         }
@@ -314,7 +340,7 @@ fun onEmailPasswordSignInClicked(
     scope: CoroutineScope,
     ensureAdminUpsert: Boolean = false
 ) {
-    val trimmedEmail = email.trim()
+    val trimmedEmail = email.trim().lowercase(Locale.ROOT)
     if (trimmedEmail.isEmpty() || !trimmedEmail.contains("@")) {
         onAuthError("Please enter a valid email address.")
         return
@@ -323,7 +349,8 @@ fun onEmailPasswordSignInClicked(
         onAuthError("Please enter your password.")
         return
     }
-    if (!FirebaseInitializer.ensureInitialized(context)) {
+    val auth = FirebaseInitializer.getAuthOrNull(context)
+    if (auth == null) {
         onAuthError("Cloud sign-in service is starting. Please try again.")
         return
     }
@@ -331,12 +358,11 @@ fun onEmailPasswordSignInClicked(
     scope.launch {
         try {
             val result = withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
-                FirebaseAuth.getInstance()
-                    .signInWithEmailAndPassword(trimmedEmail, password)
+                auth.signInWithEmailAndPassword(trimmedEmail, password)
                     .await()
             }
             if (ensureAdminUpsert) {
-                val user = result.user ?: FirebaseAuth.getInstance().currentUser
+                val user = result.user ?: auth.currentUser
                 if (user != null) {
                     val displayName = user.displayName?.takeIf { it.isNotBlank() }
                         ?: FinanceRepository.DEFAULT_ADMIN_DISPLAY_NAME
@@ -351,9 +377,43 @@ fun onEmailPasswordSignInClicked(
         } catch (_: TimeoutCancellationException) {
             onAuthError("Sign-in timed out. Please check your internet connection.")
         } catch (e: FirebaseAuthException) {
-            onAuthError(e.localizedMessage ?: "Invalid email or password.")
+            onAuthError(mapFirebaseAuthError(e))
         } catch (e: Exception) {
             onAuthError(formatExceptionMessage("Email sign-in failed", e))
+        }
+    }
+}
+
+fun onPasswordResetClicked(
+    context: Context,
+    email: String,
+    onSuccess: (String) -> Unit,
+    onError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val trimmedEmail = email.trim().lowercase(Locale.ROOT)
+    if (trimmedEmail.isEmpty() || !trimmedEmail.contains("@")) {
+        onError("Enter your email address above first, then tap Forgot Password.")
+        return
+    }
+    val auth = FirebaseInitializer.getAuthOrNull(context)
+    if (auth == null) {
+        onError("Cloud sign-in service is starting. Please try again.")
+        return
+    }
+
+    scope.launch {
+        try {
+            withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
+                auth.sendPasswordResetEmail(trimmedEmail).await()
+            }
+            onSuccess("If an account exists for $trimmedEmail, a password reset link has been sent to your email.")
+        } catch (_: TimeoutCancellationException) {
+            onError("Password reset request timed out. Please check your internet connection.")
+        } catch (e: FirebaseAuthException) {
+            onError(mapFirebaseAuthError(e))
+        } catch (e: Exception) {
+            onError(formatExceptionMessage("Could not send reset email", e))
         }
     }
 }
@@ -368,7 +428,7 @@ fun onCreateAdminAccountClicked(
     scope: CoroutineScope
 ) {
     val trimmedShop = shopName.trim()
-    val trimmedEmail = email.trim()
+    val trimmedEmail = email.trim().lowercase(Locale.ROOT)
     if (trimmedShop.isEmpty()) {
         onAuthError("Please enter your shop name.")
         return
@@ -381,7 +441,8 @@ fun onCreateAdminAccountClicked(
         onAuthError("Password must be at least 6 characters.")
         return
     }
-    if (!FirebaseInitializer.ensureInitialized(context)) {
+    val auth = FirebaseInitializer.getAuthOrNull(context)
+    if (auth == null) {
         onAuthError("Cloud sign-in service is starting. Please try again.")
         return
     }
@@ -389,12 +450,11 @@ fun onCreateAdminAccountClicked(
     scope.launch {
         try {
             val authResult = withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
-                FirebaseAuth.getInstance()
-                    .createUserWithEmailAndPassword(trimmedEmail, password)
+                auth.createUserWithEmailAndPassword(trimmedEmail, password)
                     .await()
             }
             val uid = authResult.user?.uid
-                ?: FirebaseAuth.getInstance().currentUser?.uid
+                ?: auth.currentUser?.uid
                 ?: throw IllegalStateException("Shop account created without UID.")
             FinanceRepository(context.applicationContext).upsertOwnerAdmin(
                 uid = uid,
@@ -406,7 +466,7 @@ fun onCreateAdminAccountClicked(
         } catch (_: TimeoutCancellationException) {
             onAuthError("Account creation timed out. Please check your internet connection.")
         } catch (e: FirebaseAuthException) {
-            onAuthError(e.localizedMessage ?: "Could not create shop account.")
+            onAuthError(mapFirebaseAuthError(e, isCreateAccount = true))
         } catch (e: Exception) {
             onAuthError(formatExceptionMessage("Could not create shop account", e))
         }
@@ -587,7 +647,7 @@ fun AuthScreen(
                             fontWeight = FontWeight.Bold
                         )
 
-                        // Shop Owner vs Customer Switcher
+                        // Shopkeeper vs Customer Switcher
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -601,7 +661,7 @@ fun AuthScreen(
                                 },
                                 label = {
                                     Text(
-                                        "Shop Owner",
+                                        "Shopkeeper",
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -789,7 +849,13 @@ fun AuthScreen(
 
                         if (selectedHint == LoginRoleHint.CUSTOMER) {
                             Text(
-                                text = "Sign in with your +92 mobile & 6-digit Portal PIN (or Email) created by your Shop Owner.",
+                                text = "Sign in with your +92 mobile & 6-digit Portal PIN (or Email) created by your Shopkeeper.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = "Manage installment plans, device locks, and your Shopkeeper Token or Monthly billing balance.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -880,11 +946,12 @@ fun AuthScreen(
                             errorMessage = null
                             val normalizedPhone = InstallmentCalculator.normalizePakistanE164Phone(customerPhoneInput)
                             val pin = customerOtpCode.filter(Char::isDigit).take(6)
+                            val auth = FirebaseInitializer.getAuthOrNull(context)
                             if (!InstallmentCalculator.isValidPakistanMobile(normalizedPhone)) {
                                 surfaceError("Enter a valid Pakistani mobile number (+92 3XX XXXXXXX).")
                             } else if (pin.length != 6) {
-                                surfaceError("Enter the 6-digit Portal PIN / OTP given by your Shop Owner.")
-                            } else if (!FirebaseInitializer.ensureInitialized(context)) {
+                                surfaceError("Enter the 6-digit Portal PIN / OTP given by your Shopkeeper.")
+                            } else if (auth == null) {
                                 surfaceError("Cloud sign-in service is starting. Please try again.")
                             } else {
                                 isOtpVerifying = true
@@ -894,8 +961,7 @@ fun AuthScreen(
                                         val portalEmail = InstallmentCalculator.buildPhonePortalEmail(normalizedPhone)
                                         val portalSecret = InstallmentCalculator.derivePortalAuthSecret(pin)
                                         withTimeout(FIREBASE_AUTH_TIMEOUT_MS) {
-                                            FirebaseAuth.getInstance()
-                                                .signInWithEmailAndPassword(portalEmail, portalSecret)
+                                            auth.signInWithEmailAndPassword(portalEmail, portalSecret)
                                                 .await()
                                         }
                                         isOtpVerifying = false
@@ -903,9 +969,14 @@ fun AuthScreen(
                                     } catch (_: TimeoutCancellationException) {
                                         isOtpVerifying = false
                                         surfaceError("Sign-in timed out. Please check your internet connection.")
-                                    } catch (_: Exception) {
+                                    } catch (e: FirebaseAuthException) {
                                         isOtpVerifying = false
-                                        surfaceError("Invalid mobile number or 6-digit Portal PIN. Confirm your PIN with your Shop Owner.")
+                                        Log.w("Auth", "Customer PIN sign-in failed: ${e.errorCode}")
+                                        surfaceError("Invalid mobile number or 6-digit Portal PIN. Confirm your PIN with your Shopkeeper, or sign in with Email & Password if your account has a password.")
+                                    } catch (e: Exception) {
+                                        isOtpVerifying = false
+                                        Log.w("Auth", "Customer PIN sign-in error: ${e.message}")
+                                        surfaceError("Invalid mobile number or 6-digit Portal PIN. Confirm your PIN with your Shopkeeper.")
                                     }
                                 }
                             }
@@ -974,11 +1045,11 @@ fun AuthScreen(
                                         customerSentPhoneE164 = phoneE164ToSend
                                         when (res) {
                                             is OtpDispatchResult.GatewaySent -> {
-                                                statusMessage = "SMS notification dispatched for ${res.phoneE164}. Enter your 6-digit Portal PIN from your Shop Owner."
+                                                statusMessage = "SMS notification dispatched for ${res.phoneE164}. Enter your 6-digit Portal PIN from your Shopkeeper."
                                             }
                                             is OtpDispatchResult.FallbackRequired -> {
                                                 showPinRequestHelp = true
-                                                statusMessage = "Enter the 6-digit Portal PIN given by your Shop Owner (or tap Request PIN on WhatsApp below)."
+                                                statusMessage = "Enter the 6-digit Portal PIN given by your Shopkeeper (or tap Request PIN on WhatsApp below)."
                                             }
                                         }
                                     }
@@ -1023,7 +1094,7 @@ fun AuthScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth().height(48.dp)
                                 ) {
-                                    Text("Ask Shop Owner for PIN on WhatsApp", color = LuxuryEmerald, fontWeight = FontWeight.SemiBold)
+                                    Text("Ask Shopkeeper for PIN on WhatsApp", color = LuxuryEmerald, fontWeight = FontWeight.SemiBold)
                                 }
                             }
 
@@ -1034,7 +1105,7 @@ fun AuthScreen(
                                     errorMessage = null
                                 },
                                 label = { Text("6-Digit Portal PIN / OTP") },
-                                placeholder = { Text("Enter 6-digit PIN from Shop Owner") },
+                                placeholder = { Text("Enter 6-digit PIN from Shopkeeper") },
                                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                                 singleLine = true,
                                 enabled = !isBusy,
@@ -1150,6 +1221,44 @@ fun AuthScreen(
                                     .fillMaxWidth()
                                     .testTag("password_sign_in_input")
                             )
+
+                            if (!(selectedHint == LoginRoleHint.ADMIN && adminAuthMode == AdminAuthMode.CREATE_ACCOUNT)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            errorMessage = null
+                                            statusMessage = null
+                                            isEmailLoading = true
+                                            onPasswordResetClicked(
+                                                context = context,
+                                                email = emailInput,
+                                                onSuccess = { msg ->
+                                                    isEmailLoading = false
+                                                    statusMessage = msg
+                                                    errorMessage = null
+                                                },
+                                                onError = { msg ->
+                                                    isEmailLoading = false
+                                                    surfaceError(msg)
+                                                },
+                                                scope = scope
+                                            )
+                                        },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.testTag("forgot_password_button")
+                                    ) {
+                                        Text(
+                                            text = "Forgot Password?",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
 
                             LuxuryGoldButton(
                                 onClick = submitEmailAction,

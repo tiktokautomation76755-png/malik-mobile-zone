@@ -107,7 +107,7 @@ object ReportExporter {
             var y = 48f
             canvas.drawText("$effectiveShop — BUSINESS REPORT", 36f, y, titlePaint)
             y += 20f
-            canvas.drawText("Generated: ${formatTimestamp()} | Currency: PKR (Pakistan)", 36f, y, bodyPaint)
+            canvas.drawText("Generated: ${formatTimestamp()} | Currency: Rs. (Pakistan)", 36f, y, bodyPaint)
             y += 26f
 
             val totalSales = customers.sumOf { it.totalPricePkr }
@@ -182,7 +182,7 @@ object ReportExporter {
                 "Customer: ${customer.fullName} (${customer.customerCode}) | CNIC: ${customer.cnicNumber}",
                 "Device: ${customer.mobileBrand} ${customer.mobileModel} | IMEI: ${customer.imei1}",
                 "Installment #: ${payment.installmentNumber} of ${customer.totalInstallments}",
-                "Amount Paid: ${InstallmentCalculator.formatPkr(payment.amountPkr)} via ${payment.paymentMethod}",
+                "Amount Paid: ${InstallmentCalculator.formatPkr(payment.amountPkr)} via ${payment.resolvedMethod().label}",
                 "Reference: ${payment.referenceNumber.ifBlank { "N/A" }} | Status: ${payment.verificationStatus}",
                 "Remaining Balance: ${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)}"
             ).forEach { line ->
@@ -219,8 +219,8 @@ object ReportExporter {
             sb.append("""<Worksheet ss:Name="Customers"><Table>""")
             val custHeaders = listOf(
                 "Customer ID", "Full Name", "CNIC", "Phone", "Brand", "Model", "IMEI 1",
-                "Condition", "Total Price PKR", "Down Payment PKR", "Paid PKR",
-                "Remaining PKR", "Monthly PKR", "Financing Status", "Lock Status", "Enrollment"
+                "Condition", "Total Price (Rs.)", "Down Payment (Rs.)", "Paid (Rs.)",
+                "Remaining (Rs.)", "Monthly (Rs.)", "Financing Status", "Lock Status", "Enrollment"
             )
             sb.append("<Row>")
             custHeaders.forEach { sb.append("""<Cell><Data ss:Type="String">${esc(it)}</Data></Cell>""") }
@@ -244,7 +244,7 @@ object ReportExporter {
             // Sheet 2: Payments
             sb.append("""<Worksheet ss:Name="Payments"><Table>""")
             val payHeaders = listOf(
-                "Receipt No", "Customer ID", "Customer Name", "Amount PKR",
+                "Receipt No", "Customer ID", "Customer Name", "Amount (Rs.)",
                 "Method", "Reference", "Installment #", "Status", "Paid Date"
             )
             sb.append("<Row>")
@@ -254,7 +254,7 @@ object ReportExporter {
                 sb.append("<Row>")
                 listOf(
                     p.receiptNumber, p.customerCode, p.customerName,
-                    p.amountPkr.toString(), p.paymentMethod, p.referenceNumber,
+                    p.amountPkr.toString(), p.resolvedMethod().label, p.referenceNumber,
                     p.installmentNumber.toString(), p.verificationStatus,
                     formatTimestamp(p.paidAtEpochMs)
                 ).forEach { cell ->
@@ -352,9 +352,9 @@ object ReportExporter {
             canvas.drawText("3. KEY PROTECTION TERMS", 36f, y, sectionPaint)
             y += 16f
             listOf(
-                "• Device remains protected under financed management until remaining balance reaches PKR 0.",
+                "• Device remains protected under financed management until remaining balance reaches Rs. 0.",
                 "• Overdue installments past the grace period may trigger automated device restriction until payment.",
-                "• Upon full settlement (PKR 0), an official NOC is issued and all restrictions are removed."
+                "• Upon full settlement (Rs. 0), an official NOC is issued and all restrictions are removed."
             ).forEach {
                 canvas.drawText(it, 36f, y, bodyPaint)
                 y += 14f
@@ -428,7 +428,7 @@ object ReportExporter {
     ): Result<File> {
         if (customer.remainingBalancePkr > 0L) {
             return Result.failure(
-                IllegalStateException("NOC can only be issued after remaining balance reaches PKR 0.")
+                IllegalStateException("NOC can only be issued after remaining balance reaches Rs. 0.")
             )
         }
         return try {
@@ -469,7 +469,7 @@ object ReportExporter {
                 "IMEI 1: ${customer.imei1} | Serial: ${customer.serialNumber}",
                 "Total Plan Amount: ${InstallmentCalculator.formatPkr(customer.totalPricePkr)}",
                 "Total Paid: ${InstallmentCalculator.formatPkr(customer.totalPaidPkr)}",
-                "Remaining Balance: PKR 0 (CLEARED)",
+                "Remaining Balance: Rs. 0 (CLEARED)",
                 "",
                 "All device financing locks and management obligations have been permanently released.",
                 "Ownership rights vest solely with the customer named above."
@@ -497,7 +497,7 @@ object ReportExporter {
         return try {
             fun csvEsc(s: String): String = "\"${s.replace("\"", "\"\"")}\""
             val sb = StringBuilder()
-            sb.appendLine("SECTION,CODE/RECEIPT,NAME/TITLE,DETAILS,PURCHASE_COST_PKR,AMOUNT_PKR,REMAINING_PKR,STATUS,DATE")
+            sb.appendLine("SECTION,CODE/RECEIPT,NAME/TITLE,DETAILS,PURCHASE_COST_RS,AMOUNT_RS,REMAINING_RS,STATUS,DATE")
             customers.forEach { c ->
                 sb.appendLine(
                     listOf(
@@ -519,7 +519,7 @@ object ReportExporter {
                         "PAYMENT",
                         csvEsc(p.receiptNumber),
                         csvEsc(p.customerName),
-                        csvEsc("${p.paymentMethod} ${p.referenceNumber}".trim()),
+                        csvEsc("${p.resolvedMethod().label} ${p.referenceNumber}".trim()),
                         "0",
                         p.amountPkr.toString(),
                         p.lateFeePkr.toString(),

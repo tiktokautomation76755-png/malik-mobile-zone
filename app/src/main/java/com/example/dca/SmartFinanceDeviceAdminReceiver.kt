@@ -23,10 +23,10 @@ class SmartFinanceDeviceAdminReceiver : DeviceAdminReceiver() {
             LockMonitorService.startIfNeeded(context)
         }
         return if (snapshot != null && snapshot.remainingBalancePkr > 0L) {
-            "This phone is under active $effectiveShop installment protection (Remaining: PKR ${snapshot.remainingBalancePkr}). " +
-                "Admin Master PIN and PKR 0 balance release are required before disabling management."
+            "This phone is under active $effectiveShop installment protection (Remaining: ${com.example.data.model.InstallmentCalculator.formatPkr(snapshot.remainingBalancePkr)}). " +
+                "Shopkeeper Master PIN and Rs. 0 balance release are required before disabling management."
         } else {
-            "Admin release or Master PIN verification is required before disabling Smart Mobile Finance DPC."
+            "Shopkeeper release or Master PIN verification is required before disabling Smart Mobile Finance DPC."
         }
     }
 

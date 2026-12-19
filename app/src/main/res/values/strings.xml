@@ -3,14 +3,14 @@
     <string name="device_admin_label">Smart Mobile Finance DPC</string>
     <string name="device_admin_description">Authorized mobile financing management agent. Enforces installment lock policies, uninstall protection, and clean device release after final payment.</string>
     <string name="sign_in_google">Sign in with Google</string>
-    <string name="role_admin_badge">Business Owner (Admin)</string>
+    <string name="role_admin_badge">Shopkeeper</string>
     <string name="role_customer_badge">Customer Portal</string>
     <string name="contact_us_title">Contact Us &amp; Payments</string>
     <string name="exit_dialog_title">Exit Smart Mobile Finance?</string>
     <string name="exit_dialog_message">Are you sure you want to close the application?</string>
     <string name="lock_screen_title">Device Locked — Installment Overdue</string>
-    <string name="lock_screen_warning">This financed device has been locked due to an overdue installment past the grace period. Contact the shop administrator to pay your installment and restore full access.</string>
-    <string name="lock_screen_call_admin">Call Admin</string>
+    <string name="lock_screen_warning">This financed device has been locked due to an overdue installment past the grace period. Contact the shopkeeper to pay your installment and restore full access.</string>
+    <string name="lock_screen_call_admin">Call Shopkeeper</string>
     <string name="gps_service_channel_name">Device Protection GPS</string>
     <string name="gps_service_notification_title">Smart Mobile Finance Protection Active</string>
     <string name="gps_service_notification_body">Consent-based installment GPS protection is running.</string>

@@ -33,19 +33,24 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PhoneCallback
 import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -80,6 +85,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,11 +108,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AdminAnnouncementConfig
 import com.example.data.model.InstallmentCalculator
 import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.MasterPinCrypto
 import com.example.ui.components.ContactAndPaymentScreen
 import com.example.ui.components.ExitConfirmationDialog
+import com.example.ui.components.buildDialIntent
 import com.example.ui.components.buildWhatsAppIntent
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.theme.AppMotion
@@ -122,9 +130,8 @@ import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.PlatinumWhite
 import com.example.ui.theme.SlateBorderDark
 import com.example.ui.theme.SlateCardGradient
+import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.ThemeToggleIconButton
-import com.example.update.InAppUpdateManager
-import com.example.update.ReleaseManagerDialog
 import com.example.util.BiometricAuthHelper
 import kotlinx.coroutines.launch
 
@@ -141,6 +148,7 @@ private const val ROUTE_CONTACT_US = "admin_contact_us"
 private const val ROUTE_ADMIN_SETTINGS = "admin_settings"
 private const val ROUTE_INVENTORY = "admin_inventory"
 private const val ROUTE_EXPENSES = "admin_expenses"
+private const val ROUTE_RECOVERY = "admin_recovery"
 private const val ROUTE_MORE = "admin_more"
 
 private data class AdminNavItem(
@@ -153,6 +161,7 @@ private data class AdminNavItem(
 private val adminNavItems = listOf(
     AdminNavItem(ROUTE_DASHBOARD, "Home", Icons.Default.Dashboard, "nav_admin_dashboard"),
     AdminNavItem(ROUTE_CUSTOMERS, "Clients", Icons.Default.Group, "nav_admin_customers"),
+    AdminNavItem(ROUTE_RECOVERY, "Recovery", Icons.Default.PhoneCallback, "nav_admin_recovery"),
     AdminNavItem(ROUTE_PAYMENTS, "Khata", Icons.Default.Payments, "nav_admin_payments"),
     AdminNavItem(ROUTE_MORE, "More", Icons.Default.Apps, "nav_admin_more")
 )
@@ -190,7 +199,9 @@ fun AdminShell(
     val latestPaymentReceipt by viewModel.latestPaymentReceipt.collectAsStateWithLifecycle()
     val latestReleaseState by viewModel.latestReleaseState.collectAsStateWithLifecycle()
     val qrProvisioningConfigState by viewModel.qrProvisioningConfigState.collectAsStateWithLifecycle()
-    val isMasterAppOwner = remember(adminEmail) { InAppUpdateManager.isMasterAppOwner(adminEmail) }
+    val announcementState by viewModel.announcementState.collectAsStateWithLifecycle()
+    val shopkeeperProfile by viewModel.shopkeeperProfileState.collectAsStateWithLifecycle()
+    val topUpPrompt by viewModel.topUpPromptState.collectAsStateWithLifecycle()
 
     val policyStore = remember(context) { DpcLocalPolicyStore(context.applicationContext) }
     val biometricEnabled = policyStore.isBiometricOwnerLockEnabled() || businessContact.biometricLockEnabled
@@ -200,11 +211,15 @@ fun AdminShell(
     val scope = rememberCoroutineScope()
     var showExitDialog by remember { mutableStateOf(false) }
     var showQuickCreateCustomerSheet by remember { mutableStateOf(false) }
-    var showReleaseManagerDialog by remember { mutableStateOf(false) }
     var showEmiCalculatorDialog by remember { mutableStateOf(false) }
     var paymentsTabRequest by remember { mutableStateOf<String?>(null) }
+    var pendingRegistrationCollector by remember { mutableStateOf("") }
+    var dismissedAnnouncementKey by remember {
+        mutableStateOf(policyStore.readDismissedAnnouncementVersion())
+    }
 
-    LaunchedEffect(adminUid) {
+    LaunchedEffect(adminUid, adminEmail) {
+        viewModel.refreshShopkeeperProfile(adminUid, adminEmail)
         viewModel.refreshLatestRelease(context)
         viewModel.refreshQrProvisioningConfig(context)
     }
@@ -244,13 +259,30 @@ fun AdminShell(
     val showChromeBars = currentRoute in setOf(
         ROUTE_DASHBOARD,
         ROUTE_CUSTOMERS,
+        ROUTE_RECOVERY,
         ROUTE_PAYMENTS,
         ROUTE_MORE,
-        ROUTE_DCA_CENTER,
         ROUTE_GPS_FLEET,
         ROUTE_REPORTS,
         ROUTE_NOTIFICATIONS
-    )
+    ) || currentRoute.startsWith(ROUTE_DCA_CENTER)
+
+    if (shopkeeperProfile?.isBlocked == true) {
+        val resolvedSupportPhone = qrProvisioningConfigState.supportPhone.ifBlank {
+            InstallmentCalculator.formatPakistanPhoneDisplay(businessContact.ownerPhone)
+        }
+        ShopkeeperSuspendedScreen(
+            shopName = shopkeeperProfile?.shopName?.ifBlank { businessContact.shopName }
+                ?: businessContact.shopName.ifBlank { "Smart Mobile Finance" },
+            supportPhone = resolvedSupportPhone,
+            onRefreshStatus = {
+                viewModel.refreshShopkeeperProfile(adminUid, adminEmail)
+                viewModel.refreshQrProvisioningConfig(context)
+            },
+            onSignOut = onSignOut
+        )
+        return
+    }
 
     val isVaultLocked = biometricEnabled && !vaultUnlocked
     if (isVaultLocked) {
@@ -273,12 +305,25 @@ fun AdminShell(
                 if (showChromeBars) {
                     TopAppBar(
                         title = {
-                            Text(
-                                text = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (businessContact.shopLogoBase64.isNotBlank()) {
+                                    com.example.ui.components.ShopLogoBadge(
+                                        logoBase64 = businessContact.shopLogoBase64,
+                                        contentDescription = "Shop Logo",
+                                        size = 32.dp,
+                                        cornerRadius = 8.dp
+                                    )
+                                }
+                                Text(
+                                    text = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.surface
@@ -303,7 +348,7 @@ fun AdminShell(
                                 onClick = { navController.navigate(ROUTE_ADMIN_SETTINGS) { launchSingleTop = true } },
                                 modifier = Modifier.testTag("topbar_settings_btn")
                             ) {
-                                Icon(Icons.Default.Settings, contentDescription = "Admin Profile & Settings")
+                                Icon(Icons.Default.Settings, contentDescription = "Shopkeeper Profile & Settings")
                             }
                         }
                     )
@@ -422,18 +467,17 @@ fun AdminShell(
                                 onOpenAdminSettings = { navController.navigate(ROUTE_ADMIN_SETTINGS) { launchSingleTop = true } },
                                 onToggleDeviceLock = { cust, shouldLock ->
                                     if (shouldLock) {
-                                        viewModel.executeRemoteLock(context, cust, "One-tap Admin Dashboard lock")
+                                        viewModel.executeRemoteLock(context, cust, "One-tap Shopkeeper Dashboard lock")
                                     } else {
-                                        viewModel.executeRemoteUnlock(cust, "One-tap Admin Dashboard unlock")
+                                        viewModel.executeRemoteUnlock(cust, "One-tap Shopkeeper Dashboard unlock")
                                     }
                                 },
                                 onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                                onOpenReleaseManager = { showReleaseManagerDialog = true },
                                 expensesState = expensesState,
                                 onOpenInventory = { navController.navigate(ROUTE_INVENTORY) { launchSingleTop = true } },
                                 onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) { launchSingleTop = true } },
                                 onOpenEmiCalculator = { showEmiCalculatorDialog = true },
-                                isMasterAppOwner = isMasterAppOwner,
+                                shopkeeperProfile = shopkeeperProfile,
                                 onRecordQuickPayment = { cust, amt, paidAt, method, ref, notes, verify, proofUri ->
                                     viewModel.recordKhataPayment(
                                         context = context,
@@ -454,6 +498,19 @@ fun AdminShell(
                                 customersState = customersState,
                                 onOpenRegister = { navController.navigate(ROUTE_REGISTER_CUSTOMER) },
                                 onSelectCustomer = { cust -> navController.navigate("$ROUTE_CUSTOMER_DETAIL/${cust.id}") }
+                            )
+                        }
+                        composable(ROUTE_RECOVERY) {
+                            RecoveryScreen(
+                                customersState = customersState,
+                                collectors = businessContact.collectors,
+                                isBusy = isBusy,
+                                shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
+                                onSelectCustomer = { cust -> navController.navigate("$ROUTE_CUSTOMER_DETAIL/${cust.id}") },
+                                onUpdateRecoveryFollowUp = { cust, collector, promiseMs, note ->
+                                    viewModel.saveRecoveryFollowUp(context, cust, collector, promiseMs, note)
+                                },
+                                onActionMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
                         }
                         composable(ROUTE_REGISTER_CUSTOMER) {
@@ -491,7 +548,8 @@ fun AdminShell(
                                         photoUri = photoUri,
                                         cnicFrontUri = cnicFrontUri,
                                         cnicBackUri = cnicBackUri,
-                                        onRegistered = {}
+                                        assignedCollector = pendingRegistrationCollector,
+                                        onRegistered = { pendingRegistrationCollector = "" }
                                     )
                                 },
                                 onSubmitWithExtras = { fullName, fatherName, primaryPhone, secondaryPhone, cnicNumber,
@@ -536,7 +594,8 @@ fun AdminShell(
                                         guarantorPhotoUri = guarantorPhotoUri,
                                         precompressedDocs = precompressedDocs,
                                         portalPin = portalPin,
-                                        onRegistered = {}
+                                        assignedCollector = pendingRegistrationCollector,
+                                        onRegistered = { pendingRegistrationCollector = "" }
                                     )
                                 },
                                 otpState = customerOtpState,
@@ -549,7 +608,14 @@ fun AdminShell(
                                     navController.popBackStack()
                                     navController.navigate("$ROUTE_CUSTOMER_DETAIL/$newId")
                                 },
-                                shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" }
+                                shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
+                                collectors = businessContact.collectors,
+                                onAssignedCollectorSelected = { pendingRegistrationCollector = it },
+                                onLaunchQrEnrollment = { newId ->
+                                    viewModel.clearLatestRegistrationResult()
+                                    navController.popBackStack()
+                                    navController.navigate("$ROUTE_DCA_CENTER?customerId=$newId") { launchSingleTop = true }
+                                }
                             )
                         }
                         composable(
@@ -669,7 +735,6 @@ fun AdminShell(
                         composable(ROUTE_MORE) {
                             AdminMoreScreen(
                                 shopName = businessContact.shopName.ifBlank { "Smart Mobile Finance" },
-                                isMasterAppOwner = isMasterAppOwner,
                                 onOpenDeviceLock = { navController.navigate(ROUTE_DCA_CENTER) { launchSingleTop = true } },
                                 onOpenGps = { navController.navigate(ROUTE_GPS_FLEET) { launchSingleTop = true } },
                                 onOpenReports = { navController.navigate(ROUTE_REPORTS) { launchSingleTop = true } },
@@ -677,11 +742,19 @@ fun AdminShell(
                                 onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) { launchSingleTop = true } },
                                 onOpenEmiCalculator = { showEmiCalculatorDialog = true },
                                 onOpenAccounts = { navController.navigate(ROUTE_CONTACT_US) { launchSingleTop = true } },
-                                onOpenSettings = { navController.navigate(ROUTE_ADMIN_SETTINGS) { launchSingleTop = true } },
-                                onOpenReleaseManager = { showReleaseManagerDialog = true }
+                                onOpenSettings = { navController.navigate(ROUTE_ADMIN_SETTINGS) { launchSingleTop = true } }
                             )
                         }
-                        composable(ROUTE_DCA_CENTER) {
+                        composable(
+                            route = "$ROUTE_DCA_CENTER?customerId={customerId}",
+                            arguments = listOf(
+                                navArgument("customerId") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                }
+                            )
+                        ) { entry ->
+                            val preselectedCustomerId = entry.arguments?.getString("customerId").orEmpty()
                             DeviceEnrollmentCenterScreen(
                                 customersState = customersState,
                                 dcaLogsState = dcaLogsState,
@@ -696,7 +769,8 @@ fun AdminShell(
                                 businessContact = businessContact,
                                 latestRelease = latestReleaseState,
                                 qrProvisioningConfig = qrProvisioningConfigState,
-                                onSaveQrProvisioningConfig = { cfg -> viewModel.saveQrProvisioningConfig(context, cfg) }
+                                onSaveQrProvisioningConfig = { cfg -> viewModel.saveQrProvisioningConfig(context, cfg) },
+                                initialCustomerId = preselectedCustomerId
                             )
                         }
                         composable(ROUTE_GPS_FLEET) {
@@ -777,9 +851,6 @@ fun AdminShell(
                             val reminderSettings = remember(businessContact) {
                                 DpcLocalPolicyStore(context.applicationContext).readShopReminderSettings()
                             }
-                            val gatewayActive = remember(adminEmail) {
-                                DpcLocalPolicyStore(context.applicationContext).isCentralSmsGatewayActive()
-                            }
                             AdminSettingsScreen(
                                 currentAdminUid = adminUid,
                                 currentAdminEmail = adminEmail,
@@ -790,8 +861,6 @@ fun AdminShell(
                                 onSaveOwnProfile = viewModel::updateOwnAdminProfile,
                                 onSaveBusinessContact = { cfg -> viewModel.saveBusinessContactInfo(context, cfg) },
                                 onSaveMasterPin = { pin -> viewModel.saveAdminMasterPin(context, pin) },
-                                onSaveStaffAdmin = viewModel::saveStaffAdmin,
-                                onRevokeStaffAdmin = viewModel::revokeStaffAdmin,
                                 onOpenContactPreview = {
                                     navController.navigate(ROUTE_CONTACT_US) { launchSingleTop = true }
                                 },
@@ -810,9 +879,18 @@ fun AdminShell(
                                 onSaveShopReminderSettings = { settings ->
                                     viewModel.saveShopReminderSettings(context, settings)
                                 },
-                                isCentralSmsGatewayActive = gatewayActive,
-                                onToggleCentralSmsGateway = { enabled ->
-                                    viewModel.toggleCentralSmsGateway(context, enabled, adminEmail)
+                                shopkeeperProfile = shopkeeperProfile,
+                                supportPhone = qrProvisioningConfigState.supportPhone.ifBlank {
+                                    InstallmentCalculator.formatPakistanPhoneDisplay(businessContact.ownerPhone)
+                                },
+                                onSaveShopLogo = { uri -> viewModel.saveShopLogoFromUri(context, uri) },
+                                onClearShopLogo = { viewModel.clearShopLogo(context) },
+                                onSaveCollectors = { list -> viewModel.saveCollectors(context, list) },
+                                onCreateStaffAccount = { name, email, pass ->
+                                    viewModel.createStaffAccount(context, name, email, pass)
+                                },
+                                onRevokeStaffAccount = { staff ->
+                                    viewModel.revokeStaffAccount(staff)
                                 }
                             )
                         }
@@ -873,17 +951,13 @@ fun AdminShell(
         )
     }
 
-    if (showReleaseManagerDialog && isMasterAppOwner) {
-        val draft = remember(showReleaseManagerDialog, latestReleaseState) {
-            latestReleaseState ?: InAppUpdateManager(context.applicationContext).getLocalReleaseDraft()
-        }
-        ReleaseManagerDialog(
-            initialRelease = draft,
-            isBusy = isBusy,
-            onDismiss = { showReleaseManagerDialog = false },
-            onPublishRelease = { info ->
-                viewModel.publishAppRelease(context, info) {
-                    showReleaseManagerDialog = false
+    topUpPrompt?.let { prompt ->
+        ShopkeeperTopUpDialog(
+            prompt = prompt,
+            onDismiss = { viewModel.dismissTopUpPrompt() },
+            onCallAdmin = { phone ->
+                launchActivitySafely(context, buildDialIntent(phone)) { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
             }
         )
@@ -981,12 +1055,119 @@ fun AdminShell(
     if (showEmiCalculatorDialog) {
         EmiCalculatorDialog(onDismiss = { showEmiCalculatorDialog = false })
     }
+
+    val activeAnnouncement = announcementState
+    if (currentRoute == ROUTE_DASHBOARD &&
+        activeAnnouncement != null &&
+        activeAnnouncement.shouldDisplay &&
+        activeAnnouncement.dismissKey != dismissedAnnouncementKey
+    ) {
+        AdminAnnouncementDialog(
+            announcement = activeAnnouncement,
+            supportPhone = qrProvisioningConfigState.supportPhone,
+            onDismiss = {
+                policyStore.saveDismissedAnnouncementVersion(activeAnnouncement.dismissKey)
+                dismissedAnnouncementKey = activeAnnouncement.dismissKey
+            },
+            onUnavailable = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+        )
+    }
+}
+
+@Composable
+internal fun AdminAnnouncementDialog(
+    announcement: AdminAnnouncementConfig,
+    supportPhone: String,
+    onDismiss: () -> Unit,
+    onUnavailable: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val formattedSupport = remember(supportPhone) {
+        InstallmentCalculator.formatPakistanPhoneDisplay(supportPhone)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("admin_announcement_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Default.NotificationsActive,
+                contentDescription = "Announcement",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = announcement.title.ifBlank { "Announcement" },
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("announcement_title")
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = announcement.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("announcement_message")
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (formattedSupport.isBlank()) {
+                            onUnavailable("Admin WhatsApp number is not configured yet.")
+                        } else {
+                            val waMsg = "Assalam-o-Alaikum, I am reaching out regarding your announcement: ${announcement.title.ifBlank { "Update" }}."
+                            launchActivitySafely(
+                                context,
+                                buildWhatsAppIntent(formattedSupport, waMsg),
+                                onUnavailable
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("announcement_whatsapp_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = null,
+                        tint = LuxuryEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Contact Admin on WhatsApp",
+                        color = LuxuryEmerald,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("announcement_ok_btn")
+            ) {
+                Text("OK / Got It", fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+    )
 }
 
 @Composable
 private fun AdminMoreScreen(
     shopName: String,
-    isMasterAppOwner: Boolean,
     onOpenDeviceLock: () -> Unit,
     onOpenGps: () -> Unit,
     onOpenReports: () -> Unit,
@@ -994,8 +1175,7 @@ private fun AdminMoreScreen(
     onOpenExpenses: () -> Unit,
     onOpenEmiCalculator: () -> Unit,
     onOpenAccounts: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenReleaseManager: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1060,31 +1240,249 @@ private fun AdminMoreScreen(
         )
         MoreMenuCard(
             title = "Shop Payment Accounts",
-            subtitle = "JazzCash, Easypaisa, Bank IBAN & owner helpline",
+            subtitle = "JazzCash, Easypaisa, Bank IBAN & helpline",
             icon = Icons.Default.AccountBalanceWallet,
             tint = LuxuryEmerald,
             onClick = onOpenAccounts,
             testTag = "more_accounts_btn"
         )
         MoreMenuCard(
-            title = "Shop Profile & Security",
-            subtitle = "Shop details, staff access, Master PIN & sign out",
+            title = "Shopkeeper Profile & Security",
+            subtitle = "Plan billing, Shop details, Master PIN & sign out",
             icon = Icons.Default.Settings,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             onClick = onOpenSettings,
             testTag = "more_settings_btn"
         )
-        if (isMasterAppOwner) {
-            MoreMenuCard(
-                title = "App Updates & Release Manager",
-                subtitle = "Publish signed APK or Play Store update for all users",
-                icon = Icons.Default.SystemUpdate,
-                tint = MaterialTheme.colorScheme.primary,
-                onClick = onOpenReleaseManager,
-                testTag = "more_release_manager_btn"
-            )
+    }
+}
+
+@Composable
+internal fun ShopkeeperSuspendedScreen(
+    shopName: String,
+    supportPhone: String,
+    onRefreshStatus: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val formattedSupport = remember(supportPhone) {
+        InstallmentCalculator.formatPakistanPhoneDisplay(supportPhone)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(24.dp)
+            .testTag("shopkeeper_suspended_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        LuxuryGlassCard(cornerRadius = 24.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    color = StatusCrimsonAlert.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.size(60.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Block,
+                            contentDescription = "Account Suspended",
+                            tint = StatusCrimsonAlert,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "Account Suspended — Contact Admin",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = StatusCrimsonAlert,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Your Shopkeeper portal ($shopName) is currently blocked. Please contact the platform administrator to reactivate your account.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                if (formattedSupport.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "ADMIN SUPPORT HELPLINE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formattedSupport,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = NeoBankSansFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("suspended_support_phone")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                launchActivitySafely(context, buildDialIntent(formattedSupport)) { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("suspended_call_admin_btn")
+                        ) {
+                            Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Call Admin", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val msg = "Assalam-o-Alaikum, my Shopkeeper account ($shopName) is showing Account Suspended. Please reactivate it."
+                                launchActivitySafely(context, buildWhatsAppIntent(formattedSupport, msg)) { err ->
+                                    Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("suspended_whatsapp_admin_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("WhatsApp", maxLines = 1)
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onRefreshStatus,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("suspended_refresh_status_btn")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Refresh Account Status", maxLines = 1)
+                }
+                TextButton(
+                    onClick = onSignOut,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("suspended_sign_out_btn")
+                ) {
+                    Text("Sign Out", color = StatusCrimsonAlert)
+                }
+            }
         }
     }
+}
+
+@Composable
+internal fun ShopkeeperTopUpDialog(
+    prompt: ShopkeeperTopUpPrompt,
+    onDismiss: () -> Unit,
+    onCallAdmin: (String) -> Unit
+) {
+    val formattedSupport = remember(prompt.supportPhone) {
+        InstallmentCalculator.formatPakistanPhoneDisplay(prompt.supportPhone)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("shopkeeper_topup_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Default.CreditCard,
+                contentDescription = "Top Up Required",
+                tint = StatusCrimsonAlert,
+                modifier = Modifier.size(34.dp)
+            )
+        },
+        title = {
+            Text(
+                text = prompt.title,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = prompt.message,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (formattedSupport.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Top-Up Helpline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formattedSupport,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = NeoBankSansFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (formattedSupport.isNotBlank()) {
+                Button(
+                    onClick = { onCallAdmin(formattedSupport) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("topup_call_admin_btn")
+                ) {
+                    Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Contact Admin", maxLines = 1)
+                }
+            } else {
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("OK", maxLines = 1)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("topup_dismiss_btn")
+            ) {
+                Text("Dismiss", maxLines = 1)
+            }
+        }
+    )
 }
 
 @Composable
@@ -1167,7 +1565,7 @@ private fun OwnerBiometricVaultOverlay(
         BiometricAuthHelper.authenticateOwner(
             context = context,
             title = "$shopName Security Lock",
-            subtitle = "Verify fingerprint or biometric to unlock Shop Owner Portal",
+            subtitle = "Verify fingerprint or biometric to unlock Shopkeeper Portal",
             onSuccess = onUnlocked,
             onUsePinFallback = { showPinEntry = true },
             onError = { msg -> authError = msg }
@@ -1199,7 +1597,7 @@ private fun OwnerBiometricVaultOverlay(
                     modifier = Modifier.size(44.dp)
                 )
                 Text(
-                    text = "Shop Owner Vault Locked",
+                    text = "Shopkeeper Vault Locked",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -1230,7 +1628,7 @@ private fun OwnerBiometricVaultOverlay(
                                 pinInput = it.filter(Char::isDigit).take(12)
                                 authError = null
                             },
-                            label = { Text("Admin Master PIN") },
+                            label = { Text("Shopkeeper Master PIN") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,

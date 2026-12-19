@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
 import android.util.Log
+import com.example.data.model.InstallmentCalculator
 
 data class LocalDpcStatus(
     val packageName: String,
@@ -212,7 +213,7 @@ class DeviceControlManager(private val context: Context) {
             return DpcActionResult.Failed("No Admin Master PIN has been configured yet. Unlock by recording payment or setting an Admin Master PIN in Admin Settings.")
         }
         if (!policyStore.verifyStoredMasterPin(pin)) {
-            return DpcActionResult.Failed("Invalid Admin Master PIN.")
+            return DpcActionResult.Failed("Invalid Shopkeeper Master PIN.")
         }
         policyStore.grantAdminBypass()
         val manager = dpm
@@ -225,7 +226,7 @@ class DeviceControlManager(private val context: Context) {
             } catch (_: Exception) {
             }
         }
-        return DpcActionResult.Applied("Admin Master PIN verified. Device temporarily unlocked.")
+        return DpcActionResult.Applied("Shopkeeper Master PIN verified. Device temporarily unlocked.")
     }
 
     fun releaseDeviceOwnership(
@@ -235,13 +236,13 @@ class DeviceControlManager(private val context: Context) {
     ): DpcActionResult {
         if (remainingBalancePkr > 0L) {
             return DpcActionResult.Failed(
-                "Cannot unenroll or release device while remaining balance is PKR $remainingBalancePkr. Balance must be PKR 0."
+                "Cannot unenroll or release device while remaining balance is ${InstallmentCalculator.formatPkr(remainingBalancePkr)}. Balance must be Rs. 0."
             )
         }
         val snapshot = policyStore.readSnapshot()
         if (!adminAuthorized) {
             if (!snapshot.hasMasterPinConfigured() || masterPin.isNullOrBlank() || !policyStore.verifyStoredMasterPin(masterPin)) {
-                return DpcActionResult.Failed("Valid Admin Master PIN is required to unenroll and release this device.")
+                return DpcActionResult.Failed("Valid Shopkeeper Master PIN is required to unenroll and release this device.")
             }
         }
 

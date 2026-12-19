@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import com.example.R
+import com.example.data.model.AdminAnnouncementConfig
 import com.example.data.model.AdminUser
 import com.example.data.model.AppNotification
 import com.example.data.model.AuditLog
@@ -32,6 +33,8 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PaymentVerificationStatus
 import com.example.data.model.QrProvisioningConfig
+import com.example.data.model.RecoveryFollowUp
+import com.example.data.model.ShopkeeperProfile
 import com.example.data.model.UserRole
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
@@ -51,7 +54,9 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -109,9 +114,8 @@ class FinanceRepository(
     )
 
     companion object {
-        const val BOOTSTRAPPED_ADMIN_EMAIL = "malikshaheen76755@gmail.com"
         const val PRIMARY_FIRESTORE_DB_ID = "ai-studio-android-malikmob-a950c929-dbb9-4892-ba21-542442acbb55"
-        const val DEFAULT_ADMIN_DISPLAY_NAME = "Shop Owner"
+        const val DEFAULT_ADMIN_DISPLAY_NAME = "Shopkeeper"
         const val CUSTOMER_CREATOR_APP_NAME = "CustomerCreator"
         const val AGREEMENT_VERSION = "v1.0-PK"
 
@@ -348,11 +352,18 @@ class FinanceRepository(
         val email = (user.email ?: "").trim().lowercase(Locale.ROOT)
         val rawPhone = (user.phoneNumber ?: "").trim()
         return try {
-            if (preferAdminPortal || email == BOOTSTRAPPED_ADMIN_EMAIL) {
+            if (preferAdminPortal) {
                 val resolvedName = shopNameOverride.trim().ifBlank {
                     user.displayName?.takeIf { it.isNotBlank() } ?: DEFAULT_ADMIN_DISPLAY_NAME
                 }
                 upsertOwnerAdmin(uid, email, resolvedName, shopNameOverride)
+                return Result.success(UserRole.ADMIN to null)
+            }
+
+            val shopkeeperDoc = runCatching { fetchShopkeeperProfile(uid, email) }.getOrNull()
+            if (shopkeeperDoc != null) {
+                cachedOwnerScopeAdminUid = uid
+                cachedOwnerScopeValue = uid
                 return Result.success(UserRole.ADMIN to null)
             }
 
@@ -1094,7 +1105,7 @@ class FinanceRepository(
                 customerEmail = enriched.customerEmail,
                 category = "NEW_MOBILE_SALE",
                 title = "New Customer & Sale: ${enriched.customerCode}",
-                message = "${enriched.fullName} registered for ${enriched.mobileBrand} ${enriched.mobileModel} (PKR ${enriched.totalPricePkr}).",
+                message = "${enriched.fullName} registered for ${enriched.mobileBrand} ${enriched.mobileModel} (${InstallmentCalculator.formatPkr(enriched.totalPricePkr)}).",
                 ownerUid = ownerUid
             )
             Result.success(docRef.id)
@@ -1298,7 +1309,7 @@ class FinanceRepository(
                 Triple(
                     adjusted.totalInstallments,
                     adjusted.monthlyInstallmentPkr,
-                    status.name to "Updated ${live.customerCode} plan to PKR ${adjusted.monthlyInstallmentPkr}/mo x ${adjusted.totalInstallments} months (due day ${adjusted.dueDayOfMonth}, grace ${adjusted.gracePeriodDays}d)"
+                    status.name to "Updated ${live.customerCode} plan to ${InstallmentCalculator.formatPkr(adjusted.monthlyInstallmentPkr)}/mo x ${adjusted.totalInstallments} months (due day ${adjusted.dueDayOfMonth}, grace ${adjusted.gracePeriodDays}d)"
                 )
             }.await()
             syncContractFields(
@@ -1428,7 +1439,7 @@ class FinanceRepository(
                     val liveCust = custSnap.toObject(CustomerRecord::class.java)
                         ?: throw IllegalStateException("Customer record ${customer.id} not found.")
                     if (amountPkr > liveCust.remainingBalancePkr) {
-                        throw IllegalStateException("Payment PKR $amountPkr exceeds remaining balance PKR ${liveCust.remainingBalancePkr}.")
+                        throw IllegalStateException("Payment ${InstallmentCalculator.formatPkr(amountPkr)} exceeds remaining balance ${InstallmentCalculator.formatPkr(liveCust.remainingBalancePkr)}.")
                     }
                     val nextInstNum = (liveCust.paidInstallments + 1).coerceAtMost(liveCust.totalInstallments)
                     val balanceUpdates = InstallmentCalculator.applyVerifiedPaymentMath(
@@ -1444,6 +1455,7 @@ class FinanceRepository(
                         nowEpochMs = effectivePaidAt,
                         isPartialPayment = isPartialPayment
                     )
+                    val taggedNotes = InstallmentCalculator.encodeMethodTaggedNotes(method, notes)
                     tx.set(
                         payRef,
                         mapOf(
@@ -1456,12 +1468,12 @@ class FinanceRepository(
                             "amountPkr" to amountPkr,
                             "lateFeePkr" to safeLateFee,
                             "isPartialPayment" to isPartialPayment,
-                            "paymentMethod" to method.name,
+                            "paymentMethod" to method.firestoreValue,
                             "referenceNumber" to referenceNumber.trim(),
                             "receiptNumber" to receiptNo,
                             "installmentNumber" to nextInstNum,
                             "verificationStatus" to status.name,
-                            "notes" to notes.trim(),
+                            "notes" to taggedNotes,
                             "recordedByUid" to adminUid,
                             "verifiedByUid" to adminUid,
                             "paidAtEpochMs" to effectivePaidAt,
@@ -1478,9 +1490,10 @@ class FinanceRepository(
                     val liveCust = custSnap.toObject(CustomerRecord::class.java)
                         ?: throw IllegalStateException("Customer record ${customer.id} not found.")
                     if (amountPkr > liveCust.remainingBalancePkr) {
-                        throw IllegalStateException("Payment PKR $amountPkr exceeds remaining balance PKR ${liveCust.remainingBalancePkr}.")
+                        throw IllegalStateException("Payment ${InstallmentCalculator.formatPkr(amountPkr)} exceeds remaining balance ${InstallmentCalculator.formatPkr(liveCust.remainingBalancePkr)}.")
                     }
                     val nextInstNum = (liveCust.paidInstallments + 1).coerceAtMost(liveCust.totalInstallments)
+                    val taggedNotes = InstallmentCalculator.encodeMethodTaggedNotes(method, notes)
                     tx.set(
                         payRef,
                         mapOf(
@@ -1493,12 +1506,12 @@ class FinanceRepository(
                             "amountPkr" to amountPkr,
                             "lateFeePkr" to safeLateFee,
                             "isPartialPayment" to isPartialPayment,
-                            "paymentMethod" to method.name,
+                            "paymentMethod" to method.firestoreValue,
                             "referenceNumber" to referenceNumber.trim(),
                             "receiptNumber" to receiptNo,
                             "installmentNumber" to nextInstNum,
                             "verificationStatus" to status.name,
-                            "notes" to notes.trim(),
+                            "notes" to taggedNotes,
                             "recordedByUid" to adminUid,
                             "verifiedByUid" to "",
                             "paidAtEpochMs" to effectivePaidAt,
@@ -1522,16 +1535,16 @@ class FinanceRepository(
 
             if (verifyImmediately) {
                 val updates = outcome.third
-                syncContractFields(
-                    customer.id,
-                    mapOf(
-                        "totalPaidPkr" to (updates["totalPaidPkr"] ?: outcome.first.totalPaidPkr),
-                        "remainingBalancePkr" to outcome.second,
-                        "paidInstallments" to (updates["paidInstallments"] ?: outcome.first.paidInstallments),
-                        "financingStatus" to (updates["financingStatus"] ?: outcome.first.financingStatus),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val contractUpdates = mutableMapOf<String, Any>(
+                    "totalPaidPkr" to (updates["totalPaidPkr"] ?: outcome.first.totalPaidPkr),
+                    "remainingBalancePkr" to outcome.second,
+                    "paidInstallments" to (updates["paidInstallments"] ?: outcome.first.paidInstallments),
+                    "financingStatus" to (updates["financingStatus"] ?: outcome.first.financingStatus),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                updates["deviceLockStatus"]?.let { contractUpdates["deviceLockStatus"] = it }
+                updates["isLocked"]?.let { contractUpdates["isLocked"] = it }
+                syncContractFields(customer.id, contractUpdates)
                 notifyAfterVerifiedPayment(outcome.first, amountPkr, outcome.second, adminUid, ownerUid)
             } else {
                 createNotificationInternal(
@@ -1541,7 +1554,7 @@ class FinanceRepository(
                     customerEmail = customer.customerEmail,
                     category = "PAYMENT_RECEIVED",
                     title = "Payment Pending Verification",
-                    message = "${customer.fullName} submitted PKR $amountPkr (${method.label}). Verify to update balance.",
+                    message = "${customer.fullName} submitted ${InstallmentCalculator.formatPkr(amountPkr)} (${method.label}). Verify to update balance.",
                     ownerUid = ownerUid
                 )
             }
@@ -1550,7 +1563,7 @@ class FinanceRepository(
                 "PAYMENT",
                 payRef.id,
                 "PAYMENT_RECORDED",
-                "Recorded PKR $amountPkr (${method.label}) for ${customer.customerCode}, receipt $receiptNo",
+                "Recorded ${InstallmentCalculator.formatPkr(amountPkr)} (${method.label}) for ${customer.customerCode}, receipt $receiptNo",
                 adminUid,
                 ownerUid
             )
@@ -1670,7 +1683,7 @@ class FinanceRepository(
                     throw IllegalStateException("Payment amount must be greater than zero.")
                 }
                 if (livePay.amountPkr > currentCust.remainingBalancePkr) {
-                    throw IllegalStateException("Payment PKR ${livePay.amountPkr} exceeds remaining balance PKR ${currentCust.remainingBalancePkr}. Use Correct Payment first.")
+                    throw IllegalStateException("Payment ${InstallmentCalculator.formatPkr(livePay.amountPkr)} exceeds remaining balance ${InstallmentCalculator.formatPkr(currentCust.remainingBalancePkr)}. Use Correct Payment first.")
                 }
                 val balanceUpdates = InstallmentCalculator.applyVerifiedPaymentMath(
                     totalPricePkr = currentCust.totalPricePkr,
@@ -1698,22 +1711,22 @@ class FinanceRepository(
             }.await()
 
             val newRemaining = (txUpdates["remainingBalancePkr"] as? Long) ?: 0L
-            syncContractFields(
-                customer.id,
-                mapOf(
-                    "totalPaidPkr" to (txUpdates["totalPaidPkr"] ?: liveCust.totalPaidPkr),
-                    "remainingBalancePkr" to newRemaining,
-                    "paidInstallments" to (txUpdates["paidInstallments"] ?: liveCust.paidInstallments),
-                    "financingStatus" to (txUpdates["financingStatus"] ?: liveCust.financingStatus),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val contractUpdates = mutableMapOf<String, Any>(
+                "totalPaidPkr" to (txUpdates["totalPaidPkr"] ?: liveCust.totalPaidPkr),
+                "remainingBalancePkr" to newRemaining,
+                "paidInstallments" to (txUpdates["paidInstallments"] ?: liveCust.paidInstallments),
+                "financingStatus" to (txUpdates["financingStatus"] ?: liveCust.financingStatus),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            txUpdates["deviceLockStatus"]?.let { contractUpdates["deviceLockStatus"] = it }
+            txUpdates["isLocked"]?.let { contractUpdates["isLocked"] = it }
+            syncContractFields(customer.id, contractUpdates)
             notifyAfterVerifiedPayment(liveCust, liveAmount, newRemaining, adminUid, ownerUid)
             logAuditInternal(
                 "PAYMENT",
                 payment.id,
                 "PAYMENT_VERIFIED",
-                "Verified payment ${payment.receiptNumber} of PKR $liveAmount",
+                "Verified payment ${payment.receiptNumber} of ${InstallmentCalculator.formatPkr(liveAmount)}",
                 adminUid,
                 ownerUid
             )
@@ -1790,13 +1803,16 @@ class FinanceRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                livePay.amountPkr to mapOf(
+                val contractMap = mutableMapOf<String, Any>(
                     "totalPaidPkr" to newPaid,
                     "remainingBalancePkr" to newRemaining,
                     "paidInstallments" to newPaidInst,
                     "financingStatus" to recomputedStatus.name,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                balanceUpdates["deviceLockStatus"]?.let { contractMap["deviceLockStatus"] = it }
+                balanceUpdates["isLocked"]?.let { contractMap["isLocked"] = it }
+                livePay.amountPkr to contractMap
             }.await()
 
             syncContractFields(customer.id, contractUpdateMap)
@@ -1804,7 +1820,7 @@ class FinanceRepository(
                 "PAYMENT",
                 payment.id,
                 "PAYMENT_CORRECTED",
-                "Corrected ${payment.receiptNumber} from PKR $previousAmount to PKR $correctedAmountPkr. Reason: $correctionReason",
+                "Corrected ${payment.receiptNumber} from ${InstallmentCalculator.formatPkr(previousAmount)} to ${InstallmentCalculator.formatPkr(correctedAmountPkr)}. Reason: $correctionReason",
                 adminUid,
                 ownerUid
             )
@@ -1836,20 +1852,21 @@ class FinanceRepository(
                 message = if (isCompleted) {
                     "All installments for ${customer.mobileBrand} ${customer.mobileModel} are paid. Device ready for release."
                 } else {
-                    "Received PKR $amountPkr. Remaining balance: PKR $newRemaining."
+                    "Received ${InstallmentCalculator.formatPkr(amountPkr)}. Remaining balance: ${InstallmentCalculator.formatPkr(newRemaining)}."
                 },
                 ownerUid = ownerUid
             )
         }
         if (isCompleted) {
+            runCatching { cleanupCustomerBulkyStorage(customer.id) }
             createNotificationInternal(
                 recipientRole = "ADMIN",
                 customerId = customer.id,
                 customerUid = customer.customerUid,
                 customerEmail = customer.customerEmail,
                 category = "FINANCING_COMPLETED",
-                title = "Ready to Release: ${customer.customerCode}",
-                message = "${customer.fullName} completed all installments. You may now release the device from management.",
+                title = "Released & Storage Cleaned: ${customer.customerCode}",
+                message = "${customer.fullName} completed all installments. Device marked RELEASED and customer photos removed to free storage.",
                 ownerUid = ownerUid
             )
         }
@@ -1857,7 +1874,7 @@ class FinanceRepository(
             "CUSTOMER",
             customer.id,
             "BALANCE_UPDATED",
-            "Balance updated to PKR $newRemaining after verified payment of PKR $amountPkr",
+            "Balance updated to ${InstallmentCalculator.formatPkr(newRemaining)} after verified payment of ${InstallmentCalculator.formatPkr(amountPkr)}",
             adminUid,
             ownerUid
         )
@@ -1943,6 +1960,9 @@ class FinanceRepository(
                 message = details.take(350),
                 ownerUid = effectiveOwnerUid
             )
+            if (newLockStatus == DeviceLockStatus.RELEASED) {
+                runCatching { cleanupCustomerBulkyStorage(customer.id) }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2072,6 +2092,102 @@ class FinanceRepository(
         }
     }
 
+    suspend fun fetchShopkeeperProfile(uid: String, email: String = ""): ShopkeeperProfile? {
+        val cleanUid = uid.trim()
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        if (cleanUid.isBlank() && cleanEmail.isBlank()) return null
+        val databases = listOfNotNull(db, fallbackDb).distinct()
+        for (targetDb in databases) {
+            try {
+                if (cleanUid.isNotBlank()) {
+                    val byId = targetDb.collection("shopkeepers").document(cleanUid).get().await()
+                    ShopkeeperProfile.fromSnapshot(byId)?.let { return it }
+
+                    val byUidQuery = targetDb.collection("shopkeepers")
+                        .whereEqualTo("uid", cleanUid)
+                        .limit(1)
+                        .get()
+                        .await()
+                    byUidQuery.documents.firstOrNull()?.let { doc ->
+                        ShopkeeperProfile.fromSnapshot(doc)?.let { return it }
+                    }
+                }
+                if (cleanEmail.isNotBlank()) {
+                    val byEmailQuery = targetDb.collection("shopkeepers")
+                        .whereEqualTo("email", cleanEmail)
+                        .limit(1)
+                        .get()
+                        .await()
+                    byEmailQuery.documents.firstOrNull()?.let { doc ->
+                        ShopkeeperProfile.fromSnapshot(doc)?.let { return it }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d("FinanceRepo", "Skipping shopkeepers read on db instance: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    fun observeShopkeeperProfile(uid: String, email: String = ""): Flow<ShopkeeperProfile?> = flow {
+        val cleanUid = uid.trim()
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        if (cleanUid.isBlank() && cleanEmail.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val direct = fetchShopkeeperProfile(cleanUid, cleanEmail)
+        val ownerScoped = if (direct == null && cleanUid.isNotBlank()) {
+            val ownerUid = runCatching { resolveAdminOwnerScopeUid() }.getOrNull()
+            if (!ownerUid.isNullOrBlank() && ownerUid != cleanUid) {
+                fetchShopkeeperProfile(ownerUid, "")
+            } else null
+        } else null
+        val initial = direct ?: ownerScoped
+        emit(initial)
+
+        val resolvedDocId = initial?.id?.takeIf { it.isNotBlank() } ?: cleanUid
+        if (resolvedDocId.isBlank()) return@flow
+
+        emitAll(
+            db.collection("shopkeepers")
+                .document(resolvedDocId)
+                .snapshots()
+                .map { snap -> ShopkeeperProfile.fromSnapshot(snap) ?: initial }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    Log.d("FinanceRepo", "Shopkeeper snapshot listener paused: ${e.message}")
+                }
+        )
+    }
+
+    suspend fun consumeShopkeeperTokenOnDeviceLock(profile: ShopkeeperProfile): Result<Unit> {
+        if (profile.isMonthlyMode || profile.id.isBlank()) return Result.success(Unit)
+        return try {
+            val docRef = db.collection("shopkeepers").document(profile.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val current = (snap.get("tokens") as? Number)?.toLong() ?: profile.tokens
+                val nextTokens = (current - 1L).coerceAtLeast(0L)
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "tokens" to nextTokens,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FinanceRepo", "Non-blocking shopkeeper token decrement warning: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchQrProvisioningConfig(): QrProvisioningConfig? {
         val databases = listOfNotNull(db, fallbackDb).distinct()
         for (targetDb in databases) {
@@ -2083,6 +2199,11 @@ class FinanceRepository(
                 val usePkg = doc.getBoolean("usePackageChecksum") ?: false
                 val ssid = doc.getString("wifiSsid").orEmpty().trim()
                 val pass = doc.getString("wifiPassword").orEmpty()
+                val rawSupportPhone = (doc.getString("supportPhone")
+                    ?: doc.getString("adminPhone")
+                    ?: doc.getString("ownerPhone"))
+                    .orEmpty().trim()
+                val formattedSupport = InstallmentCalculator.formatPakistanPhoneDisplay(rawSupportPhone)
                 val updatedBy = doc.getString("updatedByUid").orEmpty().trim()
                 val updatedAtMs = (doc.get("updatedAtEpochMs") as? Number)?.toLong() ?: 0L
                 return QrProvisioningConfig(
@@ -2091,6 +2212,7 @@ class FinanceRepository(
                     usePackageChecksum = usePkg,
                     wifiSsid = ssid,
                     wifiPassword = pass,
+                    supportPhone = formattedSupport,
                     updatedByUid = updatedBy,
                     updatedAtEpochMs = updatedAtMs
                 )
@@ -2101,6 +2223,40 @@ class FinanceRepository(
             }
         }
         return null
+    }
+
+    fun observeAdminAnnouncement(): Flow<AdminAnnouncementConfig?> = callbackFlow {
+        val registration = db.collection("app_config").document("announcement")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.d("FinanceRepo", "Announcement listener error: ${error.message}")
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                if (snapshot == null || !snapshot.exists()) {
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                val enabled = snapshot.getBoolean("enabled") ?: false
+                val title = snapshot.getString("title").orEmpty().trim()
+                val message = snapshot.getString("message").orEmpty().trim()
+                val rawUpdatedAt = snapshot.get("updatedAt")
+                val updatedAtKey = when (rawUpdatedAt) {
+                    is com.google.firebase.Timestamp -> "${rawUpdatedAt.seconds}:${rawUpdatedAt.nanoseconds}"
+                    is Number -> rawUpdatedAt.toLong().toString()
+                    is String -> rawUpdatedAt.trim()
+                    else -> ""
+                }
+                trySend(
+                    AdminAnnouncementConfig(
+                        enabled = enabled,
+                        title = title,
+                        message = message,
+                        updatedAt = updatedAtKey
+                    )
+                )
+            }
+        awaitClose { registration.remove() }
     }
 
     suspend fun saveQrProvisioningConfig(config: QrProvisioningConfig): Result<Unit> {
@@ -2155,7 +2311,7 @@ class FinanceRepository(
                 customerEmail = customer.customerEmail,
                 category = if (customer.financingStatus == FinancingStatus.OVERDUE.name) "OVERDUE_REMINDER" else "PAYMENT_REMINDER",
                 title = "Installment Reminder (${customer.customerCode})",
-                message = "Your monthly installment of PKR ${customer.monthlyInstallmentPkr} for ${customer.mobileBrand} ${customer.mobileModel} is due. Please clear dues to avoid device restrictions.",
+                message = "Your monthly installment of ${InstallmentCalculator.formatPkr(customer.monthlyInstallmentPkr)} for ${customer.mobileBrand} ${customer.mobileModel} is due. Please clear dues to avoid device restrictions.",
                 ownerUid = ownerUid
             )
             Result.success(Unit)
@@ -2534,6 +2690,42 @@ class FinanceRepository(
         }
     }
 
+    suspend fun cleanupCustomerBulkyStorage(customerId: String): Result<Int> {
+        val cleanId = customerId.trim()
+        if (cleanId.isBlank()) return Result.success(0)
+        return try {
+            val docsRef = db.collection("customers").document(cleanId).collection("documents")
+            val docsSnap = docsRef.get().await()
+            var deletedCount = 0
+            if (!docsSnap.isEmpty) {
+                val batch = db.batch()
+                for (doc in docsSnap.documents) {
+                    batch.delete(doc.reference)
+                    deletedCount++
+                }
+                batch.commit().await()
+            }
+            runCatching {
+                db.collection("customers").document(cleanId).update(
+                    mapOf(
+                        "hasPhoto" to false,
+                        "hasCnicFront" to false,
+                        "hasCnicBack" to false,
+                        "hasGuarantorPhoto" to false,
+                        "hasSignature" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(deletedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FinanceRepo", "Bulky storage cleanup skipped for $cleanId: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateCustomerGpsHeartbeat(
         customerId: String,
         latitude: Double,
@@ -2759,7 +2951,7 @@ class FinanceRepository(
                 entityType = "ADMIN_ACCESS",
                 entityId = targetAdmin.uid,
                 action = "ADMIN_ACCESS_REVOKED",
-                summary = "Revoked Admin access for ${targetAdmin.email} (${targetAdmin.uid})",
+                summary = "Revoked staff access for ${targetAdmin.email} (${targetAdmin.uid})",
                 actorUid = actorUid,
                 ownerUid = ownerUid
             )
@@ -2771,6 +2963,124 @@ class FinanceRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun createStaffSalesmanAccount(
+        context: Context,
+        displayName: String,
+        email: String,
+        password: String,
+        shopName: String
+    ): Result<String> {
+        val cleanName = displayName.trim().take(100)
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        val cleanPassword = password.trim()
+        val cleanShop = shopName.trim().take(100)
+        return try {
+            val actorUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
+            require(cleanName.length >= 2) { "Enter staff/salesman name (at least 2 characters)." }
+            require(cleanEmail.contains("@")) { "Enter a valid email address for staff login." }
+            require(cleanPassword.length >= 6) { "Password must be at least 6 characters." }
+
+            val creatorAuth = getOrCreateCustomerCreatorAuth(context)
+            val createdUid = creatorAuth.createUserWithEmailAndPassword(cleanEmail, cleanPassword).await().user?.uid
+                ?: throw IllegalStateException("Staff auth account creation failed.")
+            runCatching { creatorAuth.signOut() }
+
+            db.collection("admins").document(createdUid).set(
+                mapOf(
+                    "uid" to createdUid,
+                    "ownerUid" to ownerUid,
+                    "email" to cleanEmail,
+                    "displayName" to cleanName,
+                    "shopName" to cleanShop,
+                    "role" to "STAFF",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            logAuditInternal(
+                entityType = "ADMIN_ACCESS",
+                entityId = createdUid,
+                action = "STAFF_ACCOUNT_CREATED",
+                summary = "Created Staff/Salesman login for $cleanName ($cleanEmail)",
+                actorUid = actorUid,
+                ownerUid = ownerUid
+            )
+            Result.success(createdUid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "admins")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveRecoveryFollowUp(
+        customerId: String,
+        assignedCollector: String,
+        promiseDateEpochMs: Long,
+        followUpNote: String,
+        ownerUidOverride: String = ""
+    ): Result<RecoveryFollowUp> {
+        return try {
+            val actorUid = requireUserId()
+            val ownerUid = ownerUidOverride.ifBlank { resolveAdminOwnerScopeUid() }
+            val nowMs = System.currentTimeMillis()
+            val summary = InstallmentCalculator.encodeRecoveryAuditSummary(
+                collector = assignedCollector,
+                promiseDateEpochMs = promiseDateEpochMs,
+                updatedAtEpochMs = nowMs,
+                note = followUpNote
+            )
+            logAuditInternal(
+                entityType = "RECOVERY_FOLLOWUP",
+                entityId = customerId,
+                action = "RECOVERY_UPDATED",
+                summary = summary,
+                actorUid = actorUid,
+                ownerUid = ownerUid
+            )
+            Result.success(
+                RecoveryFollowUp(
+                    customerId = customerId,
+                    assignedCollector = assignedCollector.trim(),
+                    promiseDateEpochMs = promiseDateEpochMs,
+                    followUpNote = followUpNote.trim(),
+                    updatedAtEpochMs = nowMs
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "audit_logs")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveCollectorsList(collectors: List<String>): Result<Unit> {
+        return try {
+            val actorUid = requireUserId()
+            val ownerUid = resolveAdminOwnerScopeUid()
+            val summary = InstallmentCalculator.encodeCollectorsAuditSummary(collectors)
+            logAuditInternal(
+                entityType = "SHOP_COLLECTORS",
+                entityId = ownerUid,
+                action = "COLLECTORS_UPDATED",
+                summary = summary,
+                actorUid = actorUid,
+                ownerUid = ownerUid
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "audit_logs")
+            Result.failure(e)
+        }
+    }
+
 
     private suspend fun logAuditInternal(
         entityType: String,
@@ -2838,7 +3148,7 @@ class FinanceRepository(
             val uid = requireUserId()
             require(amountPkr > 0L) { "Payment amount must be greater than zero." }
             require(amountPkr <= customer.remainingBalancePkr) {
-                "Amount cannot exceed remaining balance (PKR ${customer.remainingBalancePkr})."
+                "Amount cannot exceed remaining balance (${InstallmentCalculator.formatPkr(customer.remainingBalancePkr)})."
             }
             val now = System.currentTimeMillis()
             val receiptNo = "PROOF-${now.toString().takeLast(7)}"
@@ -2848,6 +3158,10 @@ class FinanceRepository(
                 amountPkr < customer.monthlyInstallmentPkr.coerceAtMost(customer.remainingBalancePkr)
             val nextInstNum = (customer.paidInstallments + 1).coerceAtMost(customer.totalInstallments)
 
+            val taggedProofNotes = InstallmentCalculator.encodeMethodTaggedNotes(
+                method,
+                notes.trim().ifBlank { "Customer submitted proof" }
+            )
             payRef.set(
                 mapOf(
                     "ownerUid" to customer.ownerUid,
@@ -2859,12 +3173,12 @@ class FinanceRepository(
                     "amountPkr" to amountPkr,
                     "lateFeePkr" to 0L,
                     "isPartialPayment" to isPartial,
-                    "paymentMethod" to method.name,
+                    "paymentMethod" to method.firestoreValue,
                     "referenceNumber" to referenceNumber.trim(),
                     "receiptNumber" to receiptNo,
                     "installmentNumber" to nextInstNum,
                     "verificationStatus" to PaymentVerificationStatus.PENDING_VERIFICATION.name,
-                    "notes" to notes.trim().ifBlank { "Customer submitted proof" },
+                    "notes" to taggedProofNotes,
                     "recordedByUid" to uid,
                     "verifiedByUid" to "",
                     "paidAtEpochMs" to now,
@@ -2911,7 +3225,7 @@ class FinanceRepository(
                     customerEmail = customer.customerEmail,
                     category = "PAYMENT_PROOF_UPLOADED",
                     title = "Payment Proof: ${customer.customerCode}",
-                    message = "${customer.fullName} submitted PKR $amountPkr (${method.label}) ref ${referenceNumber.trim()}. Review & verify.",
+                    message = "${customer.fullName} submitted ${InstallmentCalculator.formatPkr(amountPkr)} (${method.label}) ref ${referenceNumber.trim()}. Review & verify.",
                     ownerUid = customer.ownerUid
                 )
             }
@@ -3094,7 +3408,7 @@ class FinanceRepository(
                 entityType = "INVENTORY",
                 entityId = docRef.id,
                 action = "INVENTORY_ADDED",
-                summary = "Added ${brand.trim()} ${model.trim()} (IMEI ${imei1.trim()}) • Cost PKR $purchaseCostPkr",
+                summary = "Added ${brand.trim()} ${model.trim()} (IMEI ${imei1.trim()}) • Cost ${InstallmentCalculator.formatPkr(purchaseCostPkr)}",
                 actorUid = actorUid,
                 ownerUid = ownerUid
             )
@@ -3191,7 +3505,7 @@ class FinanceRepository(
                 entityType = "EXPENSE",
                 entityId = docRef.id,
                 action = "EXPENSE_ADDED",
-                summary = "Recorded expense '${title.trim()}' (${category.trim()}) PKR $amountPkr",
+                summary = "Recorded expense '${title.trim()}' (${category.trim()}) ${InstallmentCalculator.formatPkr(amountPkr)}",
                 actorUid = actorUid,
                 ownerUid = ownerUid
             )

@@ -216,12 +216,28 @@ fun ContactAndPaymentScreen(
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                             )
                                         }
-                                        Text(
-                                            text = contactConfig.shopName.ifBlank { "Smart Mobile Finance" },
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            if (contactConfig.shopLogoBase64.isNotBlank()) {
+                                                ShopLogoBadge(
+                                                    logoBase64 = contactConfig.shopLogoBase64,
+                                                    contentDescription = "Shop Logo",
+                                                    size = 48.dp,
+                                                    cornerRadius = 12.dp,
+                                                    containerColor = Color.White.copy(alpha = 0.2f),
+                                                    iconTint = Color.White
+                                                )
+                                            }
+                                            Text(
+                                                text = contactConfig.shopName.ifBlank { "Smart Mobile Finance" },
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                         Text(
                                             text = "Contact your shop owner directly or send your installment using the verified mobile wallet or bank accounts below.",
                                             style = MaterialTheme.typography.bodyMedium,
@@ -261,12 +277,12 @@ fun ContactAndPaymentScreen(
                                         Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(
-                                                text = "Shop Owner Contact",
+                                                text = "Shopkeeper Contact",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                             Text(
-                                                text = contactConfig.ownerName.ifBlank { "Shop Owner" },
+                                                text = contactConfig.ownerName.ifBlank { "Shopkeeper" },
                                                 style = MaterialTheme.typography.titleLarge,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -279,7 +295,7 @@ fun ContactAndPaymentScreen(
 
                                     HorizontalDivider()
 
-                                    val activeOwnerPhone = contactConfig.ownerPhone.trim()
+                                    val activeOwnerPhone = com.example.data.model.InstallmentCalculator.formatPakistanPhoneDisplay(contactConfig.ownerPhone)
                                     if (activeOwnerPhone.isNotEmpty()) {
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -337,7 +353,7 @@ fun ContactAndPaymentScreen(
                                         }
                                     } else {
                                         Text(
-                                            text = "Shop phone number has not been configured by the shop owner yet.",
+                                            text = "Shop phone number has not been configured by the shopkeeper yet.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -359,9 +375,9 @@ fun ContactAndPaymentScreen(
                     // JazzCash & Easypaisa Separate Cards
                     item(key = "contact_wallets_cards", contentType = "wallet_cards") {
                         val activeJazzTitle = contactConfig.jazzCashTitle.trim()
-                        val activeJazzNumber = contactConfig.jazzCashNumber.trim()
+                        val activeJazzNumber = com.example.data.model.InstallmentCalculator.formatPakistanPhoneDisplay(contactConfig.jazzCashNumber)
                         val activeEasyTitle = contactConfig.easyPaisaTitle.trim()
-                        val activeEasyNumber = contactConfig.easyPaisaNumber.trim()
+                        val activeEasyNumber = com.example.data.model.InstallmentCalculator.formatPakistanPhoneDisplay(contactConfig.easyPaisaNumber)
 
                         val onCopyJazzCash = {
                             if (activeJazzNumber.isNotBlank()) {
@@ -474,9 +490,9 @@ fun ContactAndPaymentScreen(
 
                     // Helpful Payment Verification Note
                     item(key = "contact_verification_note", contentType = "info_banner") {
-                        val activePhone = contactConfig.ownerPhone.trim()
+                        val activePhone = com.example.data.model.InstallmentCalculator.formatPakistanPhoneDisplay(contactConfig.ownerPhone)
                         val note = contactConfig.supportNote.ifBlank {
-                            "After transferring an installment, upload your payment receipt screenshot inside the Payments tab for quick owner verification."
+                            "After transferring an installment, upload your payment receipt screenshot inside the Payments tab for quick shopkeeper verification."
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -494,7 +510,7 @@ fun ContactAndPaymentScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = if (activePhone.isNotBlank()) "$note (Owner Contact: $activePhone)" else note,
+                                    text = if (activePhone.isNotBlank()) "$note (Shopkeeper Contact: $activePhone)" else note,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -623,7 +639,7 @@ private fun DigitalWalletPaymentCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = accountNumber.ifBlank { "Not configured by shop owner" },
+                        text = accountNumber.ifBlank { "Not configured by shopkeeper" },
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (hasNumber) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant

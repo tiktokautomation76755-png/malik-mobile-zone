@@ -43,7 +43,16 @@ data class LocalPolicySnapshot(
     val adminPhone: String = "",
     val masterPinHash: String = "",
     val lastTamperReason: String = "",
-    val lastTamperEpochMs: Long = 0L
+    val lastTamperEpochMs: Long = 0L,
+    val shopLogoBase64: String = "",
+    val jazzCashTitle: String = "",
+    val jazzCashNumber: String = "",
+    val easyPaisaTitle: String = "",
+    val easyPaisaNumber: String = "",
+    val bankName: String = "",
+    val bankAccountTitle: String = "",
+    val bankIban: String = "",
+    val supportNote: String = ""
 ) {
     fun hasMasterPinConfigured(): Boolean = masterPinHash.isNotBlank() && masterPinHash.contains('$')
 
@@ -58,6 +67,8 @@ data class LocalPolicySnapshot(
 
     fun shouldEnforceLock(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
         if (deviceLockStatus == DeviceLockStatus.RELEASED.name) return false
+        if (financingStatus == FinancingStatus.COMPLETED.name) return false
+        if (totalPricePkr > 0L && remainingBalancePkr <= 0L) return false
         if (isBypassActive(nowEpochMs)) return false
         if (isLocked || deviceLockStatus == DeviceLockStatus.LOCKED.name) return true
         if (localAutoLocked && remainingBalancePkr > 0L) return true
@@ -135,7 +146,16 @@ class DpcLocalPolicyStore(context: Context) {
             adminPhone = prefs.getString(KEY_ADMIN_PHONE, "").orEmpty(),
             masterPinHash = prefs.getString(KEY_MASTER_PIN_HASH, "").orEmpty(),
             lastTamperReason = prefs.getString(KEY_LAST_TAMPER_REASON, "").orEmpty(),
-            lastTamperEpochMs = prefs.getLong(KEY_LAST_TAMPER_MS, 0L)
+            lastTamperEpochMs = prefs.getLong(KEY_LAST_TAMPER_MS, 0L),
+            shopLogoBase64 = prefs.getString(KEY_SHOP_LOGO_BASE64, "").orEmpty(),
+            jazzCashTitle = prefs.getString(KEY_JAZZCASH_TITLE, "").orEmpty(),
+            jazzCashNumber = prefs.getString(KEY_JAZZCASH_NUMBER, "").orEmpty(),
+            easyPaisaTitle = prefs.getString(KEY_EASYPAISA_TITLE, "").orEmpty(),
+            easyPaisaNumber = prefs.getString(KEY_EASYPAISA_NUMBER, "").orEmpty(),
+            bankName = prefs.getString(KEY_BANK_NAME, "").orEmpty(),
+            bankAccountTitle = prefs.getString(KEY_BANK_TITLE, "").orEmpty(),
+            bankIban = prefs.getString(KEY_BANK_IBAN, "").orEmpty(),
+            supportNote = prefs.getString(KEY_SUPPORT_NOTE, "").orEmpty()
         )
     }
 
@@ -205,7 +225,16 @@ class DpcLocalPolicyStore(context: Context) {
             putString(KEY_SHOP_NAME, updatedShop)
             putString(KEY_ADMIN_OWNER_NAME, config.ownerName.trim())
             putString(KEY_ADMIN_PHONE, updatedPhone)
+            putString(KEY_JAZZCASH_TITLE, config.jazzCashTitle.trim())
+            putString(KEY_JAZZCASH_NUMBER, config.jazzCashNumber.trim())
+            putString(KEY_EASYPAISA_TITLE, config.easyPaisaTitle.trim())
+            putString(KEY_EASYPAISA_NUMBER, config.easyPaisaNumber.trim())
+            putString(KEY_BANK_NAME, config.bankName.trim())
+            putString(KEY_BANK_TITLE, config.bankAccountTitle.trim())
+            putString(KEY_BANK_IBAN, config.bankIban.trim())
+            putString(KEY_SUPPORT_NOTE, config.supportNote.trim())
             putBoolean(KEY_BIOMETRIC_OWNER_LOCK, config.biometricLockEnabled)
+            if (config.shopLogoBase64.isNotBlank()) putString(KEY_SHOP_LOGO_BASE64, config.shopLogoBase64)
             if (config.masterPinHash.isNotBlank()) putString(KEY_MASTER_PIN_HASH, config.masterPinHash.trim())
             if (current.isLocked || current.localAutoLocked) {
                 putString(
@@ -219,6 +248,59 @@ class DpcLocalPolicyStore(context: Context) {
                 )
             }
         }.commit()
+        if (config.collectors.isNotEmpty()) {
+            saveCollectors(config.collectors)
+        }
+    }
+
+    fun saveShopLogoBase64(base64: String) {
+        prefs.edit().putString(KEY_SHOP_LOGO_BASE64, base64.trim()).commit()
+    }
+
+    fun readShopLogoBase64(): String =
+        prefs.getString(KEY_SHOP_LOGO_BASE64, "").orEmpty()
+
+    fun saveDismissedAnnouncementVersion(version: String) {
+        prefs.edit().putString(KEY_DISMISSED_ANNOUNCEMENT_VERSION, version.trim()).apply()
+    }
+
+    fun readDismissedAnnouncementVersion(): String =
+        prefs.getString(KEY_DISMISSED_ANNOUNCEMENT_VERSION, "").orEmpty()
+
+    fun saveCollectors(collectors: List<String>) {
+        val clean = collectors.map { it.trim().replace("|", " ") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        prefs.edit().putString(KEY_COLLECTORS_PIPE, clean.joinToString("|")).commit()
+    }
+
+    fun readCollectors(): List<String> {
+        val raw = prefs.getString(KEY_COLLECTORS_PIPE, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split("|").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun saveRecoveryFollowUp(followUp: com.example.data.model.RecoveryFollowUp) {
+        val recoveryPrefs = appContext.getSharedPreferences(RECOVERY_PREFS_NAME, Context.MODE_PRIVATE)
+        val encoded = InstallmentCalculator.encodeRecoveryAuditSummary(
+            collector = followUp.assignedCollector,
+            promiseDateEpochMs = followUp.promiseDateEpochMs,
+            updatedAtEpochMs = followUp.updatedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            note = followUp.followUpNote
+        )
+        recoveryPrefs.edit().putString(followUp.customerId, encoded).commit()
+    }
+
+    fun readAllRecoveryFollowUps(): Map<String, com.example.data.model.RecoveryFollowUp> {
+        val recoveryPrefs = appContext.getSharedPreferences(RECOVERY_PREFS_NAME, Context.MODE_PRIVATE)
+        val result = mutableMapOf<String, com.example.data.model.RecoveryFollowUp>()
+        recoveryPrefs.all.forEach { (customerId, value) ->
+            val raw = value as? String ?: return@forEach
+            InstallmentCalculator.parseRecoveryAuditSummary(customerId, raw)?.let { parsed ->
+                result[customerId] = parsed
+            }
+        }
+        return result
     }
 
     fun saveProvisioningExtras(
@@ -332,6 +414,7 @@ class DpcLocalPolicyStore(context: Context) {
             usePackageChecksum = prefs.getBoolean(KEY_QR_USE_PACKAGE_CHECKSUM, false),
             wifiSsid = prefs.getString(KEY_QR_WIFI_SSID, "").orEmpty(),
             wifiPassword = prefs.getString(KEY_QR_WIFI_PASS, "").orEmpty(),
+            supportPhone = prefs.getString(KEY_QR_SUPPORT_PHONE, "").orEmpty(),
             updatedByUid = prefs.getString(KEY_QR_UPDATED_BY_UID, "").orEmpty(),
             updatedAtEpochMs = prefs.getLong(KEY_QR_UPDATED_AT, 0L)
         )
@@ -346,6 +429,7 @@ class DpcLocalPolicyStore(context: Context) {
             .putBoolean(KEY_QR_USE_PACKAGE_CHECKSUM, config.usePackageChecksum)
             .putString(KEY_QR_WIFI_SSID, config.wifiSsid.trim())
             .putString(KEY_QR_WIFI_PASS, config.wifiPassword)
+            .putString(KEY_QR_SUPPORT_PHONE, config.supportPhone.trim())
             .putString(KEY_QR_UPDATED_BY_UID, config.updatedByUid.trim())
             .putLong(KEY_QR_UPDATED_AT, updatedAt)
             .commit()
@@ -412,8 +496,21 @@ class DpcLocalPolicyStore(context: Context) {
         private const val KEY_QR_USE_PACKAGE_CHECKSUM = "qr_use_package_checksum"
         private const val KEY_QR_WIFI_SSID = "qr_wifi_ssid"
         private const val KEY_QR_WIFI_PASS = "qr_wifi_pass"
+        private const val KEY_QR_SUPPORT_PHONE = "qr_support_phone"
         private const val KEY_QR_UPDATED_BY_UID = "qr_updated_by_uid"
         private const val KEY_QR_UPDATED_AT = "qr_updated_at_ms"
+        private const val KEY_SHOP_LOGO_BASE64 = "shop_logo_base64"
+        private const val KEY_JAZZCASH_TITLE = "jazzcash_title"
+        private const val KEY_JAZZCASH_NUMBER = "jazzcash_number"
+        private const val KEY_EASYPAISA_TITLE = "easypaisa_title"
+        private const val KEY_EASYPAISA_NUMBER = "easypaisa_number"
+        private const val KEY_BANK_NAME = "bank_name"
+        private const val KEY_BANK_TITLE = "bank_title"
+        private const val KEY_BANK_IBAN = "bank_iban"
+        private const val KEY_SUPPORT_NOTE = "support_note"
+        private const val KEY_COLLECTORS_PIPE = "collectors_pipe"
+        private const val KEY_DISMISSED_ANNOUNCEMENT_VERSION = "dismissed_announcement_updated_at"
+        private const val RECOVERY_PREFS_NAME = "smart_finance_recovery_store"
 
         fun buildOfflineLockMessage(
             shopName: String,

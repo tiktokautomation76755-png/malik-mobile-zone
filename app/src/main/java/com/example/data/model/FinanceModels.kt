@@ -3,6 +3,8 @@ package com.example.data.model
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
@@ -105,14 +107,39 @@ enum class DcaProviderType(val label: String) {
     }
 }
 
-enum class PaymentMethod(val label: String) {
-    CASH("Cash"),
-    BANK_TRANSFER("Bank Transfer (IBFT)"),
-    DIGITAL_WALLET("Digital Wallet (JazzCash/Easypaisa)");
+enum class PaymentMethod(
+    val label: String,
+    val shortLabel: String,
+    val firestoreValue: String
+) {
+    CASH("Cash", "Cash", "CASH"),
+    JAZZCASH("JazzCash", "JazzCash", "DIGITAL_WALLET"),
+    EASYPAISA("Easypaisa", "Easypaisa", "DIGITAL_WALLET"),
+    BANK_TRANSFER("Bank / Online", "Bank/Online", "BANK_TRANSFER");
 
     companion object {
-        fun fromRaw(raw: String): PaymentMethod =
-            entries.firstOrNull { it.name == raw } ?: CASH
+        fun fromRaw(
+            raw: String,
+            notes: String = "",
+            referenceNumber: String = ""
+        ): PaymentMethod {
+            val clean = raw.trim().uppercase(Locale.ROOT)
+            return when (clean) {
+                "CASH" -> CASH
+                "JAZZCASH" -> JAZZCASH
+                "EASYPAISA" -> EASYPAISA
+                "BANK_TRANSFER" -> BANK_TRANSFER
+                "DIGITAL_WALLET" -> {
+                    val combined = "$notes $referenceNumber".lowercase(Locale.ROOT)
+                    if (combined.contains("easypaisa") || combined.contains("[easypaisa]")) {
+                        EASYPAISA
+                    } else {
+                        JAZZCASH
+                    }
+                }
+                else -> entries.firstOrNull { it.name == clean } ?: CASH
+            }
+        }
     }
 }
 
@@ -170,6 +197,122 @@ data class AdminUser(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class ShopkeeperProfile(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val shopName: String = "",
+    val displayName: String = "",
+    val billingMode: String = BILLING_MODE_TOKENS,
+    val tokens: Long = 0L,
+    val monthlyExpiryEpochMs: Long = 0L,
+    val monthlyExpiryLabel: String = "",
+    val status: String = STATUS_ACTIVE
+) {
+    val isBlocked: Boolean
+        get() = status.trim().equals(STATUS_BLOCKED, ignoreCase = true)
+
+    val isMonthlyMode: Boolean
+        get() = billingMode.trim().equals(BILLING_MODE_MONTHLY, ignoreCase = true)
+
+    val formattedPhone: String
+        get() = InstallmentCalculator.formatPakistanPhoneDisplay(phone)
+
+    fun isMonthlyExpired(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isMonthlyMode) return false
+        return monthlyExpiryEpochMs > 0L && nowEpochMs > monthlyExpiryEpochMs
+    }
+
+    fun hasRemainingQuota(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        if (isBlocked) return false
+        return if (isMonthlyMode) {
+            monthlyExpiryEpochMs <= 0L || nowEpochMs <= monthlyExpiryEpochMs
+        } else {
+            tokens > 0L
+        }
+    }
+
+    fun canLockNewDevice(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        hasRemainingQuota(nowEpochMs)
+
+    fun formattedMonthlyExpiry(): String {
+        if (monthlyExpiryLabel.isNotBlank()) return monthlyExpiryLabel
+        if (monthlyExpiryEpochMs <= 0L) return ""
+        return SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(monthlyExpiryEpochMs))
+    }
+
+    fun billingSummaryText(nowEpochMs: Long = System.currentTimeMillis()): String {
+        return if (isMonthlyMode) {
+            val expiry = formattedMonthlyExpiry()
+            when {
+                isMonthlyExpired(nowEpochMs) && expiry.isNotBlank() -> "Monthly Plan Expired ($expiry)"
+                isMonthlyExpired(nowEpochMs) -> "Monthly Plan Expired"
+                expiry.isNotBlank() -> "Monthly Plan • Valid until $expiry"
+                else -> "Monthly Plan • Active"
+            }
+        } else {
+            "$tokens Token(s) Remaining"
+        }
+    }
+
+    companion object {
+        const val BILLING_MODE_TOKENS = "tokens"
+        const val BILLING_MODE_MONTHLY = "monthly"
+        const val STATUS_ACTIVE = "active"
+        const val STATUS_BLOCKED = "blocked"
+
+        fun parseExpiryEpochMs(raw: Any?): Long = when (raw) {
+            is Timestamp -> raw.toDate().time
+            is Number -> raw.toLong()
+            is String -> {
+                val trimmed = raw.trim()
+                trimmed.toLongOrNull() ?: runCatching {
+                    Instant.parse(trimmed).toEpochMilli()
+                }.recoverCatching {
+                    LocalDate.parse(trimmed.take(10))
+                        .atTime(23, 59, 59)
+                        .atZone(ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli()
+                }.getOrDefault(0L)
+            }
+            else -> 0L
+        }
+
+        fun fromSnapshot(doc: DocumentSnapshot): ShopkeeperProfile? {
+            if (!doc.exists()) return null
+            val rawExpiry = doc.get("monthlyExpiry") ?: doc.get("monthlyExpiryEpochMs")
+            val expiryEpochMs = parseExpiryEpochMs(rawExpiry)
+            val expiryLabel = (doc.getString("monthlyExpiryLabel")
+                ?: (rawExpiry as? String)?.takeIf { it.contains("-") })
+                .orEmpty().trim()
+            val mode = doc.getString("billingMode")?.trim()?.lowercase(Locale.ROOT)
+                ?.takeIf { it == BILLING_MODE_TOKENS || it == BILLING_MODE_MONTHLY }
+                ?: BILLING_MODE_TOKENS
+            val rawTokens = (doc.get("tokens") as? Number)?.toLong() ?: 0L
+            val rawStatus = doc.getString("status")?.trim()?.lowercase(Locale.ROOT)
+                ?.takeIf { it == STATUS_ACTIVE || it == STATUS_BLOCKED }
+                ?: STATUS_ACTIVE
+            return ShopkeeperProfile(
+                id = doc.id,
+                uid = doc.getString("uid").orEmpty().ifBlank { doc.id },
+                email = doc.getString("email").orEmpty().trim(),
+                phone = doc.getString("phone").orEmpty().trim(),
+                shopName = doc.getString("shopName").orEmpty().trim(),
+                displayName = doc.getString("displayName").orEmpty().trim(),
+                billingMode = mode,
+                tokens = rawTokens.coerceAtLeast(0L),
+                monthlyExpiryEpochMs = expiryEpochMs,
+                monthlyExpiryLabel = expiryLabel,
+                status = rawStatus
+            )
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -241,7 +384,11 @@ data class CustomerRecord(
     val archived: Boolean = false,
     val createdByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val assignedCollector: String = "",
+    @get:Exclude val promiseDateEpochMs: Long = 0L,
+    @get:Exclude val lastFollowUpNote: String = "",
+    @get:Exclude val lastFollowUpEpochMs: Long = 0L
 ) {
     fun remainingInstallments(): Long = (totalInstallments - paidInstallments).coerceAtLeast(0L)
 
@@ -408,7 +555,13 @@ data class PaymentRecord(
     val paidAtEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun resolvedMethod(): PaymentMethod =
+        PaymentMethod.fromRaw(paymentMethod, notes, referenceNumber)
+
+    fun displayNotes(): String =
+        InstallmentCalculator.stripMethodTagPrefix(notes)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -493,7 +646,9 @@ data class BusinessContactConfig(
     val masterPinHash: String = "",
     val updatedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val shopLogoBase64: String = "",
+    @get:Exclude val collectors: List<String> = emptyList()
 )
 
 @Keep
@@ -594,6 +749,7 @@ data class QrProvisioningConfig(
     val usePackageChecksum: Boolean = false,
     val wifiSsid: String = "",
     val wifiPassword: String = "",
+    val supportPhone: String = "",
     val updatedByUid: String = "",
     val updatedAtEpochMs: Long = 0L
 ) {
@@ -601,6 +757,21 @@ data class QrProvisioningConfig(
         const val DEFAULT_GITHUB_APK_URL =
             "https://github.com/tiktokautomation76755-png/malik-mobile-zone/releases/download/v1.0.0/app-release.apk"
     }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAnnouncementConfig(
+    val enabled: Boolean = false,
+    val title: String = "",
+    val message: String = "",
+    val updatedAt: String = ""
+) {
+    val shouldDisplay: Boolean
+        get() = enabled && message.isNotBlank()
+
+    val dismissKey: String
+        get() = updatedAt.trim().ifBlank { "${title.trim()}|${message.trim()}" }
 }
 
 data class PaymentReceiptSummary(
@@ -611,7 +782,29 @@ data class PaymentReceiptSummary(
     val paidAmountPkr: Long,
     val remainingBalancePkr: Long,
     val nextDueEpochMs: Long,
-    val receiptNumber: String
+    val receiptNumber: String,
+    val methodLabel: String = "Cash",
+    val paidAtEpochMs: Long = 0L
+)
+
+enum class PaymentPeriodFilter(val label: String) {
+    THIS_MONTH("This Month"),
+    LAST_MONTH("Last Month"),
+    ALL_TIME("All Time")
+}
+
+data class PaymentMethodSummary(
+    val method: PaymentMethod,
+    val totalAmountPkr: Long,
+    val count: Int
+)
+
+data class RecoveryFollowUp(
+    val customerId: String,
+    val assignedCollector: String = "",
+    val promiseDateEpochMs: Long = 0L,
+    val followUpNote: String = "",
+    val updatedAtEpochMs: Long = 0L
 )
 
 enum class KhataEntryType {
@@ -872,14 +1065,29 @@ object InstallmentCalculator {
             nextCal.timeInMillis
         }
 
-        return mapOf(
-            "totalPaidPkr" to newTotalPaid,
-            "remainingBalancePkr" to newRemaining,
-            "paidInstallments" to newPaidInstallments,
-            "overdueAmountPkr" to 0L,
-            "nextPaymentDateEpochMs" to resolvedNextDue,
-            "financingStatus" to if (isCompleted) FinancingStatus.COMPLETED.name else FinancingStatus.ACTIVE.name
-        )
+        return if (isCompleted) {
+            mapOf(
+                "totalPaidPkr" to newTotalPaid,
+                "remainingBalancePkr" to newRemaining,
+                "paidInstallments" to newPaidInstallments,
+                "overdueAmountPkr" to 0L,
+                "nextPaymentDateEpochMs" to resolvedNextDue,
+                "financingStatus" to FinancingStatus.COMPLETED.name,
+                "deviceLockStatus" to DeviceLockStatus.RELEASED.name,
+                "isLocked" to false,
+                "uninstallProtected" to false,
+                "enrollmentStatus" to EnrollmentStatus.RELEASED.name
+            )
+        } else {
+            mapOf(
+                "totalPaidPkr" to newTotalPaid,
+                "remainingBalancePkr" to newRemaining,
+                "paidInstallments" to newPaidInstallments,
+                "overdueAmountPkr" to 0L,
+                "nextPaymentDateEpochMs" to resolvedNextDue,
+                "financingStatus" to FinancingStatus.ACTIVE.name
+            )
+        }
     }
 
     fun applyPaymentCorrectionMath(
@@ -908,6 +1116,10 @@ object InstallmentCalculator {
         )
         if (newRemaining == 0L) {
             base["overdueAmountPkr"] = 0L
+            base["deviceLockStatus"] = DeviceLockStatus.RELEASED.name
+            base["isLocked"] = false
+            base["uninstallProtected"] = false
+            base["enrollmentStatus"] = EnrollmentStatus.RELEASED.name
         }
         return base
     }
@@ -931,7 +1143,14 @@ object InstallmentCalculator {
 
     fun formatPkr(amount: Long): String {
         val formatter = NumberFormat.getNumberInstance(Locale.US)
-        return "PKR ${formatter.format(amount)}"
+        return "Rs. ${formatter.format(amount)}"
+    }
+
+    fun formatPakistanPhoneDisplay(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        val normalized = normalizePakistanE164Phone(trimmed)
+        return if (normalized.isNotBlank()) normalized else trimmed
     }
 
     fun normalizePakistanE164Phone(raw: String): String {
@@ -1010,8 +1229,30 @@ object InstallmentCalculator {
         return customer.nextPaymentDateEpochMs in startOfDay..endOfDay
     }
 
+    fun stripMethodTagPrefix(notes: String): String {
+        return notes.trim()
+            .removePrefix("[JazzCash]")
+            .removePrefix("[Easypaisa]")
+            .removePrefix("[Bank/Online]")
+            .removePrefix("[Cash]")
+            .trim()
+    }
+
+    fun encodeMethodTaggedNotes(method: PaymentMethod, rawNotes: String): String {
+        val clean = stripMethodTagPrefix(rawNotes)
+        return when (method) {
+            PaymentMethod.JAZZCASH -> if (clean.isEmpty()) "[JazzCash]" else "[JazzCash] $clean"
+            PaymentMethod.EASYPAISA -> if (clean.isEmpty()) "[Easypaisa]" else "[Easypaisa] $clean"
+            else -> clean
+        }
+    }
+
     fun formatWhatsAppPaymentReceipt(receipt: PaymentReceiptSummary): String {
         val effectiveShop = receipt.shopName.ifBlank { "Smart Mobile Finance" }
+        val effectiveMethod = receipt.methodLabel.ifBlank { "Cash" }
+        val paidDateLabel = SimpleDateFormat("dd MMM yyyy", Locale.US).format(
+            Date(if (receipt.paidAtEpochMs > 0L) receipt.paidAtEpochMs else System.currentTimeMillis())
+        )
         val nextDueLabel = if (receipt.remainingBalancePkr <= 0L) {
             "Paid in Full (Settled)"
         } else if (receipt.nextDueEpochMs > 0L) {
@@ -1022,6 +1263,8 @@ object InstallmentCalculator {
         return buildString {
             appendLine("*$effectiveShop — Payment Receipt*")
             appendLine("Receipt #: ${receipt.receiptNumber}")
+            appendLine("Date: $paidDateLabel")
+            appendLine("Method: $effectiveMethod")
             appendLine("Customer: ${receipt.customerName}")
             appendLine("Mobile: ${receipt.mobileDevice}")
             appendLine("Paid Amount: ${formatPkr(receipt.paidAmountPkr)}")
@@ -1118,7 +1361,8 @@ object InstallmentCalculator {
         payments.forEach { payment ->
             val isCredited = payment.verificationStatus == PaymentVerificationStatus.VERIFIED.name ||
                 payment.verificationStatus == PaymentVerificationStatus.CORRECTED.name
-            val methodLabel = PaymentMethod.fromRaw(payment.paymentMethod).label
+            val methodLabel = payment.resolvedMethod().label
+            val cleanNote = payment.displayNotes()
             val statusSuffix = when (payment.verificationStatus) {
                 PaymentVerificationStatus.PENDING_VERIFICATION.name -> "Pending Verification"
                 PaymentVerificationStatus.CORRECTED.name -> "Corrected"
@@ -1128,7 +1372,7 @@ object InstallmentCalculator {
                 add(methodLabel)
                 add(statusSuffix)
                 if (payment.referenceNumber.isNotBlank()) add("Ref: ${payment.referenceNumber}")
-                if (payment.notes.isNotBlank()) add(payment.notes)
+                if (cleanNote.isNotBlank()) add(cleanNote)
             }
             val effectiveTs = payment.paidAtEpochMs.takeIf { it > 0L }
                 ?: payment.createdAt?.toDate()?.time
@@ -1209,5 +1453,94 @@ object InstallmentCalculator {
             totalCollectedPkr = totalCollected,
             totalOutstandingPkr = totalOutstanding
         )
+    }
+
+    fun encodeRecoveryAuditSummary(
+        collector: String,
+        promiseDateEpochMs: Long,
+        updatedAtEpochMs: Long,
+        note: String
+    ): String {
+        val cleanCollector = collector.trim().replace("|", " ").take(60)
+        val cleanNote = note.trim().replace("|", " ").take(320)
+        return "RECOVERY|$cleanCollector|${promiseDateEpochMs.coerceAtLeast(0L)}|${updatedAtEpochMs.coerceAtLeast(0L)}|$cleanNote"
+            .take(500)
+    }
+
+    fun parseRecoveryAuditSummary(customerId: String, raw: String): RecoveryFollowUp? {
+        if (!raw.startsWith("RECOVERY|")) return null
+        val parts = raw.split("|", limit = 5)
+        if (parts.size < 5) return null
+        return RecoveryFollowUp(
+            customerId = customerId,
+            assignedCollector = parts[1].trim(),
+            promiseDateEpochMs = parts[2].toLongOrNull() ?: 0L,
+            updatedAtEpochMs = parts[3].toLongOrNull() ?: 0L,
+            followUpNote = parts[4].trim()
+        )
+    }
+
+    fun encodeCollectorsAuditSummary(collectors: List<String>): String {
+        val clean = collectors.map { it.trim().replace("|", " ") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        return ("COLLECTORS|" + clean.joinToString("|")).take(500)
+    }
+
+    fun parseCollectorsAuditSummary(raw: String): List<String>? {
+        if (!raw.startsWith("COLLECTORS|")) return null
+        return raw.removePrefix("COLLECTORS|")
+            .split("|")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun filterPaymentsByPeriod(
+        payments: List<PaymentRecord>,
+        period: PaymentPeriodFilter,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): List<PaymentRecord> {
+        if (period == PaymentPeriodFilter.ALL_TIME) return payments
+        val nowCal = Calendar.getInstance().apply { timeInMillis = nowEpochMs }
+        val thisYear = nowCal.get(Calendar.YEAR)
+        val thisMonth = nowCal.get(Calendar.MONTH)
+        val lastCal = Calendar.getInstance().apply {
+            timeInMillis = nowEpochMs
+            add(Calendar.MONTH, -1)
+        }
+        val lastYear = lastCal.get(Calendar.YEAR)
+        val lastMonth = lastCal.get(Calendar.MONTH)
+        return payments.filter { p ->
+            val ts = p.paidAtEpochMs.takeIf { it > 0L } ?: p.createdAt?.toDate()?.time ?: return@filter false
+            val cal = Calendar.getInstance().apply { timeInMillis = ts }
+            val y = cal.get(Calendar.YEAR)
+            val m = cal.get(Calendar.MONTH)
+            when (period) {
+                PaymentPeriodFilter.THIS_MONTH -> y == thisYear && m == thisMonth
+                PaymentPeriodFilter.LAST_MONTH -> y == lastYear && m == lastMonth
+                PaymentPeriodFilter.ALL_TIME -> true
+            }
+        }
+    }
+
+    fun computePaymentMethodBreakdown(
+        payments: List<PaymentRecord>,
+        period: PaymentPeriodFilter = PaymentPeriodFilter.THIS_MONTH,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): List<PaymentMethodSummary> {
+        val scoped = filterPaymentsByPeriod(payments, period, nowEpochMs)
+            .filter {
+                it.verificationStatus == PaymentVerificationStatus.VERIFIED.name ||
+                    it.verificationStatus == PaymentVerificationStatus.CORRECTED.name
+            }
+        return PaymentMethod.entries.map { method ->
+            val matching = scoped.filter { it.resolvedMethod() == method }
+            PaymentMethodSummary(
+                method = method,
+                totalAmountPkr = matching.sumOf { it.amountPkr },
+                count = matching.size
+            )
+        }
     }
 }

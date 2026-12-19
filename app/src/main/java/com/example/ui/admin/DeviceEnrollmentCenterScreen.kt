@@ -33,7 +33,9 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -49,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,7 +105,8 @@ fun DeviceEnrollmentCenterScreen(
     businessContact: BusinessContactConfig = BusinessContactConfig(),
     latestRelease: AppReleaseInfo? = null,
     qrProvisioningConfig: QrProvisioningConfig = QrProvisioningConfig(),
-    onSaveQrProvisioningConfig: (QrProvisioningConfig) -> Unit = {}
+    onSaveQrProvisioningConfig: (QrProvisioningConfig) -> Unit = {},
+    initialCustomerId: String = ""
 ) {
     val context = LocalContext.current
     val haptic = rememberAppHaptic()
@@ -120,7 +124,19 @@ fun DeviceEnrollmentCenterScreen(
 
     // QR Generator state (persisted via SharedPreferences + Firestore, defaulting to GitHub release APK)
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
-    var selectedCustomerId by remember(customers) { mutableStateOf(customers.firstOrNull()?.id ?: "") }
+    var selectedCustomerId by remember(customers, initialCustomerId) {
+        mutableStateOf(
+            initialCustomerId.takeIf { id -> id.isNotBlank() && customers.any { it.id == id } }
+                ?: initialCustomerId.takeIf { it.isNotBlank() }
+                ?: customers.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    LaunchedEffect(initialCustomerId, customers) {
+        if (initialCustomerId.isNotBlank() && customers.any { it.id == initialCustomerId }) {
+            selectedCustomerId = initialCustomerId
+        }
+    }
     val selectedCustomer = customers.firstOrNull { it.id == selectedCustomerId } ?: customers.firstOrNull()
     val defaultGithubUrl = QrProvisioningGenerator.DEFAULT_APK_DOWNLOAD_URL
     val initialPersistedQr = remember {
@@ -144,6 +160,7 @@ fun DeviceEnrollmentCenterScreen(
     var usePackageChecksum by remember { mutableStateOf(initialPersistedQr.usePackageChecksum) }
     var wifiSsid by remember { mutableStateOf(initialPersistedQr.wifiSsid) }
     var wifiPass by remember { mutableStateOf(initialPersistedQr.wifiPassword) }
+    var pendingReleaseCustomer by remember { mutableStateOf<CustomerRecord?>(null) }
 
     LaunchedEffect(qrProvisioningConfig) {
         if (qrProvisioningConfig.updatedAtEpochMs > 0L && !hasEditedQrFields) {
@@ -564,7 +581,7 @@ fun DeviceEnrollmentCenterScreen(
                                 OutlinedButton(
                                     onClick = {
                                         haptic.heavyAction()
-                                        onReleaseDevice(cust)
+                                        pendingReleaseCustomer = cust
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
@@ -731,5 +748,36 @@ fun DeviceEnrollmentCenterScreen(
                 }
             }
         }
+    }
+
+    pendingReleaseCustomer?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingReleaseCustomer = null },
+            modifier = Modifier.testTag("release_delete_confirm_dialog"),
+            title = { Text("Clear & Release Device", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Release phone & permanently delete customer photos/records to free storage?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingReleaseCustomer = null
+                        onReleaseDevice(target)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("release_delete_confirm_btn")
+                ) {
+                    Text("Release & Delete", maxLines = 1)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingReleaseCustomer = null },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("release_delete_cancel_btn")
+                ) {
+                    Text("Cancel", maxLines = 1)
+                }
+            }
+        )
     }
 }

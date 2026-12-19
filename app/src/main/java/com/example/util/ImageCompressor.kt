@@ -30,10 +30,10 @@ import kotlin.math.roundToInt
  */
 object ImageCompressor {
 
-    const val DEFAULT_MAX_LONGEST_EDGE_PX = 800
-    const val DEFAULT_INITIAL_QUALITY = 70
+    const val DEFAULT_MAX_LONGEST_EDGE_PX = 1080
+    const val DEFAULT_INITIAL_QUALITY = 50
     const val MAX_BASE64_OUTPUT_BYTES = 220 * 1024
-    const val DEFAULT_MAX_RAW_BYTES = 160 * 1024
+    const val DEFAULT_MAX_RAW_BYTES = 120 * 1024
     const val MAX_FIRESTORE_BASE64_CHARS = MAX_BASE64_OUTPUT_BYTES
     const val JPEG_DATA_URI_PREFIX = "data:image/jpeg;base64,"
 
@@ -59,6 +59,23 @@ object ImageCompressor {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun clearTempCameraPhotos(context: Context): Int {
+        return try {
+            val dir = File(context.cacheDir, "camera_photos")
+            if (!dir.exists()) return 0
+            val files = dir.listFiles() ?: return 0
+            var deleted = 0
+            for (file in files) {
+                if (file.isFile && runCatching { file.delete() }.getOrDefault(false)) {
+                    deleted++
+                }
+            }
+            deleted
+        } catch (_: Exception) {
+            0
         }
     }
 
@@ -285,18 +302,16 @@ object ImageCompressor {
         var working = scaledInitial
         try {
             val primaryQualities = listOf(
-                initialQuality.coerceIn(45, 95),
-                65,
-                60,
-                55,
+                initialQuality.coerceIn(40, 95),
                 50,
-                45
+                45,
+                40
             ).distinct().sortedDescending()
 
             val baos = ByteArrayOutputStream()
             var bestDataUri: String? = null
 
-            // Pass 1: scale <= maxLongestEdge (800px), loop quality 70 -> 45
+            // Pass 1: scale <= maxLongestEdge (1080px), loop quality 50 -> 40 (~60-120 KB target)
             for (q in primaryQualities) {
                 baos.reset()
                 working.compress(Bitmap.CompressFormat.JPEG, q, baos)
@@ -310,9 +325,9 @@ object ImageCompressor {
                 }
             }
 
-            // Pass 2+: progressive dimension step-downs if image was still >= 220 KB
-            val fallbackEdges = listOf(640, 480, 360)
-            val fallbackQualities = listOf(55, 45, 38)
+            // Pass 2+: progressive dimension step-downs if image was still > target size
+            val fallbackEdges = listOf(960, 800, 640, 480)
+            val fallbackQualities = listOf(50, 44, 38)
             for (edge in fallbackEdges) {
                 if (max(working.width, working.height) > edge) {
                     val resized = scaleDownIfExceeds(working, edge)

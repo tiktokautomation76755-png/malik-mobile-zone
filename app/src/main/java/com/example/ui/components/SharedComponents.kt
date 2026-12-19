@@ -504,7 +504,7 @@ fun AgreementTermsContent(customer: CustomerRecord) {
             "5. Device Management (DCA): During active financing, the device may operate under authorized Android Enterprise / OEM Device Management policies, including supported app uninstall protection.",
             "6. Remote Locking & Unlocking: Upon confirmed overdue default beyond the grace period, the Administrator may remotely lock the device. Upon payment verification, the device is promptly unlocked.",
             "7. GPS Location Conditions: With your explicit consent and Android runtime permission, periodic device location updates are shared with the Administrator for asset security and recovery.",
-            "8. Device Release Conditions: Upon full payment of all installments (PKR 0 remaining balance), financing is marked COMPLETED and the Administrator releases all device management & uninstall restrictions.",
+            "8. Device Release Conditions: Upon full payment of all installments (Rs. 0 remaining balance), financing is marked COMPLETED and the Shopkeeper releases all device management & uninstall restrictions.",
             "9. Data Privacy (Pakistan): CNIC scans, photographs, IMEI, payment records, and location telemetry are strictly protected, encrypted in transit, and accessible only to authorized business administrators and yourself."
         )
         clauses.forEach { clause ->

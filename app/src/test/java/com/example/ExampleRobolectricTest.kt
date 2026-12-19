@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -38,6 +39,7 @@ import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentRecord
 import com.example.data.model.ShopReminderSettings
+import com.example.data.model.ShopkeeperProfile
 import com.example.data.repository.FinanceRepository
 import com.example.dca.DeviceControlManager
 import com.example.dca.DpcActionResult
@@ -54,7 +56,11 @@ import com.example.ui.admin.CustomerRegistrationScreen
 import com.example.ui.admin.DeviceEnrollmentCenterScreen
 import com.example.ui.admin.NotificationsScreen
 import com.example.ui.admin.PaymentsScreen
+import com.example.ui.admin.ShopkeeperSuspendedScreen
+import com.example.ui.admin.ShopkeeperTopUpDialog
+import com.example.ui.admin.ShopkeeperTopUpPrompt
 import com.example.ui.admin.UiState
+import com.example.ui.auth.AuthScreen
 import com.example.ui.components.BusinessContactInfo
 import com.example.ui.components.ContactAndPaymentScreen
 import com.example.ui.components.SignaturePadCard
@@ -298,12 +304,15 @@ class ExampleRobolectricTest {
         }
 
         composeRule.onAllNodesWithText("Due Day (1-28)").assertCountEquals(0)
-        composeRule.onNodeWithTag("reg_full_name").performTextInput("Ali Raza")
-        composeRule.onNodeWithTag("reg_father_name").performTextInput("Muhammad Ashraf")
-        composeRule.onNodeWithTag("reg_primary_phone").performTextInput("03001234567")
-        composeRule.onNodeWithTag("reg_cnic").performTextInput("35202-1234567-1")
-        composeRule.onNodeWithTag("reg_email").performTextInput("ali.raza@gmail.com")
-        composeRule.onNodeWithTag("reg_address").performTextInput("Gulberg III Lahore")
+        composeRule.onNodeWithTag("reg_full_name").performScrollTo().performTextInput("Ali Raza")
+        composeRule.onNodeWithTag("reg_father_name").performScrollTo().performTextInput("Muhammad Ashraf")
+        composeRule.onNodeWithTag("reg_primary_phone").performScrollTo().performTextInput("03001234567")
+        composeRule.onNodeWithTag("reg_cnic").performScrollTo().performTextInput("35202-1234567-1")
+        composeRule.onNodeWithTag("reg_email").performScrollTo().performTextInput("ali.raza@gmail.com")
+        composeRule.onNodeWithTag("reg_address").performScrollTo().performTextInput("Gulberg III Lahore")
+        composeRule.onNodeWithTag("reg_step_next_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("reg_brand").performScrollTo().performTextInput("Samsung")
         composeRule.onNodeWithTag("reg_model").performScrollTo().performTextInput("Galaxy A35")
         composeRule.onNodeWithTag("reg_imei1").performScrollTo().performTextInput("12345") // Too short
@@ -312,13 +321,15 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("reg_down_payment").performScrollTo().performTextInput("25000")
         composeRule.onNodeWithTag("reg_duration_months").performScrollTo().performTextInput("6")
 
-        composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
+        composeRule.onNodeWithTag("reg_step_next_2").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse(submitted)
         composeRule.onNodeWithText("Enter a valid 15-digit numeric IMEI 1.").assertIsDisplayed()
 
-        // Complete valid 15-digit GSMA Luhn IMEI and submit
+        // Complete valid 15-digit GSMA Luhn IMEI, advance to Step 3, and submit
         composeRule.onNodeWithTag("reg_imei1").performScrollTo().performTextInput("6789012343")
+        composeRule.onNodeWithTag("reg_step_next_2").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(submitted)
@@ -354,40 +365,40 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("contact_owner_call_btn"))
         composeRule.onNodeWithText("Tariq Mahmood").assertIsDisplayed()
-        composeRule.onNodeWithText("03001234567").assertIsDisplayed()
+        composeRule.onNodeWithText("+923001234567").assertIsDisplayed()
 
         composeRule.onNodeWithTag("contact_owner_call_btn").performClick()
         composeRule.waitForIdle()
         val dialIntent = Shadows.shadowOf(app).nextStartedActivity
         assertNotNull(dialIntent)
         assertEquals(Intent.ACTION_DIAL, dialIntent.action)
-        assertEquals("tel:03001234567", dialIntent.dataString)
+        assertEquals("tel:+923001234567", dialIntent.dataString)
 
         val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_jazzcash_btn"))
         composeRule.onNodeWithText("Crescent Store").assertIsDisplayed()
-        composeRule.onNodeWithText("03017778899").assertIsDisplayed()
+        composeRule.onNodeWithText("+923017778899").assertIsDisplayed()
         composeRule.onNodeWithTag("copy_jazzcash_btn").performClick()
         composeRule.waitForIdle()
 
         assertEquals(
-            "03017778899",
+            "+923017778899",
             clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         )
-        assertTrue(confirmations.last().contains("03017778899"))
+        assertTrue(confirmations.last().contains("+923017778899"))
         composeRule.onNodeWithTag("copy_confirmation_banner").assertIsDisplayed()
 
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_easypaisa_btn"))
-        composeRule.onNodeWithText("03457778899").assertIsDisplayed()
+        composeRule.onNodeWithText("+923457778899").assertIsDisplayed()
         composeRule.onNodeWithTag("copy_easypaisa_btn").performClick()
         composeRule.waitForIdle()
 
         assertEquals(
-            "03457778899",
+            "+923457778899",
             clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         )
-        assertTrue(confirmations.last().contains("03457778899"))
+        assertTrue(confirmations.last().contains("+923457778899"))
         composeRule.onNodeWithTag("copy_confirmation_banner").assertIsDisplayed()
     }
 
@@ -514,7 +525,8 @@ class ExampleRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("dashboard_contact_us_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("dashboard_contact_us_btn"))
+        composeRule.onNodeWithTag("dashboard_contact_us_btn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue(contactClicked)
     }
@@ -626,47 +638,63 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `AdminSettingsScreen edits admin profile, live Contact Us settings, and grants RBAC staff access`() {
+    fun `AdminSettingsScreen edits shopkeeper profile, Contact Us settings, and displays Shopkeeper Plan and Billing card`() {
         var savedProfileName = ""
         var savedContact: BusinessContactConfig? = null
-        var addedStaffUid = ""
-        var addedStaffRole = ""
 
-        val owner = AdminUser(
-            id = "owner_1",
-            uid = "owner_1",
-            email = FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL,
-            displayName = "Shoaib Owner",
+        val shopkeeper = AdminUser(
+            id = "shop_1",
+            uid = "shop_1",
+            email = "shopkeeper@malikmobile.pk",
+            displayName = "Shoaib Shopkeeper",
             role = "OWNER"
+        )
+        val shopkeeperProfile = ShopkeeperProfile(
+            id = "shop_1",
+            uid = "shop_1",
+            email = "shopkeeper@malikmobile.pk",
+            phone = "03001234567",
+            shopName = "Malik Mobile Zone",
+            displayName = "Shoaib Shopkeeper",
+            billingMode = ShopkeeperProfile.BILLING_MODE_TOKENS,
+            tokens = 12L,
+            status = ShopkeeperProfile.STATUS_ACTIVE
         )
 
         composeRule.setContent {
             SmartMobileFinanceTheme {
                 AdminSettingsScreen(
-                    currentAdminUid = "owner_1",
-                    currentAdminEmail = FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL,
-                    adminsState = UiState.Success(listOf(owner)),
+                    currentAdminUid = "shop_1",
+                    currentAdminEmail = "shopkeeper@malikmobile.pk",
+                    adminsState = UiState.Success(listOf(shopkeeper)),
                     businessContact = BusinessContactConfig(),
                     isBusy = false,
                     onBack = {},
                     onSaveOwnProfile = { _, name, _ -> savedProfileName = name },
                     onSaveBusinessContact = { savedContact = it },
-                    onSaveStaffAdmin = { uid, _, _, role ->
-                        addedStaffUid = uid
-                        addedStaffRole = role
-                    },
-                    onRevokeStaffAdmin = {},
                     onOpenContactPreview = {},
                     onOpenReports = {},
                     onOpenAuditLogs = {},
-                    onOpenDcaConfig = {}
+                    onOpenDcaConfig = {},
+                    shopkeeperProfile = shopkeeperProfile,
+                    supportPhone = "03007654321"
                 )
             }
         }
 
-        // Update Admin Profile Name
-        composeRule.onNodeWithTag("admin_profile_name_input").performTextReplacement("Malik Shaheen")
-        composeRule.onNodeWithTag("save_admin_profile_btn").performClick()
+        // Shopkeeper Plan & Billing card is shown with tokens and zero Super Admin staff controls
+        composeRule.onNodeWithTag("shopkeeper_billing_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Shopkeeper Plan & Billing").assertIsDisplayed()
+        composeRule.onNodeWithText("Tokens Plan").assertIsDisplayed()
+        composeRule.onNodeWithText("12 Tokens").assertIsDisplayed()
+        composeRule.onNodeWithText("+923007654321", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("add_staff_admin_btn").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("master_sms_gateway_switch").assertCountEquals(0)
+
+        // Update Shopkeeper Profile Name
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("admin_profile_name_input"))
+        composeRule.onNodeWithTag("admin_profile_name_input").performScrollTo().performTextReplacement("Malik Shaheen")
+        composeRule.onNodeWithTag("save_admin_profile_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("Malik Shaheen", savedProfileName)
 
@@ -677,19 +705,6 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("save_contact_settings_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("03009998887", savedContact?.ownerPhone)
-
-        // Add RBAC Staff Member
-        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("add_staff_admin_btn"))
-        composeRule.onNodeWithTag("add_staff_admin_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("add_staff_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("staff_uid_input").performTextInput("staff_uid_999")
-        composeRule.onNodeWithTag("staff_email_input").performTextInput("cashier@shop.pk")
-        composeRule.onNodeWithTag("staff_name_input").performTextInput("Cashier Ali")
-        composeRule.onNodeWithTag("confirm_add_staff_btn").performClick()
-        composeRule.waitForIdle()
-        assertEquals("staff_uid_999", addedStaffUid)
-        assertEquals("STAFF", addedStaffRole)
     }
 
     @Test
@@ -869,10 +884,10 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("contact_owner_call_btn"))
         composeRule.onNodeWithText("Shoaib Jameel Custom").assertIsDisplayed()
-        composeRule.onNodeWithText("03001112233").assertIsDisplayed()
+        composeRule.onNodeWithText("+923001112233").assertIsDisplayed()
         composeRule.onNodeWithTag("contact_us_screen").performScrollToNode(hasTestTag("copy_jazzcash_btn"))
         composeRule.onNodeWithText("Jameel Traders").assertIsDisplayed()
-        composeRule.onNodeWithText("03019998877").assertIsDisplayed()
+        composeRule.onNodeWithText("+923019998877").assertIsDisplayed()
     }
 
     @Test
@@ -919,31 +934,38 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `AdminSettingsScreen hides Owner staff management controls while admins list is loading for non-owner`() {
+    fun `AdminDashboardScreen shows Shopkeeper Plan card without any Super Admin release manager controls`() {
+        val profile = ShopkeeperProfile(
+            uid = "shop_2",
+            billingMode = ShopkeeperProfile.BILLING_MODE_MONTHLY,
+            monthlyExpiryLabel = "2026-12-31",
+            status = ShopkeeperProfile.STATUS_ACTIVE
+        )
         composeRule.setContent {
             SmartMobileFinanceTheme {
-                AdminSettingsScreen(
-                    currentAdminUid = "staff_123",
-                    currentAdminEmail = "staff@shop.pk",
-                    adminsState = UiState.Loading,
-                    businessContact = BusinessContactConfig(),
-                    isBusy = false,
-                    onBack = {},
-                    onSaveOwnProfile = { _, _, _ -> },
-                    onSaveBusinessContact = {},
-                    onSaveStaffAdmin = { _, _, _, _ -> },
-                    onRevokeStaffAdmin = {},
-                    onOpenContactPreview = {},
+                AdminDashboardScreen(
+                    customersState = UiState.Success(emptyList()),
+                    paymentsState = UiState.Success(emptyList()),
+                    unreadNotificationsCount = 0,
+                    storageStats = null,
+                    metricsCalculator = { _, _ -> AdminDashboardMetrics() },
+                    onOpenRegisterCustomer = {},
+                    onOpenEnrollmentCenter = {},
                     onOpenReports = {},
-                    onOpenAuditLogs = {},
-                    onOpenDcaConfig = {}
+                    onOpenNotifications = {},
+                    onOpenContactUs = {},
+                    onSelectCustomer = {},
+                    onSendReminder = {},
+                    shopkeeperProfile = profile
                 )
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("STAFF").assertIsDisplayed()
-        composeRule.onAllNodesWithTag("add_staff_admin_btn").assertCountEquals(0)
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("shopkeeper_plan_status_card"))
+        composeRule.onNodeWithTag("shopkeeper_plan_status_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Monthly Plan").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("dashboard_release_manager_btn").assertCountEquals(0)
     }
 
     @Test
@@ -1019,7 +1041,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("device_lock_overlay").assertIsDisplayed()
         composeRule.onNodeWithTag("lock_overdue_amount").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("PKR 15,000").assertIsDisplayed()
+        composeRule.onNodeWithText("Rs. 15,000").assertIsDisplayed()
         composeRule.onNodeWithTag("lock_call_admin_btn").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("lock_admin_pin_btn").performScrollTo().performClick()
@@ -1256,12 +1278,15 @@ class ExampleRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("reg_full_name").performTextInput("Tariq Mahmood")
-        composeRule.onNodeWithTag("reg_father_name").performTextInput("Jameel Ahmed")
-        composeRule.onNodeWithTag("reg_primary_phone").performTextInput("03001234567")
+        composeRule.onNodeWithTag("reg_full_name").performScrollTo().performTextInput("Tariq Mahmood")
+        composeRule.onNodeWithTag("reg_father_name").performScrollTo().performTextInput("Jameel Ahmed")
+        composeRule.onNodeWithTag("reg_primary_phone").performScrollTo().performTextInput("03001234567")
         composeRule.onNodeWithTag("reg_otp_pin_input").performScrollTo().performTextInput("654321")
         composeRule.onNodeWithTag("reg_cnic").performScrollTo().performTextInput("35202-1234567-1")
         composeRule.onNodeWithTag("reg_address").performScrollTo().performTextInput("Hall Road Lahore")
+        composeRule.onNodeWithTag("reg_step_next_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("reg_brand").performScrollTo().performTextInput("Samsung")
         composeRule.onNodeWithTag("reg_model").performScrollTo().performTextInput("Galaxy A55")
         composeRule.onNodeWithTag("reg_imei1").performScrollTo().performTextInput("352073063322342")
@@ -1269,6 +1294,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("reg_total_price").performScrollTo().performTextInput("95000")
         composeRule.onNodeWithTag("reg_down_payment").performScrollTo().performTextInput("25000")
         composeRule.onNodeWithTag("reg_duration_months").performScrollTo().performTextInput("6")
+        composeRule.onNodeWithTag("reg_step_next_2").performScrollTo().performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("submit_customer_registration").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -1276,7 +1303,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `AdminSettingsScreen gates Master Central SMS Gateway by email and persists ShopReminderSettings`() {
+    fun `AdminSettingsScreen persists ShopReminderSettings and excludes all Super Admin controls`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val policyStore = DpcLocalPolicyStore(context)
         val savedSettings = ShopReminderSettings(
@@ -1293,20 +1320,17 @@ class ExampleRobolectricTest {
         assertTrue(restored.autoSendSimReminders)
         assertEquals(3, restored.remindDaysBeforeDue)
 
-        val ownerEmailState = mutableStateOf(FinanceRepository.BOOTSTRAPPED_ADMIN_EMAIL)
         composeRule.setContent {
             SmartMobileFinanceTheme {
                 AdminSettingsScreen(
-                    currentAdminUid = "uid_owner",
-                    currentAdminEmail = ownerEmailState.value,
+                    currentAdminUid = "uid_shopkeeper",
+                    currentAdminEmail = "shop@example.pk",
                     adminsState = UiState.Success(emptyList()),
                     businessContact = BusinessContactConfig(),
                     isBusy = false,
                     onBack = {},
                     onSaveOwnProfile = { _, _, _ -> },
                     onSaveBusinessContact = {},
-                    onSaveStaffAdmin = { _, _, _, _ -> },
-                    onRevokeStaffAdmin = {},
                     onOpenContactPreview = {},
                     onOpenReports = {},
                     onOpenAuditLogs = {},
@@ -1317,15 +1341,78 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("shop_reminder_settings_card"))
         composeRule.onNodeWithTag("shop_reminder_settings_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("master_sms_gateway_switch"))
-        composeRule.onNodeWithTag("master_sms_gateway_switch").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("master_sms_gateway_switch").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("add_staff_admin_btn").assertCountEquals(0)
+    }
 
-        // Non-master shop owner email must NOT see the Master Central SMS Gateway toggle
+    @Test
+    fun `AuthScreen exposes only Shopkeeper and Customer login options`() {
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                AuthScreen()
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("role_hint_admin").assertIsDisplayed()
+        composeRule.onNodeWithTag("role_hint_customer").assertIsDisplayed()
+        composeRule.onNodeWithTag("forgot_password_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Shopkeeper").assertIsDisplayed()
+        composeRule.onNodeWithText("Customer").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Super Admin").assertCountEquals(0)
+
+        val mapped = com.example.ui.auth.mapFirebaseAuthError(
+            com.google.firebase.auth.FirebaseAuthException(
+                "ERROR_INVALID_CREDENTIAL",
+                "The supplied auth credential is incorrect, malformed or has expired."
+            )
+        )
+        assertTrue(mapped.contains("Incorrect email or password"))
+        assertTrue(mapped.contains("Forgot Password"))
+    }
+
+    @Test
+    fun `ShopkeeperSuspendedScreen and ShopkeeperTopUpDialog render blocking states with +92 support helpline`() {
+        val showSuspended = mutableStateOf(true)
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                if (showSuspended.value) {
+                    ShopkeeperSuspendedScreen(
+                        shopName = "Malik Mobile Zone",
+                        supportPhone = "03001234567",
+                        onRefreshStatus = {},
+                        onSignOut = {}
+                    )
+                } else {
+                    ShopkeeperTopUpDialog(
+                        prompt = ShopkeeperTopUpPrompt(
+                            title = "Top Up Tokens Required",
+                            message = "Your remaining lock tokens have reached 0.",
+                            supportPhone = "03001234567",
+                            billingMode = ShopkeeperProfile.BILLING_MODE_TOKENS,
+                            remainingTokens = 0L,
+                            monthlyExpiryLabel = ""
+                        ),
+                        onDismiss = {},
+                        onCallAdmin = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shopkeeper_suspended_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Account Suspended — Contact Admin").assertIsDisplayed()
+        composeRule.onNodeWithTag("suspended_support_phone").assertIsDisplayed()
+        composeRule.onNodeWithText("+923001234567").assertIsDisplayed()
+
         composeRule.runOnUiThread {
-            ownerEmailState.value = "other.shop@example.com"
+            showSuspended.value = false
         }
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("master_sms_gateway_switch").assertCountEquals(0)
+        composeRule.onNodeWithTag("shopkeeper_topup_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Top Up Tokens Required").assertIsDisplayed()
+        composeRule.onNodeWithText("+923001234567").assertIsDisplayed()
     }
 
     @Test
@@ -1411,10 +1498,150 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("kyc_gallery_btn_customer_photo").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("kyc_camera_btn_cnic_front").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("kyc_gallery_btn_cnic_back").performScrollTo().assertIsDisplayed()
+
+        // Fill valid Step 1 fields to advance to Step 2 where Guarantor Photo & dates live
+        composeRule.onNodeWithTag("reg_full_name").performScrollTo().performTextInput("Sana Ullah")
+        composeRule.onNodeWithTag("reg_father_name").performScrollTo().performTextInput("Abdul Karim")
+        composeRule.onNodeWithTag("reg_primary_phone").performScrollTo().performTextInput("03001234567")
+        composeRule.onNodeWithTag("reg_cnic").performScrollTo().performTextInput("35202-1234567-1")
+        composeRule.onNodeWithTag("reg_address").performScrollTo().performTextInput("Faisalabad Road")
+        composeRule.onNodeWithTag("reg_step_next_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("kyc_camera_btn_guarantor_photo").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("kyc_gallery_btn_guarantor_photo").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("reg_sale_date_btn").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("reg_start_date_btn").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("reg_end_date_btn").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `AdminSettingsScreen manages Shop Logo, Collectors, and Staff without Super Admin controls`() {
+        var savedCollectors: List<String> = emptyList()
+        var createdStaffEmail = ""
+        var revokedStaffUid = ""
+        val staffMember = AdminUser(
+            uid = "staff_1",
+            ownerUid = "owner_1",
+            email = "sales@shop.pk",
+            displayName = "Imran Sales",
+            role = "STAFF"
+        )
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                AdminSettingsScreen(
+                    currentAdminUid = "owner_1",
+                    currentAdminEmail = "owner@shop.pk",
+                    adminsState = UiState.Success(listOf(staffMember)),
+                    businessContact = BusinessContactConfig(
+                        shopName = "Malik Mobile Zone",
+                        collectors = listOf("Usman")
+                    ),
+                    isBusy = false,
+                    onBack = {},
+                    onSaveOwnProfile = { _, _, _ -> },
+                    onSaveBusinessContact = {},
+                    onOpenContactPreview = {},
+                    onOpenReports = {},
+                    onOpenAuditLogs = {},
+                    onOpenDcaConfig = {},
+                    onSaveCollectors = { savedCollectors = it },
+                    onCreateStaffAccount = { _, email, _ -> createdStaffEmail = email },
+                    onRevokeStaffAccount = { revokedStaffUid = it.uid }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("settings_shop_logo_card"))
+        composeRule.onNodeWithTag("settings_shop_logo_upload_btn").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("settings_collectors_card"))
+        composeRule.onNodeWithTag("settings_collector_input").performTextInput("Bilal")
+        composeRule.onNodeWithTag("settings_add_collector_btn").performClick()
+        composeRule.onNodeWithTag("settings_save_collectors_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("Usman", "Bilal"), savedCollectors)
+
+        composeRule.onNodeWithTag("admin_settings_screen").performScrollToNode(hasTestTag("settings_staff_card"))
+        composeRule.onNodeWithTag("settings_remove_staff_staff_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("staff_1", revokedStaffUid)
+
+        composeRule.onNodeWithTag("settings_staff_name_input").performScrollTo().performTextInput("Kamran")
+        composeRule.onNodeWithTag("settings_staff_email_input").performScrollTo().performTextInput("kamran@shop.pk")
+        composeRule.onNodeWithTag("settings_staff_password_input").performScrollTo().performTextInput("secret123")
+        composeRule.onNodeWithTag("settings_create_staff_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("kamran@shop.pk", createdStaffEmail)
+        composeRule.onAllNodesWithText("Super Admin").assertCountEquals(0)
+    }
+
+    @Test
+    fun `DeviceLockOverlay renders custom shop logo when configured`() {
+        val tinyBmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val baos = java.io.ByteArrayOutputStream()
+        tinyBmp.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+        val dataUri = com.example.util.ImageCompressor.JPEG_DATA_URI_PREFIX +
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                com.example.ui.lock.DeviceLockOverlay(
+                    snapshot = com.example.dca.LocalPolicySnapshot(
+                        shopName = "Malik Mobile Zone",
+                        adminPhone = "03001234567",
+                        overdueAmountPkr = 12_000L,
+                        isLocked = true,
+                        shopLogoBase64 = dataUri
+                    )
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lock_shop_logo").assertIsDisplayed()
+        composeRule.onNodeWithTag("lock_overdue_amount").assertIsDisplayed()
+    }
+
+    @Test
+    fun `AdminAnnouncementDialog displays title message buttons and persists dismissed updatedAt`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val policyStore = DpcLocalPolicyStore(context)
+        val firstAnnouncement = com.example.data.model.AdminAnnouncementConfig(
+            enabled = true,
+            title = "Important Update",
+            message = "Server maintenance tonight at 11 PM.",
+            updatedAt = "1700000001000"
+        )
+        val updatedAnnouncement = firstAnnouncement.copy(
+            message = "Maintenance completed!",
+            updatedAt = "1700000002000"
+        )
+
+        var dismissed = false
+        composeRule.setContent {
+            SmartMobileFinanceTheme {
+                com.example.ui.admin.AdminAnnouncementDialog(
+                    announcement = firstAnnouncement,
+                    supportPhone = "03001234567",
+                    onDismiss = {
+                        policyStore.saveDismissedAnnouncementVersion(firstAnnouncement.dismissKey)
+                        dismissed = true
+                    }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_announcement_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Important Update").assertIsDisplayed()
+        composeRule.onNodeWithText("Server maintenance tonight at 11 PM.").assertIsDisplayed()
+        composeRule.onNodeWithTag("announcement_whatsapp_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("announcement_ok_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(dismissed)
+        assertEquals("1700000001000", policyStore.readDismissedAnnouncementVersion())
+        assertTrue(updatedAnnouncement.dismissKey != policyStore.readDismissedAnnouncementVersion())
     }
 }

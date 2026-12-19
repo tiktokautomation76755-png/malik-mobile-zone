@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AdminAnnouncementConfig
 import com.example.data.model.AdminUser
 import com.example.data.model.AppNotification
 import com.example.data.model.AppReleaseInfo
@@ -28,7 +29,9 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentRecord
 import com.example.data.model.QrProvisioningConfig
+import com.example.data.model.RecoveryFollowUp
 import com.example.data.model.ShopReminderSettings
+import com.example.data.model.ShopkeeperProfile
 import com.example.data.remote.DcaCommandRequest
 import com.example.data.remote.DcaEnrollRequest
 import com.example.data.remote.DcaExternalGateway
@@ -42,7 +45,6 @@ import com.example.dca.MasterPinCrypto
 import com.example.dca.QrProvisioningGenerator
 import com.example.export.ReportExporter
 import com.example.export.StorageHealthStats
-import com.example.sms.CentralSmsGatewayService
 import com.example.ui.components.SignatureCaptureType
 import com.example.update.InAppUpdateManager
 import com.example.util.ImageCompressor
@@ -52,12 +54,16 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -105,6 +111,16 @@ sealed interface CustomerCreationOtpState {
     data class Error(val message: String) : CustomerCreationOtpState
 }
 
+data class ShopkeeperTopUpPrompt(
+    val title: String,
+    val message: String,
+    val supportPhone: String,
+    val billingMode: String,
+    val remainingTokens: Long,
+    val monthlyExpiryLabel: String
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class AdminViewModel(
     private val repository: FinanceRepository,
     private val dcaGateway: DcaExternalGateway = DcaExternalGateway()
@@ -112,11 +128,60 @@ class AdminViewModel(
 
     private val syncedOverdueIds = mutableSetOf<String>()
 
-    val customersState: StateFlow<UiState<List<CustomerRecord>>> = repository.observeAllCustomers()
+    private val _localRecoveryMap = MutableStateFlow<Map<String, RecoveryFollowUp>>(emptyMap())
+    private val _localShopLogoBase64 = MutableStateFlow<String?>(null)
+    private val _localCollectors = MutableStateFlow<List<String>?>(null)
+
+    val auditLogsState: StateFlow<UiState<List<AuditLog>>> = repository.observeAuditLogs()
+        .map<List<AuditLog>, UiState<List<AuditLog>>> { UiState.Success(it) }
+        .catch { e -> emit(unwrapFlowError(e, "audit logs")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    private val rawCustomersFlow: StateFlow<UiState<List<CustomerRecord>>> = repository.observeAllCustomers()
         .onEach { list -> syncOverdueCustomersIfNeeded(list) }
         .map<List<CustomerRecord>, UiState<List<CustomerRecord>>> { UiState.Success(it) }
         .catch { e -> emit(unwrapFlowError(e, "customers")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val customersState: StateFlow<UiState<List<CustomerRecord>>> = combine(
+        rawCustomersFlow,
+        auditLogsState,
+        _localRecoveryMap
+    ) { rawCustState, auditState, localMap ->
+        when (rawCustState) {
+            is UiState.Success -> {
+                val auditLogs = (auditState as? UiState.Success)?.data.orEmpty()
+                val cloudRecoveryMap = mutableMapOf<String, RecoveryFollowUp>()
+                auditLogs
+                    .filter { it.entityType == "RECOVERY_FOLLOWUP" }
+                    .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                    .forEach { log ->
+                        InstallmentCalculator.parseRecoveryAuditSummary(log.entityId, log.summary)?.let { parsed ->
+                            cloudRecoveryMap[log.entityId] = parsed
+                        }
+                    }
+                val enriched = rawCustState.data.map { c ->
+                    val localF = localMap[c.id]
+                    val cloudF = cloudRecoveryMap[c.id]
+                    val effective = when {
+                        localF != null && cloudF != null ->
+                            if (localF.updatedAtEpochMs >= cloudF.updatedAtEpochMs) localF else cloudF
+                        else -> localF ?: cloudF
+                    }
+                    if (effective != null) {
+                        c.copy(
+                            assignedCollector = effective.assignedCollector,
+                            promiseDateEpochMs = effective.promiseDateEpochMs,
+                            lastFollowUpNote = effective.followUpNote,
+                            lastFollowUpEpochMs = effective.updatedAtEpochMs
+                        )
+                    } else c
+                }
+                UiState.Success(enriched)
+            }
+            else -> rawCustState
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val paymentsState: StateFlow<UiState<List<PaymentRecord>>> = repository.observeAllPayments()
         .map<List<PaymentRecord>, UiState<List<PaymentRecord>>> { UiState.Success(it) }
@@ -126,11 +191,6 @@ class AdminViewModel(
     val dcaLogsState: StateFlow<UiState<List<DcaLog>>> = repository.observeDcaLogs()
         .map<List<DcaLog>, UiState<List<DcaLog>>> { UiState.Success(it) }
         .catch { e -> emit(unwrapFlowError(e, "DCA logs")) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val auditLogsState: StateFlow<UiState<List<AuditLog>>> = repository.observeAuditLogs()
-        .map<List<AuditLog>, UiState<List<AuditLog>>> { UiState.Success(it) }
-        .catch { e -> emit(unwrapFlowError(e, "audit logs")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val notificationsState: StateFlow<UiState<List<AppNotification>>> = repository.observeAdminNotifications()
@@ -147,16 +207,65 @@ class AdminViewModel(
 
     val adminsState: StateFlow<UiState<List<AdminUser>>> = repository.observeAdmins()
         .map<List<AdminUser>, UiState<List<AdminUser>>> { UiState.Success(it) }
-        .catch { e -> emit(unwrapFlowError(e, "admin accounts")) }
+        .catch { e -> emit(unwrapFlowError(e, "shopkeeper accounts")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val businessContactState: StateFlow<BusinessContactConfig> = repository.observeBusinessContactConfig()
+    private val _shopkeeperSession = MutableStateFlow<Pair<String, String>>(
+        runCatching {
+            val u = FirebaseAuth.getInstance().currentUser
+            (u?.uid.orEmpty()) to (u?.email.orEmpty())
+        }.getOrDefault("" to "")
+    )
+    private val _shopkeeperRefreshTick = MutableStateFlow(0)
+
+    val shopkeeperProfileState: StateFlow<ShopkeeperProfile?> = _shopkeeperRefreshTick
+        .flatMapLatest {
+            val (uid, email) = _shopkeeperSession.value
+            val resolvedUid = uid.ifBlank {
+                runCatching { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }.getOrDefault("")
+            }
+            val resolvedEmail = email.ifBlank {
+                runCatching { FirebaseAuth.getInstance().currentUser?.email.orEmpty() }.getOrDefault("")
+            }
+            if (resolvedUid.isBlank() && resolvedEmail.isBlank()) {
+                flowOf(null)
+            } else {
+                repository.observeShopkeeperProfile(resolvedUid, resolvedEmail)
+            }
+        }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            Log.w("AdminVM", "Error observing shopkeeper profile", e)
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val rawBusinessContactFlow: StateFlow<BusinessContactConfig> = repository.observeBusinessContactConfig()
         .catch { e ->
             if (e is CancellationException) throw e
             Log.w("AdminVM", "Error observing businessContactConfig", e)
             emit(BusinessContactConfig())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), BusinessContactConfig())
+
+    val businessContactState: StateFlow<BusinessContactConfig> = combine(
+        rawBusinessContactFlow,
+        auditLogsState,
+        _localShopLogoBase64,
+        _localCollectors
+    ) { rawConfig, auditState, localLogo, localCollectors ->
+        val auditLogs = (auditState as? UiState.Success)?.data.orEmpty()
+        val cloudCollectors = auditLogs
+            .filter { it.entityType == "SHOP_COLLECTORS" }
+            .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+            ?.let { InstallmentCalculator.parseCollectorsAuditSummary(it.summary) }
+        val resolvedCollectors = localCollectors ?: cloudCollectors ?: rawConfig.collectors
+        val resolvedLogo = localLogo ?: rawConfig.shopLogoBase64
+        rawConfig.copy(
+            shopLogoBase64 = resolvedLogo,
+            collectors = resolvedCollectors
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), BusinessContactConfig())
 
     val inventoryState: StateFlow<UiState<List<InventoryItem>>> = repository.observeInventory()
         .map<List<InventoryItem>, UiState<List<InventoryItem>>> { UiState.Success(it) }
@@ -197,6 +306,25 @@ class AdminViewModel(
 
     private val _qrProvisioningConfigState = MutableStateFlow(QrProvisioningConfig())
     val qrProvisioningConfigState: StateFlow<QrProvisioningConfig> = _qrProvisioningConfigState.asStateFlow()
+
+    val announcementState: StateFlow<AdminAnnouncementConfig?> =
+        repository.observeAdminAnnouncement()
+            .catch { emit(null) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _topUpPromptState = MutableStateFlow<ShopkeeperTopUpPrompt?>(null)
+    val topUpPromptState: StateFlow<ShopkeeperTopUpPrompt?> = _topUpPromptState.asStateFlow()
+
+    fun refreshShopkeeperProfile(uid: String = "", email: String = "") {
+        if (uid.isNotBlank() || email.isNotBlank()) {
+            _shopkeeperSession.value = uid.trim() to email.trim()
+        }
+        _shopkeeperRefreshTick.value += 1
+    }
+
+    fun dismissTopUpPrompt() {
+        _topUpPromptState.value = null
+    }
 
     fun clearBanner() {
         _actionBanner.value = null
@@ -272,24 +400,6 @@ class AdminViewModel(
             val remote = manager.fetchRemoteReleaseMetadata(primaryDb, fallbackDb)
             if (remote != null) {
                 _latestReleaseState.value = remote
-            }
-        }
-    }
-
-    fun publishAppRelease(context: Context, releaseInfo: AppReleaseInfo, onDone: () -> Unit = {}) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            val manager = InAppUpdateManager(context.applicationContext)
-            val primaryDb = FinanceRepository.createPrimaryFirestore(context.applicationContext)
-            val fallbackDb = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-            val result = manager.publishLatestRelease(primaryDb, releaseInfo, fallbackDb)
-            _isBusy.value = false
-            _latestReleaseState.value = releaseInfo
-            result.onSuccess {
-                _actionBanner.value = "OTA release v${releaseInfo.versionName} (Code ${releaseInfo.versionCode}) published to all users."
-                onDone()
-            }.onFailure { err ->
-                _actionBanner.value = "Release saved locally on this device; cloud sync could not complete (${err.localizedMessage ?: "try again shortly"})."
             }
         }
     }
@@ -403,6 +513,7 @@ class AdminViewModel(
         guarantorPhotoUri: Uri? = null,
         precompressedDocs: Map<CustomerDocType, String> = emptyMap(),
         portalPin: String = "",
+        assignedCollector: String = "",
         onRegistered: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -557,6 +668,20 @@ class AdminViewModel(
 
             if (accountRes.isSuccess) {
                 val created = accountRes.getOrThrow()
+                if (assignedCollector.isNotBlank()) {
+                    runCatching {
+                        val saved = repository.saveRecoveryFollowUp(
+                            customerId = created.customerId,
+                            assignedCollector = assignedCollector,
+                            promiseDateEpochMs = 0L,
+                            followUpNote = "Assigned at Qist sale"
+                        ).getOrNull()
+                        if (saved != null) {
+                            DpcLocalPolicyStore(context.applicationContext).saveRecoveryFollowUp(saved)
+                            _localRecoveryMap.value = _localRecoveryMap.value + (created.customerId to saved)
+                        }
+                    }
+                }
                 _isBusy.value = false
                 _latestRegistrationResult.value = created
                 _actionBanner.value = "Customer ${created.customerCode} registered! Portal PIN: ${created.portalPin}"
@@ -565,6 +690,20 @@ class AdminViewModel(
                 val fallbackRes = repository.registerCustomer(record, docs)
                 _isBusy.value = false
                 fallbackRes.onSuccess { newId ->
+                    if (assignedCollector.isNotBlank()) {
+                        viewModelScope.launch {
+                            val saved = repository.saveRecoveryFollowUp(
+                                customerId = newId,
+                                assignedCollector = assignedCollector,
+                                promiseDateEpochMs = 0L,
+                                followUpNote = "Assigned at Qist sale"
+                            ).getOrNull()
+                            if (saved != null) {
+                                DpcLocalPolicyStore(context.applicationContext).saveRecoveryFollowUp(saved)
+                                _localRecoveryMap.value = _localRecoveryMap.value + (newId to saved)
+                            }
+                        }
+                    }
                     _latestRegistrationResult.value = CustomerAccountCreationResult(
                         customerId = newId,
                         customerUid = "",
@@ -633,7 +772,7 @@ class AdminViewModel(
                 return@launch
             }
             if (totalPricePkr <= 0L) {
-                _actionBanner.value = "Total price must be greater than 0 PKR."
+                _actionBanner.value = "Total price must be greater than Rs. 0."
                 return@launch
             }
             if (downPaymentPkr < 0L || downPaymentPkr > totalPricePkr) {
@@ -832,7 +971,7 @@ class AdminViewModel(
                 return@launch
             }
             if (totalPricePkr <= 0L) {
-                _actionBanner.value = "Total price must be greater than 0 PKR."
+                _actionBanner.value = "Total price must be greater than Rs. 0."
                 return@launch
             }
             if (downPaymentPkr < 0L || downPaymentPkr > totalPricePkr) {
@@ -1028,7 +1167,9 @@ class AdminViewModel(
                             ?: (customer.remainingBalancePkr - amountPkr).coerceAtLeast(0L),
                         nextDueEpochMs = (projected["nextPaymentDateEpochMs"] as? Long)
                             ?: customer.nextPaymentDateEpochMs,
-                        receiptNumber = receiptNo
+                        receiptNumber = receiptNo,
+                        methodLabel = method.label,
+                        paidAtEpochMs = now
                     )
                     _actionBanner.value = "Payment of ${InstallmentCalculator.formatPkr(amountPkr)} verified and balances updated."
                 } else {
@@ -1102,7 +1243,9 @@ class AdminViewModel(
                             ?: (customer.remainingBalancePkr - amountPkr).coerceAtLeast(0L),
                         nextDueEpochMs = (projected["nextPaymentDateEpochMs"] as? Long)
                             ?: customer.nextPaymentDateEpochMs,
-                        receiptNumber = receiptNo
+                        receiptNumber = receiptNo,
+                        methodLabel = method.label,
+                        paidAtEpochMs = effectiveTime
                     )
                     _actionBanner.value = "Jama ${InstallmentCalculator.formatPkr(amountPkr)} saved to Khata."
                 } else {
@@ -1165,7 +1308,9 @@ class AdminViewModel(
                             ?: (customer.remainingBalancePkr - payment.amountPkr).coerceAtLeast(0L),
                         nextDueEpochMs = (projected["nextPaymentDateEpochMs"] as? Long)
                             ?: customer.nextPaymentDateEpochMs,
-                        receiptNumber = payment.receiptNumber
+                        receiptNumber = payment.receiptNumber,
+                        methodLabel = payment.resolvedMethod().label,
+                        paidAtEpochMs = payment.paidAtEpochMs.takeIf { it > 0L } ?: now
                     )
                     _actionBanner.value = "Payment ${payment.receiptNumber} verified."
                 }
@@ -1412,6 +1557,41 @@ class AdminViewModel(
     @Suppress("UNUSED_PARAMETER")
     fun executeRemoteLock(context: Context, customer: CustomerRecord, reason: String) {
         viewModelScope.launch {
+            if (customer.remainingBalancePkr <= 0L ||
+                customer.financingStatus == FinancingStatus.COMPLETED.name ||
+                customer.deviceLockStatus == DeviceLockStatus.RELEASED.name
+            ) {
+                _actionBanner.value = "Account completed/released (${InstallmentCalculator.formatPkr(0L)} remaining) — device cannot be locked."
+                return@launch
+            }
+            val alreadyLocked = customer.deviceLockStatus == DeviceLockStatus.LOCKED.name || customer.isLocked
+            val profile = shopkeeperProfileState.value
+            if (!alreadyLocked && profile != null && !profile.canLockNewDevice()) {
+                val supportPhone = qrProvisioningConfigState.value.supportPhone.ifBlank {
+                    InstallmentCalculator.formatPakistanPhoneDisplay(businessContactState.value.ownerPhone)
+                }
+                val promptTitle = if (profile.isMonthlyMode) {
+                    "Monthly Plan Expired"
+                } else {
+                    "Device Lock Tokens Depleted"
+                }
+                val expiryDisplay = profile.formattedMonthlyExpiry().ifBlank { "Expired" }
+                val promptMsg = if (profile.isMonthlyMode) {
+                    "Your monthly plan ($expiryDisplay) has expired. Top up your Shopkeeper subscription to lock new customer devices."
+                } else {
+                    "You have 0 device lock tokens remaining. Top up your Shopkeeper token balance to lock new customer devices."
+                }
+                _topUpPromptState.value = ShopkeeperTopUpPrompt(
+                    title = promptTitle,
+                    message = promptMsg,
+                    supportPhone = supportPhone,
+                    billingMode = profile.billingMode,
+                    remainingTokens = profile.tokens,
+                    monthlyExpiryLabel = profile.formattedMonthlyExpiry()
+                )
+                return@launch
+            }
+
             _isBusy.value = true
             val provider = DcaProviderType.fromRaw(dcaConfigState.value?.selectedProvider ?: customer.dcaProvider)
             val baseUrl = dcaConfigState.value?.baseUrl
@@ -1428,6 +1608,10 @@ class AdminViewModel(
                     logStatus = "DISPATCHED",
                     details = "$reason — Lock command synced to customer device (${customer.imei1}) for Android Enterprise DPC enforcement."
                 ).onSuccess {
+                    if (!alreadyLocked && profile != null && !profile.isMonthlyMode) {
+                        repository.consumeShopkeeperTokenOnDeviceLock(profile)
+                        refreshShopkeeperProfile()
+                    }
                     _actionBanner.value = "Remote lock command synced to ${customer.customerCode}."
                 }.onFailure { err ->
                     _actionBanner.value = "Failed to sync lock command: ${err.localizedMessage}"
@@ -1449,6 +1633,10 @@ class AdminViewModel(
                             logStatus = "SUCCESS",
                             details = apiRes.message
                         )
+                        if (!alreadyLocked && profile != null && !profile.isMonthlyMode) {
+                            repository.consumeShopkeeperTokenOnDeviceLock(profile)
+                            refreshShopkeeperProfile()
+                        }
                         _actionBanner.value = "Remote lock applied via ${provider.label}."
                     }
                     is DcaRemoteResult.NotConfigured -> {
@@ -1529,7 +1717,8 @@ class AdminViewModel(
                     logStatus = "DISPATCHED",
                     details = "Financing completed. Clean DPC release command synced to customer device (${customer.imei1})."
                 ).onSuccess {
-                    _actionBanner.value = "Device release command synced for ${customer.customerCode}. Financial records preserved."
+                    ImageCompressor.clearTempCameraPhotos(context.applicationContext)
+                    _actionBanner.value = "Device released permanently (${customer.customerCode}) & customer photos deleted to free storage."
                 }.onFailure { err ->
                     _actionBanner.value = "Release failed: ${err.localizedMessage}"
                 }
@@ -1550,7 +1739,8 @@ class AdminViewModel(
                             logStatus = "SUCCESS",
                             details = apiRes.message
                         )
-                        _actionBanner.value = "Device released via ${provider.label}."
+                        ImageCompressor.clearTempCameraPhotos(context.applicationContext)
+                        _actionBanner.value = "Device released via ${provider.label} & customer photos deleted to free storage."
                     }
                     is DcaRemoteResult.NotConfigured -> _actionBanner.value = apiRes.reason
                     is DcaRemoteResult.Failure -> _actionBanner.value = "Release failed: ${apiRes.errorMessage}"
@@ -1644,7 +1834,7 @@ class AdminViewModel(
             repository.saveAdminMasterPinHash(pinHash)
                 .onSuccess {
                     DpcLocalPolicyStore(context.applicationContext).setMasterPinHash(pinHash)
-                    _actionBanner.value = "Admin Master Security PIN updated & synced securely."
+                    _actionBanner.value = "Shopkeeper Master Security PIN updated & synced securely."
                 }
                 .onFailure { _actionBanner.value = "Failed updating Master PIN: ${it.localizedMessage}" }
             _isBusy.value = false
@@ -1682,11 +1872,18 @@ class AdminViewModel(
         contact: BusinessContactConfig
     ) {
         val policyStore = DpcLocalPolicyStore(context.applicationContext)
-        policyStore.syncBusinessContact(contact)
-        val currentEmail = runCatching { FirebaseAuth.getInstance().currentUser?.email.orEmpty() }.getOrDefault("")
-        if (policyStore.isCentralSmsGatewayActive() && InAppUpdateManager.isMasterAppOwner(currentEmail)) {
-            runCatching { CentralSmsGatewayService.startIfAuthorized(context.applicationContext, currentEmail) }
+        if (_localShopLogoBase64.value == null) {
+            _localShopLogoBase64.value = policyStore.readShopLogoBase64()
         }
+        if (_localCollectors.value == null) {
+            val cachedCollectors = policyStore.readCollectors()
+            if (cachedCollectors.isNotEmpty()) _localCollectors.value = cachedCollectors
+        }
+        if (_localRecoveryMap.value.isEmpty()) {
+            val cachedRecovery = policyStore.readAllRecoveryFollowUps()
+            if (cachedRecovery.isNotEmpty()) _localRecoveryMap.value = cachedRecovery
+        }
+        policyStore.syncBusinessContact(contact)
         viewModelScope.launch {
             InstallmentCheckWorker.processAdminInstallmentAlerts(
                 context = context.applicationContext,
@@ -1697,63 +1894,121 @@ class AdminViewModel(
         }
     }
 
+    fun saveShopLogoFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val compressed = ImageCompressor.compressUriToBase64(
+                context = context,
+                uri = uri,
+                maxLongestEdge = 320,
+                initialQuality = 50,
+                maxRawBytes = 40 * 1024
+            ).getOrNull()
+            if (compressed.isNullOrBlank()) {
+                _actionBanner.value = "Could not process Shop Logo image. Please try another image."
+            } else {
+                DpcLocalPolicyStore(context.applicationContext).saveShopLogoBase64(compressed)
+                _localShopLogoBase64.value = compressed
+                _actionBanner.value = "Shop Logo updated and ready for Lock Screen & Customer Portal."
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun clearShopLogo(context: Context) {
+        DpcLocalPolicyStore(context.applicationContext).saveShopLogoBase64("")
+        _localShopLogoBase64.value = ""
+        _actionBanner.value = "Shop Logo removed."
+    }
+
+    fun saveCollectors(context: Context, collectors: List<String>) {
+        viewModelScope.launch {
+            val clean = collectors.map { it.trim().replace("|", " ") }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            DpcLocalPolicyStore(context.applicationContext).saveCollectors(clean)
+            _localCollectors.value = clean
+            repository.saveCollectorsList(clean)
+                .onSuccess { _actionBanner.value = "Recovery collectors updated (${clean.size})." }
+                .onFailure { _actionBanner.value = "Collectors saved locally (cloud sync pending)." }
+        }
+    }
+
+    fun saveRecoveryFollowUp(
+        context: Context,
+        customer: CustomerRecord,
+        assignedCollector: String,
+        promiseDateEpochMs: Long,
+        followUpNote: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val nowMs = System.currentTimeMillis()
+            val localItem = RecoveryFollowUp(
+                customerId = customer.id,
+                assignedCollector = assignedCollector.trim(),
+                promiseDateEpochMs = promiseDateEpochMs,
+                followUpNote = followUpNote.trim(),
+                updatedAtEpochMs = nowMs
+            )
+            DpcLocalPolicyStore(context.applicationContext).saveRecoveryFollowUp(localItem)
+            _localRecoveryMap.value = _localRecoveryMap.value + (customer.id to localItem)
+            repository.saveRecoveryFollowUp(
+                customerId = customer.id,
+                assignedCollector = assignedCollector,
+                promiseDateEpochMs = promiseDateEpochMs,
+                followUpNote = followUpNote,
+                ownerUidOverride = customer.ownerUid
+            ).onSuccess {
+                _actionBanner.value = "Recovery follow-up saved for ${customer.fullName}."
+            }.onFailure { err ->
+                _actionBanner.value = "Follow-up saved locally (${err.localizedMessage ?: "offline"})."
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun createStaffAccount(
+        context: Context,
+        displayName: String,
+        email: String,
+        password: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val shopName = businessContactState.value.shopName.ifBlank { "Smart Mobile Finance" }
+            repository.createStaffSalesmanAccount(context, displayName, email, password, shopName)
+                .onSuccess {
+                    _actionBanner.value = "Staff/Salesman login created for $email."
+                }
+                .onFailure { err ->
+                    _actionBanner.value = "Staff creation failed: ${err.localizedMessage}"
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun revokeStaffAccount(targetAdmin: AdminUser) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.revokeStaffAdminAccount(targetAdmin)
+                .onSuccess { _actionBanner.value = "Removed staff login (${targetAdmin.email})." }
+                .onFailure { err -> _actionBanner.value = "Remove failed: ${err.localizedMessage}" }
+            _isBusy.value = false
+        }
+    }
+
     fun saveShopReminderSettings(context: Context, settings: ShopReminderSettings) {
         DpcLocalPolicyStore(context.applicationContext).saveShopReminderSettings(settings)
         _actionBanner.value = "Shop installment reminder settings saved."
-    }
-
-    fun toggleCentralSmsGateway(context: Context, enabled: Boolean, currentAdminEmail: String): Boolean {
-        if (!InAppUpdateManager.isMasterAppOwner(currentAdminEmail)) {
-            _actionBanner.value = "Central SMS Gateway is restricted to Master App Owner."
-            return false
-        }
-        val appCtx = context.applicationContext
-        val policyStore = DpcLocalPolicyStore(appCtx)
-        return if (enabled) {
-            if (com.example.util.SimSmsHelper.hasSendSmsPermission(appCtx)) {
-                policyStore.setCentralSmsGatewayActive(true)
-                CentralSmsGatewayService.startIfAuthorized(appCtx, currentAdminEmail)
-                _actionBanner.value = "Master Central OTP SMS Gateway started."
-                true
-            } else {
-                policyStore.setCentralSmsGatewayActive(false)
-                _actionBanner.value = "SMS permission is required to run Central OTP Gateway."
-                false
-            }
-        } else {
-            CentralSmsGatewayService.stop(appCtx)
-            policyStore.setCentralSmsGatewayActive(false)
-            _actionBanner.value = "Master Central OTP SMS Gateway stopped."
-            false
-        }
     }
 
     fun updateOwnAdminProfile(uid: String, displayName: String, email: String) {
         viewModelScope.launch {
             _isBusy.value = true
             repository.updateOwnAdminProfile(uid, displayName, email)
-                .onSuccess { _actionBanner.value = "Admin profile updated." }
+                .onSuccess { _actionBanner.value = "Shopkeeper profile updated." }
                 .onFailure { _actionBanner.value = "Profile update failed: ${it.localizedMessage}" }
-            _isBusy.value = false
-        }
-    }
-
-    fun saveStaffAdmin(targetUid: String, email: String, displayName: String, role: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            repository.saveStaffAdminAccount(targetUid, email, displayName, role)
-                .onSuccess { _actionBanner.value = "Admin role permissions updated ($role)." }
-                .onFailure { _actionBanner.value = "Permission update failed: ${it.localizedMessage}" }
-            _isBusy.value = false
-        }
-    }
-
-    fun revokeStaffAdmin(targetAdmin: AdminUser) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            repository.revokeStaffAdminAccount(targetAdmin)
-                .onSuccess { _actionBanner.value = "Admin access revoked for ${targetAdmin.email}." }
-                .onFailure { _actionBanner.value = "Revoke failed: ${it.localizedMessage}" }
             _isBusy.value = false
         }
     }
@@ -1864,7 +2119,7 @@ class AdminViewModel(
     fun addExpense(title: String, category: String, amountPkr: Long, notes: String) {
         viewModelScope.launch {
             if (title.isBlank() || amountPkr <= 0L) {
-                _actionBanner.value = "Enter expense title and positive PKR amount."
+                _actionBanner.value = "Enter expense title and positive Rs. amount."
                 return@launch
             }
             _isBusy.value = true

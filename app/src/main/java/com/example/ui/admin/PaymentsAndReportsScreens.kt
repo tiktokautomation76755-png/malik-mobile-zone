@@ -73,12 +73,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Share
 import com.example.data.model.AppNotification
 import com.example.data.model.AuditLog
 import com.example.data.model.CustomerRecord
 import com.example.data.model.FinancingStatus
 import com.example.data.model.InstallmentCalculator
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentPeriodFilter
 import com.example.data.model.PaymentReceiptSummary
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PaymentVerificationStatus
@@ -93,9 +98,12 @@ import com.example.ui.components.launchActivitySafely
 import com.example.ui.components.statusColorFor
 import com.example.ui.theme.BrandLoadingView
 import com.example.ui.theme.DashboardShimmerSkeleton
+import com.example.ui.theme.LuxuryEmerald
 import com.example.ui.theme.LuxuryGlassCard
+import com.example.ui.theme.NeoBankSansFontFamily
 import com.example.ui.theme.StatusCrimsonAlert
 import com.example.ui.theme.StatusVerifiedGreen
+import com.example.ui.theme.neoBankBorderColor
 import java.io.File
 import java.util.Calendar
 
@@ -126,6 +134,9 @@ fun PaymentsScreen(
     var showAddPicker by remember { mutableStateOf(false) }
     var paymentTargetCustomer by remember { mutableStateOf<CustomerRecord?>(null) }
     var correctTarget by remember { mutableStateOf<Pair<PaymentRecord, CustomerRecord>?>(null) }
+    var receiptPreviewTarget by remember { mutableStateOf<Pair<PaymentRecord, CustomerRecord>?>(null) }
+    var selectedPeriod by remember { mutableStateOf(PaymentPeriodFilter.THIS_MONTH) }
+    var selectedMethodFilter by remember { mutableStateOf<PaymentMethod?>(null) }
 
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
     val customersById = remember(customers) { customers.associateBy { it.id } }
@@ -142,7 +153,7 @@ fun PaymentsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Installment Ledger & Audit",
+                text = "Khata & Receipts",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -244,66 +255,208 @@ fun PaymentsScreen(
                     Text(paymentsState.message, color = MaterialTheme.colorScheme.error)
                 }
                 is UiState.Success -> {
-                    val list = remember(paymentsState.data, activeTab) {
+                    val tabScoped = remember(paymentsState.data, activeTab) {
                         paymentsState.data.filter {
                             if (activeTab == "PENDING") it.verificationStatus == PaymentVerificationStatus.PENDING_VERIFICATION.name else true
                         }
                     }
-                    if (list.isEmpty()) {
-                        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-                            LuxuryGlassCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(
+                    val effectivePeriod = if (activeTab == "PENDING") PaymentPeriodFilter.ALL_TIME else selectedPeriod
+                    val periodScoped = remember(tabScoped, effectivePeriod) {
+                        InstallmentCalculator.filterPaymentsByPeriod(tabScoped, effectivePeriod)
+                    }
+                    val breakdown = remember(periodScoped) {
+                        InstallmentCalculator.computePaymentMethodBreakdown(periodScoped)
+                    }
+                    val list = remember(periodScoped, selectedMethodFilter) {
+                        val m = selectedMethodFilter
+                        if (m == null) periodScoped else periodScoped.filter { it.resolvedMethod() == m }
+                    }
+                    val periodTotalPkr = remember(periodScoped) {
+                        periodScoped.filter { it.verificationStatus == PaymentVerificationStatus.VERIFIED.name }
+                            .sumOf { it.amountPkr }
+                    }
+
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (activeTab != "PENDING") {
+                            item(key = "payments_monthly_summary") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
                                         modifier = Modifier
-                                            .size(56.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Default.AddCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                                        PaymentPeriodFilter.entries.forEach { period ->
+                                            FilterChip(
+                                                selected = selectedPeriod == period,
+                                                onClick = { selectedPeriod = period },
+                                                label = { Text(period.label, maxLines = 1) },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("payments_period_${period.name}")
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = if (activeTab == "PENDING") "No Pending Verifications" else "No Payments Recorded Yet",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = if (activeTab == "PENDING") {
-                                            "Submitted JazzCash, Easypaisa, and Bank receipts awaiting approval will appear here."
-                                        } else {
-                                            "Record an installment receipt to update customer balances and issue a digital receipt."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    if (activeTab != "PENDING" && customers.any { it.remainingBalancePkr > 0L }) {
-                                        Button(
-                                            onClick = { showAddPicker = true },
-                                            modifier = Modifier.heightIn(min = 48.dp)
+
+                                    LuxuryGlassCard(
+                                        cornerRadius = 18.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("payments_method_breakdown_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Text("+ Record First Payment", maxLines = 1)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column {
+                                                    Text(
+                                                        text = "${selectedPeriod.label} Verified Collection",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = InstallmentCalculator.formatPkr(periodTotalPkr),
+                                                        style = MaterialTheme.typography.titleLarge.copy(
+                                                            fontFamily = NeoBankSansFontFamily,
+                                                            fontFeatureSettings = "tnum"
+                                                        ),
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = LuxuryEmerald
+                                                    )
+                                                }
+                                                StatusPill("${periodScoped.size} Receipts", MaterialTheme.colorScheme.primary)
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                breakdown.take(2).forEach { summary ->
+                                                    MethodBreakdownPill(
+                                                        label = summary.method.shortLabel,
+                                                        amountPkr = summary.totalAmountPkr,
+                                                        count = summary.count,
+                                                        selected = selectedMethodFilter == summary.method,
+                                                        onClick = {
+                                                            selectedMethodFilter =
+                                                                if (selectedMethodFilter == summary.method) null else summary.method
+                                                        },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                breakdown.drop(2).take(2).forEach { summary ->
+                                                    MethodBreakdownPill(
+                                                        label = summary.method.shortLabel,
+                                                        amountPkr = summary.totalAmountPkr,
+                                                        count = summary.count,
+                                                        selected = selectedMethodFilter == summary.method,
+                                                        onClick = {
+                                                            selectedMethodFilter =
+                                                                if (selectedMethodFilter == summary.method) null else summary.method
+                                                        },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+
+                        item(key = "payments_method_filters") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedMethodFilter == null,
+                                    onClick = { selectedMethodFilter = null },
+                                    label = { Text("All Methods", maxLines = 1) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("payments_method_filter_ALL")
+                                )
+                                PaymentMethod.entries.forEach { method ->
+                                    FilterChip(
+                                        selected = selectedMethodFilter == method,
+                                        onClick = {
+                                            selectedMethodFilter = if (selectedMethodFilter == method) null else method
+                                        },
+                                        label = { Text(method.shortLabel, maxLines = 1) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("payments_method_filter_${method.name}")
+                                    )
+                                }
+                            }
+                        }
+
+                        if (list.isEmpty()) {
+                            item(key = "payments_empty_card") {
+                                LuxuryGlassCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.AddCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                                        }
+                                        Text(
+                                            text = if (activeTab == "PENDING") "No Pending Verifications" else "No Receipts in This View",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = if (activeTab == "PENDING") {
+                                                "Submitted JazzCash, Easypaisa, and Bank receipts awaiting approval will appear here."
+                                            } else {
+                                                "Record an installment receipt or adjust your month/method filter."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        if (activeTab != "PENDING" && customers.any { it.remainingBalancePkr > 0L }) {
+                                            Button(
+                                                onClick = { showAddPicker = true },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text("+ Record Payment", maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
                             items(
                                 items = list,
                                 key = { it.id },
                                 contentType = { "payment_record_card" }
                             ) { payment ->
                                 val cust = customersById[payment.customerId]
+                                val resolvedMethod = payment.resolvedMethod()
+                                val cleanNotes = payment.displayNotes()
                                 LuxuryGlassCard(cornerRadius = 16.dp) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -314,7 +467,7 @@ fun PaymentsScreen(
                                             StatusPill(payment.verificationStatus, statusColorFor(payment.verificationStatus))
                                         }
                                         Text(
-                                            text = "${InstallmentCalculator.formatPkr(payment.amountPkr)} via ${PaymentMethod.fromRaw(payment.paymentMethod).label}",
+                                            text = "${InstallmentCalculator.formatPkr(payment.amountPkr)} via ${resolvedMethod.label}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
@@ -322,8 +475,8 @@ fun PaymentsScreen(
                                         if (payment.referenceNumber.isNotBlank()) {
                                             Text("Ref: ${payment.referenceNumber}", style = MaterialTheme.typography.bodyMedium)
                                         }
-                                        if (payment.notes.isNotBlank()) {
-                                            Text("Notes: ${payment.notes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if (cleanNotes.isNotBlank()) {
+                                            Text("Notes: $cleanNotes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Text(formatDateTime(payment.paidAtEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         FlowRow(
@@ -347,46 +500,15 @@ fun PaymentsScreen(
                                                 ) {
                                                     Text("Correct", maxLines = 1)
                                                 }
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        ReportExporter.exportPaymentReceiptPdf(context, cust, payment, shopName).onSuccess { file ->
-                                                            val intent = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
-                                                            launchActivitySafely(context, Intent.createChooser(intent, "Share Receipt PDF"), onActionMessage)
-                                                        }.onFailure { err ->
-                                                            onActionMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
-                                                        }
-                                                    },
-                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                FilledTonalButton(
+                                                    onClick = { receiptPreviewTarget = payment to cust },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("payments_receipt_btn_${payment.receiptNumber}")
                                                 ) {
-                                                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
                                                     Text("Receipt", maxLines = 1)
-                                                }
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        val receiptText = InstallmentCalculator.formatWhatsAppPaymentReceipt(
-                                                            PaymentReceiptSummary(
-                                                                shopName = shopName,
-                                                                customerName = cust.fullName,
-                                                                customerPhone = cust.primaryPhone,
-                                                                mobileDevice = "${cust.mobileBrand} ${cust.mobileModel}".trim(),
-                                                                paidAmountPkr = payment.amountPkr,
-                                                                remainingBalancePkr = cust.remainingBalancePkr,
-                                                                nextDueEpochMs = cust.nextPaymentDateEpochMs,
-                                                                receiptNumber = payment.receiptNumber
-                                                            )
-                                                        )
-                                                        launchActivitySafely(
-                                                            context,
-                                                            buildWhatsAppIntent(cust.primaryPhone, receiptText),
-                                                            onActionMessage
-                                                        )
-                                                    },
-                                                    modifier = Modifier.heightIn(min = 48.dp)
-                                                ) {
-                                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("WhatsApp", maxLines = 1)
                                                 }
                                             }
                                         }
@@ -398,6 +520,92 @@ fun PaymentsScreen(
                 }
             }
         }
+    }
+
+    receiptPreviewTarget?.let { (payment, cust) ->
+        val resolvedMethod = payment.resolvedMethod()
+        val receiptSummary = PaymentReceiptSummary(
+            shopName = shopName,
+            customerName = cust.fullName,
+            customerPhone = cust.primaryPhone,
+            mobileDevice = "${cust.mobileBrand} ${cust.mobileModel}".trim(),
+            paidAmountPkr = payment.amountPkr,
+            remainingBalancePkr = cust.remainingBalancePkr,
+            nextDueEpochMs = cust.nextPaymentDateEpochMs,
+            receiptNumber = payment.receiptNumber,
+            methodLabel = resolvedMethod.label,
+            paidAtEpochMs = payment.paidAtEpochMs
+        )
+        val receiptText = InstallmentCalculator.formatWhatsAppPaymentReceipt(receiptSummary)
+        AlertDialog(
+            onDismissRequest = { receiptPreviewTarget = null },
+            title = { Text("Payment Receipt • ${payment.receiptNumber}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, neoBankBorderColor())
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(shopName.ifBlank { "Smart Mobile Finance" }, fontWeight = FontWeight.Bold)
+                            Text("Customer: ${cust.fullName}")
+                            Text("Date: ${formatDateTime(payment.paidAtEpochMs)}", style = MaterialTheme.typography.bodySmall)
+                            Text("Method: ${resolvedMethod.label}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "Paid: ${InstallmentCalculator.formatPkr(payment.amountPkr)}",
+                                fontWeight = FontWeight.Bold,
+                                color = LuxuryEmerald
+                            )
+                            Text("Remaining Balance: ${InstallmentCalculator.formatPkr(cust.remainingBalancePkr)}")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        launchActivitySafely(
+                            context,
+                            buildWhatsAppIntent(cust.primaryPhone, receiptText),
+                            onActionMessage
+                        )
+                        receiptPreviewTarget = null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("receipt_share_whatsapp_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share WhatsApp")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            ReportExporter.exportPaymentReceiptPdf(context, cust, payment, shopName).onSuccess { file ->
+                                val intent = ReportExporter.buildShareFileIntent(context, file, "application/pdf")
+                                launchActivitySafely(context, Intent.createChooser(intent, "Share Receipt PDF"), onActionMessage)
+                            }.onFailure { err ->
+                                onActionMessage(err.localizedMessage ?: "Failed generating receipt PDF.")
+                            }
+                            receiptPreviewTarget = null
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("receipt_share_pdf_btn")
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF")
+                    }
+                    TextButton(onClick = { receiptPreviewTarget = null }) {
+                        Text("Close")
+                    }
+                }
+            }
+        )
     }
 
     if (showAddPicker) {
@@ -485,7 +693,7 @@ fun PaymentsScreen(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = { Text("Corrected Amount (PKR)") },
+                        label = { Text("Corrected Amount (Rs.)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1165,3 +1373,49 @@ private fun ReportRow(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
     }
 }
+
+@Composable
+private fun MethodBreakdownPill(
+    label: String,
+    amountPkr: Long,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else neoBankBorderColor()
+        ),
+        modifier = modifier.heightIn(min = 52.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "$label ($count)",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = InstallmentCalculator.formatPkr(amountPkr),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = NeoBankSansFontFamily,
+                    fontFeatureSettings = "tnum"
+                ),
+                fontWeight = FontWeight.Bold,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+

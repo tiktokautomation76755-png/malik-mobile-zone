@@ -559,7 +559,7 @@ fun ExpensesAndProfitScreen(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it.filter(Char::isDigit) },
-                        label = { Text("Amount (PKR) *") },
+                        label = { Text("Amount (Rs.) *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("expense_amount_input")

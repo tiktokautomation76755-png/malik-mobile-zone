@@ -81,6 +81,7 @@ import com.example.dca.DeviceControlManager
 import com.example.dca.DpcActionResult
 import com.example.dca.DpcLocalPolicyStore
 import com.example.dca.LocalPolicySnapshot
+import com.example.ui.components.ShopLogoBadge
 import com.example.ui.components.launchActivitySafely
 import com.example.ui.theme.CrispMint
 import com.example.ui.theme.NeoBankSansFontFamily
@@ -258,7 +259,7 @@ fun DeviceLockOverlay(
             append(snapshot.adminOwnerName)
         }
     }
-    val adminPhone = snapshot.adminPhone.trim()
+    val adminPhone = InstallmentCalculator.formatPakistanPhoneDisplay(snapshot.adminPhone)
 
     val pulseTransition = rememberInfiniteTransition(label = "lock_pulse")
     val lockScale by pulseTransition.animateFloat(
@@ -376,8 +377,19 @@ fun DeviceLockOverlay(
                     Column(
                         modifier = Modifier.padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (snapshot.shopLogoBase64.isNotBlank()) {
+                            ShopLogoBadge(
+                                logoBase64 = snapshot.shopLogoBase64,
+                                contentDescription = "Shop Logo",
+                                size = 52.dp,
+                                cornerRadius = 14.dp,
+                                containerColor = ObsidianSurface,
+                                iconTint = SkyCobalt,
+                                modifier = Modifier.testTag("lock_shop_logo")
+                            )
+                        }
                         Text(
                             text = shopDisplay,
                             style = MaterialTheme.typography.titleMedium,
@@ -386,7 +398,7 @@ fun DeviceLockOverlay(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = if (adminPhone.isNotBlank()) "Admin Phone: $adminPhone" else "Contact your shop owner to restore device access",
+                            text = if (adminPhone.isNotBlank()) "Shopkeeper Phone: $adminPhone" else "Contact your shopkeeper to restore device access",
                             style = MaterialTheme.typography.bodyLarge.copy(
                                 fontFamily = NeoBankSansFontFamily,
                                 fontFeatureSettings = "tnum"
@@ -450,7 +462,7 @@ fun DeviceLockOverlay(
                 ) {
                     Icon(Icons.Default.Key, contentDescription = null, tint = SkyCobalt, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Admin Master PIN Unlock", color = Color(0xFFD5E2E5))
+                    Text("Shopkeeper Master PIN Unlock", color = Color(0xFFD5E2E5))
                 }
             }
         }
@@ -463,11 +475,11 @@ fun DeviceLockOverlay(
         AlertDialog(
             onDismissRequest = { showPinDialog = false },
             modifier = Modifier.testTag("lock_pin_dialog"),
-            title = { Text("Admin Master PIN") },
+            title = { Text("Shopkeeper Master PIN") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Authorized shop administrator only. Enter your configured Master PIN to unlock this device offline.",
+                        "Authorized shopkeeper only. Enter your configured Master PIN to unlock this device offline.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(

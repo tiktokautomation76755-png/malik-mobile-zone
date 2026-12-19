@@ -971,7 +971,7 @@ fun QuickCreateCustomerSheet(
                             OutlinedTextField(
                                 value = totalPriceInput,
                                 onValueChange = { totalPriceInput = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Total Price (PKR) *") },
+                                label = { Text("Total Price (Rs.) *") },
                                 placeholder = { Text("0") },
                                 singleLine = true,
                                 enabled = !isBusy,
@@ -1187,7 +1187,7 @@ fun QuickCreateCustomerSheet(
                         OutlinedTextField(
                             value = purchaseCostInput,
                             onValueChange = { purchaseCostInput = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Purchase Cost (PKR, Optional for Profit)") },
+                            label = { Text("Purchase Cost (Rs., Optional for Profit)") },
                             singleLine = true,
                             enabled = !isBusy,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1379,7 +1379,7 @@ fun QuickCreateCustomerSheet(
                                         "Password must be at least 6 characters."
                                     cleanModel.isBlank() -> "Enter mobile brand and model."
                                     cleanImei.length < 14 -> "Enter a valid 15-digit IMEI number."
-                                    totalPrice <= 0L -> "Enter total mobile price in PKR."
+                                    totalPrice <= 0L -> "Enter total mobile price in Rs."
                                     downPayment > totalPrice -> "Down payment cannot exceed total price."
                                     parsedMonths !in 1..60 -> "Enter installment duration between 1 and 60 months."
                                     finalEndDate.isBefore(firstStartDate) -> "Final installment date cannot be before start date."
